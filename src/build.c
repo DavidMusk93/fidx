@@ -690,15 +690,18 @@ static fidx_status assemble_column(const fidx_writer *w, int fd, uint64_t at)
            copy_extent(w->filter_fd, 0, w->filter_bytes, fd, at + w->position) ? FIDX_OK : FIDX_IO;
 }
 
-fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, size_t count)
+static fidx_status commitBlock(const char *path, fidx_writer *const *writers, size_t count,
+                              const void *map, size_t map_size)
 {
     if (!path || !*path || !writers || !count || count > FX_BLOCK_COLUMNS) return FIDX_INVALID;
     const char *slash = strrchr(path, '/'), *name = slash ? slash + 1 : path;
     if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) return FIDX_INVALID;
     fidx_writer *columns[FX_BLOCK_COLUMNS];
-    uint32_t size = FX_BLOCK_PREFIX + FX_CRC;
+    const uint32_t kPrefix = map_size ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX;
+    uint32_t size = kPrefix + FX_CRC;
     const fidx_writer *first = writers[0];
     bool sealed = first && first->version == FX_V5;
+    if (map_size && !sealed) return FIDX_INVALID;
     for (size_t i = 0; i < count; ++i) {
         fidx_writer *w = writers[i];
         if (!healthy(w) || w->active || !fx_tiered(w->version) || w->next != w->groups ||
@@ -718,14 +721,20 @@ fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, siz
         if (at > INT64_MAX || bytes > INT64_MAX - at) return FIDX_INVALID;
         next = at + bytes;
     }
+    if (sealed && (next > INT64_MAX - FX_CRC || map_size > INT64_MAX - FX_CRC - next))
+        return FIDX_INVALID;
     uint8_t *header = malloc(size);
     if (!header) return FIDX_NOMEM;
     memcpy(header, "FIDB", 4);
-    fx_put32(header + 4, sealed ? FX_BLOCK_CHECKSUM : 2);
+    fx_put32(header + 4, map_size ? FX_BLOCK_PAGE_MAP : sealed ? FX_BLOCK_CHECKSUM : 2);
     fx_put32(header + 8, size);
     fx_put32(header + 12, (uint32_t)count);
     memcpy(header + 16, first->source, FIDX_SOURCE_BYTES);
-    uint8_t *entry = header + FX_BLOCK_PREFIX;
+    if (map_size) {
+        fx_put64(header + 48, next);
+        fx_put64(header + 56, map_size);
+    }
+    uint8_t *entry = header + kPrefix;
     next = size;
     for (size_t i = 0; i < count; ++i) {
         fidx_writer *w = columns[i];
@@ -743,12 +752,13 @@ fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, siz
     int parent = open_parent(path, slash);
     int fd = parent < 0 ? -1 : create_temp(parent, temp);
     fidx_status status = fd < 0 || !fx_write(fd, header, size, 0) ? FIDX_IO : FIDX_OK;
-    entry = header + FX_BLOCK_PREFIX;
+    entry = header + kPrefix;
     for (size_t i = 0; i < count && status == FIDX_OK; ++i) {
         status = assemble_column(columns[i], fd, fx_u64(entry));
         entry += FX_BLOCK_ENTRY + fx_u32(entry + 16);
     }
-    if (status == FIDX_OK && sealed && !seal_file(fd, next)) status = FIDX_IO;
+    if (status == FIDX_OK && map_size && !fx_write(fd, map, map_size, next)) status = FIDX_IO;
+    if (status == FIDX_OK && sealed && !seal_file(fd, next + map_size)) status = FIDX_IO;
     if (fd >= 0) {
         if (status == FIDX_OK && sync_fd(fd) && renameat(parent, temp, parent, name) == 0) {
             if (!sync_fd(parent)) status = FIDX_IO;
@@ -761,4 +771,16 @@ fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, siz
     if (parent >= 0) close(parent);
     free(header);
     return status;
+}
+
+fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, size_t count)
+{
+    return commitBlock(path, writers, count, NULL, 0);
+}
+
+fidx_status fidx_block_commit_with_page_map(const char *path, fidx_writer *const *writers,
+                                            size_t count, const void *map, size_t map_size)
+{
+    if (!map || !map_size) return FIDX_INVALID;
+    return commitBlock(path, writers, count, map, map_size);
 }

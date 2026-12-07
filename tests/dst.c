@@ -474,9 +474,10 @@ static void negative_cache(const char *path)
     fidx_reader_close(r);
 }
 
-static void fast_wire(const char *column, const char *package)
+static void fast_wire(const char *column, const char *package, const char *mapped)
 {
     const uint32_t rows = 1024;
+    const uint8_t map_bytes[] = {0, 1, 5, 3, 0};
     fidx_writer *w;
     CHECK(fidx_writer_open_hash(&w, column, source, "key", "h(r)", FIDX_HASH_XXH64, seed, 1,
                                 &rows) == FIDX_OK);
@@ -484,15 +485,18 @@ static void fast_wire(const char *column, const char *package)
     for (uint32_t i = 0; i < rows; ++i) put(w, i < 101 ? "present" : NULL);
     CHECK(fidx_writer_end(w) == FIDX_OK);
     CHECK(fidx_block_commit(package, &w, 1) == FIDX_OK);
+    CHECK(fidx_block_commit_with_page_map(mapped, &w, 1, NULL, sizeof(map_bytes)) == FIDX_INVALID);
+    CHECK(fidx_block_commit_with_page_map(mapped, &w, 1, map_bytes, sizeof(map_bytes)) == FIDX_OK);
     CHECK(fidx_writer_commit(w) == FIDX_OK);
     fidx_writer_close(w);
 
-    const char *paths[] = {column, package};
-    for (unsigned i = 0; i < 2; ++i) {
+    const char *paths[] = {column, package, mapped};
+    for (unsigned i = 0; i < 3; ++i) {
         const char *path = paths[i];
         size_t size;
         uint8_t *image = entire_file(path, &size);
-        size_t member = i ? (size_t)fx_u64(image + FX_BLOCK_PREFIX) : 0;
+        size_t prefix = i == 2 ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX;
+        size_t member = i ? (size_t)fx_u64(image + prefix) : 0;
         size_t directory = member + fx_u32(image + member + 8);
         CHECK(fidx_verify_file(path) == FIDX_OK);
         fidx_reader *r;
@@ -504,6 +508,35 @@ static void fast_wire(const char *column, const char *package)
 
         int fd = open(path, O_RDWR);
         CHECK(fd >= 0);
+        if (i) {
+            fidx_block *block;
+            const uint8_t *map;
+            size_t length;
+            CHECK(fidx_block_page_map(NULL, &map, &length) == FIDX_INVALID && !map && !length);
+            CHECK(fidx_block_open(&block, path, source) == FIDX_OK);
+            if (i == 1) {
+                CHECK(fidx_block_page_map(block, &map, &length) == FIDX_UNAVAILABLE && !map && !length);
+            } else {
+                CHECK(fidx_block_page_map(block, &map, &length) == FIDX_OK);
+                CHECK(length == sizeof(map_bytes) && !memcmp(map, map_bytes, length));
+            }
+            fidx_block_close(block);
+            if (i == 2) {
+                uint64_t at = fx_u64(image + 48);
+                uint8_t bad[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+                CHECK(fx_write(fd, bad, 1, at));
+                CHECK(fidx_verify_file(path) == FIDX_CORRUPT);
+                CHECK(fidx_block_open_ex(&block, path, source, FIDX_OPEN_VERIFY) == FIDX_CORRUPT && !block);
+                CHECK(fx_write(fd, map_bytes, sizeof(map_bytes), at));
+                CHECK(fx_write(fd, bad, sizeof(bad), 48));
+                CHECK(fidx_block_open(&block, path, source) == FIDX_CORRUPT && !block);
+                CHECK(fx_write(fd, image + 48, sizeof(bad), 48));
+                CHECK(fx_write(fd, bad, sizeof(bad), 56));
+                CHECK(fidx_block_open(&block, path, source) == FIDX_CORRUPT && !block);
+                CHECK(fx_write(fd, image + 56, sizeof(bad), 56));
+                CHECK(fidx_verify_file(path) == FIDX_OK);
+            }
+        }
         const size_t flips[] = {0, 4, member + 8, directory, size - 40, size - 1};
         for (size_t j = 0; j < sizeof(flips) / sizeof(*flips); ++j) {
             size_t at = flips[j];
@@ -528,6 +561,9 @@ static void fast_wire(const char *column, const char *package)
             const fx_buf contents = {.p = image, .n = size};
             test_storage provider = {.image = &contents};
             CHECK(fidx_block_open_io_ex(&block, size, &io, &provider, source, FIDX_OPEN_VERIFY) == FIDX_OK);
+            const uint8_t *map;
+            size_t length;
+            CHECK(fidx_block_page_map(block, &map, &length) == FIDX_UNAVAILABLE && !map && !length);
             fidx_block_close(block);
             CHECK(provider.releases == 1);
         }
@@ -1434,7 +1470,7 @@ int main(int argc, char **argv)
     block_package(base, alt, bad, FX_V2);
     block_package(base, alt, bad, FX_V3);
     block_package(base, alt, bad, FX_V4);
-    fast_wire(base, bad);
+    fast_wire(base, bad, alt);
     fidx_reader_close(boundaries(base));
     sliced(alt, FIDX_HASH_FNV_MIX);
     sliced(alt, FIDX_HASH_XXH64);

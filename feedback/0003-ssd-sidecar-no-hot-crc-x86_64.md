@@ -152,7 +152,8 @@ STORAGE TOPOLOGY (SSD-Cached Index, Cold HDD Parquet):
 
 - **2026-12-07**: Proposed following `0002` completion audit (`3a9acb0`) and user production constraints (x86_64-only, eliminate unnecessary hot-path CRC, standalone SSD-cacheable `.fidx` isolated from HDD Parquet).
 
-- **Baseline (`eef0b8e`) and Stage 1**: Retained v1–v4 read behavior; new
+- **Baseline (`eef0b8e`) and Stage 1 (`5fabc44c9edad06485af2e773e5b5ff61d3abb69`)**:
+  Retained v1–v4 read behavior; new
   v5 members carry no per-unit checksum. The default trusts immutable
   v5 bytes and protects memory with structural checks; opt-in verification
   checks one CRC32C trailer on the host file, including a FIDB package.
@@ -190,3 +191,39 @@ STORAGE TOPOLOGY (SSD-Cached Index, Cold HDD Parquet):
   4.80 s of wall time, including durable publication (1.88 versus
   2.38 GB/s). Standalone v5 adds only the four-byte trailer per file:
   200,389,632 versus 200,389,680 bytes across the twelve columns.
+
+- **Stage 2**: The native build read 2,882,209,999 compressed bytes
+  once in 196 indexed column chunks. It recorded 4,212 data pages
+  during value decoding and published one verified FIDB per source.
+  Build took 20.25 s across the corpus. The three files total
+  200,497,628 bytes, of which 107,408 bytes (0.054%) are page maps.
+  The sidecars lived in a separate directory and no Parquet file was
+  changed.
+
+  | Setup across three sources | `0002` | `0003` cold / warm |
+  | --- | ---: | ---: |
+  | Source identity time | 29.11 s | 1.845 ms / 0.112 ms |
+  | Source identity Parquet bytes | 25,655,787,875 | 196,608 / 196,608 |
+  | Page-map setup time | 12.57 s | 1.199 ms / 9.58 µs |
+  | Page-map setup Parquet bytes | 2,882,209,999 | 0 / 0 |
+
+  Each indexed open requested one 64 KiB EOF read, with cold footer
+  identity at 0.569–0.666 ms and cold map access at 0.364–0.425 ms.
+  The indexed arm only decodes map entries for chunks it needs to
+  refine. A separate nullable V2 fixture with mixed encodings and
+  prefixes matched 942 oracle rows and exercised dictionary rejection.
+  EOF identity assumes an immutable source; it cannot detect a change
+  that preserves the size and every footer byte.
+
+  | Source | Queries / exact rows | Full scan cold / warm (s) | Indexed cold / warm (s) |
+  | --- | ---: | ---: | ---: |
+  | 1 | 33 / 135 | 10.53 / 5.43 | 8.69 / 4.25 |
+  | 2 | 32 / 123 | 6.22 / 5.28 | 3.16 / 2.26 |
+  | 3 | 31 / 111 | 5.74 / 5.12 | 3.51 / 2.91 |
+  | Total | 96 / 369 | 22.49 / 15.84 | 15.36 / 9.42 |
+
+  These batch timings include fresh open and setup. Cold client
+  timings varied, especially for source 1. The indexed arm requested
+  1.742 GB of compressed Parquet data in each pass, versus 2.882 GB for
+  the scan. All cold and warm arms returned the same ordered rows and
+  all three exact `result_digest` values recorded in `0002`.

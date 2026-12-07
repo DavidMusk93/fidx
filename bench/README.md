@@ -65,30 +65,35 @@ batched native full scan of the same predicates. It requires Arrow/Parquet
 ```sh
 cmake -S . -B build-replay -DCMAKE_BUILD_TYPE=Release -DFIDX_PARQUET_REPLAY=ON
 cmake --build build-replay --target fidx-parquet-replay
-build-replay/fidx-parquet-replay data.parquet input index-v4
+mkdir -p /path/to/index-cache
+build-replay/fidx-parquet-replay build data.parquet input --sidecar /path/to/index-cache/data.fidx
+build-replay/fidx-parquet-replay both data.parquet input --sidecar /path/to/index-cache/data.fidx
 ```
 
 For an SDK without CMake packages, set `-DFIDX_ARROW_SDK` to the directory
 containing `include/` and the `libarrow` and `libparquet` shared libraries
 (in that directory or its `lib/` subdirectory, with unversioned link names).
-Pass `scan` or `indexed` as the last argument to run just one arm. Run the
-binary separately for each file. It verifies the source SHA-256, then
-requires both exact ordered rows and `result_digest` to match `oracle.rows`.
+Use `scan` or `indexed` in place of `both` to run just one arm. Run the
+binary separately for each source. The indexed arm matches the sidecar to
+the size and SHA-256 of the Parquet footer identity. Both arms require
+exact ordered rows and `result_digest` to match `oracle.rows`.
 The full scan reads every referenced column once per batch and shares
 predicate dispatch across queries. The indexed arm verifies every
 candidate against the original values, evaluates dictionary-only columns
 first, and reads adjacent surviving compressed pages in one range. A row
 group shares the read and decoding of selected data pages across queries.
 
-The indexed replay derives a compressed page map from the native reader,
-including when the file has no Parquet offset index. It reads each
-referenced chunk once, skipping data decompression for non-dictionary
-chunks and for dictionary chunks with complete footer encoding counts.
-Map construction is timed
-separately; include it when comparing one-off batches. Replay supports
-flat, nullable or required `BYTE_ARRAY` columns. `parquet_bytes` and
-`ranges` count requested compressed input; `kernel_bytes` measures storage
-I/O via Linux `/proc/self/io` where available. The metadata open and
-source verification are outside replay timings. Cold batches use
-best-effort eviction; warm batches repeat the same work against the OS
-cache.
+Build records each compressed page range during the same pass that
+decodes values for the index. It writes one standalone `.fidx` with the
+binary page map and verifies its checksum once. Replay borrows the map from
+the sidecar mapping and reads no Parquet data pages during setup, including
+for sources without Parquet offset indexes. It supports flat, nullable
+or required `BYTE_ARRAY` columns.
+
+Replay time includes fresh file opens, footer read and metadata decoding,
+sidecar open and map access, lookup, and Parquet rechecking. `footer_bytes`
+and `footer_ranges` report EOF metadata reads; `parquet_bytes` and `ranges`
+report compressed data requests. `kernel_bytes` measures storage I/O
+via Linux `/proc/self/io` where available. Cold batches advise eviction
+before timing; warm batches reopen the same files with the OS cache left
+intact.

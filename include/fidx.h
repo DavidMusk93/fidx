@@ -166,10 +166,14 @@ fidx_status fidx_build_group(const fidx_writer *writer, uint32_t group,
  * throughout and may free it immediately after append, including on error. */
 fidx_status fidx_writer_append_group(fidx_writer *writer, const fidx_built_group *group);
 void fidx_built_group_free(fidx_built_group *group);
-/* Publish an aligned FIDB from complete, uncommitted v3/v4 column writers with
+/* Publish an aligned FIDB from complete, uncommitted v3–v5 column writers with
  * matching source and row counts. Sync the package once before rename, then
  * sync its parent directory. Writers still need to be closed by the caller. */
 fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, size_t count);
+/* Embed application-defined PAGE_MAP bytes under the same checksum as the v5
+ * members. The map is borrowed for the duration of the call. */
+fidx_status fidx_block_commit_with_page_map(const char *path, fidx_writer *const *writers,
+                                            size_t count, const void *map, size_t map_size);
 /* Statistics for the most recently completed or skipped group. */
 fidx_group_stats fidx_writer_group_stats(const fidx_writer *writer);
 /* Publish by atomic replacement. Call close even after commit or any error. */
@@ -205,6 +209,9 @@ fidx_status fidx_block_open_io_ex(fidx_block **out, uint64_t file_size,
                                  const fidx_io *io, void *context,
                                  const uint8_t source[FIDX_SOURCE_BYTES], fidx_open_flags flags);
 fidx_status fidx_block_column(const fidx_block *block, const char *column, fidx_reader **out);
+/* Borrow a zero-copy map view until block close. Returns UNAVAILABLE if the
+ * package has no map or the storage does not provide a mapped view. */
+fidx_status fidx_block_page_map(const fidx_block *block, const uint8_t **map, size_t *map_size);
 void fidx_block_close(fidx_block *block);
 /* Per-handle budget shared by validated groups and retained miss bitmaps.
  * At most one eighth of it is spent on bitmaps. A group larger than the

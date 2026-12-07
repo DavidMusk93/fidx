@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -105,18 +106,64 @@ std::string hex(const Bytes &bytes) {
   return out;
 }
 
-void sourceCheck(File &file, int64_t size, const bw_workload &work) {
-  Digest hash;
-  for (int64_t at = 0; at < size;) {
-    int64_t count = std::min<int64_t>(size - at, 8 * 1024 * 1024);
-    auto buf = unwrap(file.ReadAt(at, count));
-    require(buf->size() == count, "truncated Parquet source");
-    hash.add(buf->data(), static_cast<size_t>(count));
-    at += count;
+uint64_t fromLe(const uint8_t *data, unsigned width) {
+  uint64_t value = 0;
+  for (unsigned i = 0; i < width; ++i)
+    value |= uint64_t{data[i]} << (8 * i);
+  return value;
+}
+
+void toLe(uint8_t *data, uint64_t value, unsigned width) {
+  for (unsigned i = 0; i < width; ++i)
+    data[i] = static_cast<uint8_t>(value >> (8 * i));
+}
+
+struct Footer {
+  int64_t start;
+  Buffer buffer;
+  uint32_t length;
+  uint64_t bytes;
+  unsigned reads;
+
+  const uint8_t *data() const {
+    return buffer->data() + buffer->size() - length - 8;
   }
-  require(std::memcmp(work.source, hash.finish().data(), FIDX_SOURCE_BYTES) ==
-              0,
-          "Parquet SHA-256 differs from workload source");
+
+  Bytes identity(int64_t size) const {
+    uint8_t wire[8];
+    toLe(wire, static_cast<uint64_t>(size), sizeof(wire));
+    Digest hash;
+    hash.add(wire, sizeof(wire));
+    hash.add(data(), static_cast<size_t>(length) + 4);
+    return hash.finish();
+  }
+
+  std::shared_ptr<parquet::FileMetaData> metadata() const {
+    uint32_t consumed = length;
+    auto meta = parquet::FileMetaData::Make(data(), &consumed);
+    require(consumed == length, "Parquet footer length mismatch");
+    return meta;
+  }
+};
+
+Footer readFooter(File &file, int64_t size) {
+  require(size >= 12, "Parquet file is too short");
+  const auto kWindow = std::min<int64_t>(64 * 1024, size);
+  auto buf = unwrap(file.ReadAt(size - kWindow, kWindow));
+  require(buf->size() == kWindow, "truncated Parquet tail");
+  const uint8_t *tail = buf->data() + kWindow - 8;
+  require(!std::memcmp(tail + 4, "PAR1", 4), "invalid Parquet footer magic");
+  auto length = static_cast<uint32_t>(fromLe(tail, 4));
+  const int64_t kExtent = int64_t{length} + 8;
+  require(length && kExtent <= size - 4, "invalid Parquet footer length");
+  if (kExtent <= kWindow)
+    return {size - kExtent, std::move(buf), length, uint64_t(kWindow), 1};
+  buf = unwrap(file.ReadAt(size - kExtent, kExtent));
+  require(buf->size() == kExtent && fromLe(buf->data() + length, 4) == length &&
+              !std::memcmp(buf->data() + length + 4, "PAR1", 4),
+          "Parquet footer changed during read");
+  return {size - kExtent, std::move(buf), length, uint64_t(kWindow + kExtent),
+          2};
 }
 
 std::string resultDigest(const Hits &hits) {
@@ -173,7 +220,7 @@ bool matches(std::string_view value, const bw_term &term) {
 struct Metrics {
   uint64_t bytes = 0, ranges = 0, data_pages = 0, dictionary_reads = 0;
   uint64_t dictionary_rejects = 0, sidecar_bytes = 0, index_groups = 0,
-           fallback_groups = 0, header_chunks = 0;
+           fallback_groups = 0;
 };
 
 struct Range {
@@ -191,8 +238,7 @@ struct Chunk {
   int64_t first_data = 0;
   uint32_t rows = 0;
   std::vector<Page> data;
-  uint64_t encoded_pages = 0;
-  bool all_encoded_pages_dictionary = true;
+  int ordinal = -1;
   bool dictionary_only = false;
 };
 
@@ -221,8 +267,8 @@ pager(const std::shared_ptr<arrow::io::BufferReader> &input, const Chunk &chunk,
   );
 }
 
-/* PageReader peeks before consuming the header. The data page filter exposes
- * its row count and can advance over the compressed payload. */
+/* PageReader peeks before consuming the header. Remember that position
+ * even when Arrow reads the header at a larger peek size. */
 class HeaderReader final : public arrow::io::BufferReader {
 public:
   explicit HeaderReader(const Buffer &buf) : BufferReader(buf) {}
@@ -238,96 +284,181 @@ private:
   int64_t page_start_ = -1;
 };
 
-bool pageHeaders(const Buffer &buf, Chunk &chunk) {
-  auto input = std::make_shared<HeaderReader>(buf);
-  auto reader = pager(input, chunk, chunk.rows);
-  uint32_t row = 0;
-  std::vector<Page> pages;
-  Range dictionary{};
-  bool valid = true;
-  reader->set_data_page_filter([&](const parquet::DataPageStats &stats) {
-    int64_t start = input->pageStart();
-    if (start < 0 || start >= chunk.range.size || stats.num_values <= 0 ||
-        static_cast<uint32_t>(stats.num_values) > chunk.rows - row ||
-        (stats.num_rows && *stats.num_rows != stats.num_values) ||
-        (pages.empty() ? chunk.range.start + start != chunk.first_data
-                       : start <= pages.back().range.start)) {
-      valid = false;
-      return true;
-    }
-    if (!pages.empty())
-      pages.back().range.size = start - pages.back().range.start;
-    uint32_t end = row + static_cast<uint32_t>(stats.num_values);
-    pages.push_back({{start, 0}, row, end, dictionary.size > 0});
-    row = end;
-    return true;
-  });
-  while (auto page = reader->NextPage()) {
-    if (page->type() != parquet::PageType::DICTIONARY_PAGE || !pages.empty() ||
-        input->pageStart() != 0 || dictionary.size)
-      return false;
-    dictionary = {chunk.range.start, unwrap(input->Tell())};
-    if (dictionary.size != chunk.first_data - chunk.range.start)
-      return false;
-  }
-  int64_t end = unwrap(input->Tell());
-  if (!valid || row != chunk.rows || pages.empty() ||
-      (chunk.encoded_pages && pages.size() != chunk.encoded_pages) ||
-      end != chunk.range.size || end <= pages.back().range.start)
-    return false;
-  pages.back().range.size = end - pages.back().range.start;
-  for (auto &page : pages)
-    page.range.start += chunk.range.start;
-  chunk.data = std::move(pages);
-  chunk.dictionary = dictionary;
-  chunk.dictionary_only = dictionary.size && chunk.all_encoded_pages_dictionary;
-  return true;
-}
+class RecordingReader final : public parquet::PageReader {
+public:
+  RecordingReader(const Buffer &buf, Chunk &chunk)
+      : input_(std::make_shared<HeaderReader>(buf)),
+        reader_(pager(input_, chunk, chunk.rows)), chunk_(chunk) {}
 
-void pageMap(File &file, Chunk &chunk, Metrics &io) {
-  auto buf = read(file, chunk.range, io);
-  if ((chunk.first_data == chunk.range.start || chunk.encoded_pages) &&
-      pageHeaders(buf, chunk)) {
-    io.data_pages += chunk.data.size();
-    ++io.header_chunks;
-    return;
+  void set_max_page_header_size(uint32_t size) override {
+    reader_->set_max_page_header_size(size);
   }
-  auto input = std::make_shared<arrow::io::BufferReader>(buf);
-  auto reader = pager(input, chunk, chunk.rows);
-  uint32_t row = 0;
-  int64_t start = 0;
-  while (auto page = reader->NextPage()) {
-    int64_t end = unwrap(input->Tell());
-    require(start < end && end <= chunk.range.size, "invalid page offsets");
-    Range range{chunk.range.start + start, end - start};
-    if (page->type() == parquet::PageType::DICTIONARY_PAGE) {
-      require(!start && !chunk.dictionary.size,
-              "unexpected dictionary position");
-      chunk.dictionary = range;
-    } else {
+
+  std::shared_ptr<parquet::Page> NextPage() override {
+    auto page = reader_->NextPage();
+    if (page) {
+      int64_t start = input_->pageStart();
+      int64_t end = unwrap(input_->Tell());
+      require(start == end_ && start < end && end <= chunk_.range.size,
+              "invalid Parquet page offsets");
+      end_ = end;
+      Range range{chunk_.range.start + start, end - start};
+      if (page->type() == parquet::PageType::DICTIONARY_PAGE) {
+        require(!start && range.start + range.size == chunk_.first_data,
+                "unexpected dictionary position");
+        chunk_.dictionary = range;
+        return page;
+      }
       require(page->type() == parquet::PageType::DATA_PAGE ||
                   page->type() == parquet::PageType::DATA_PAGE_V2,
               "unsupported Parquet page");
       auto &data = static_cast<const parquet::DataPage &>(*page);
       require(data.num_values() > 0 &&
-                  static_cast<uint32_t>(data.num_values()) <= chunk.rows - row,
-              "invalid data page row count");
-      uint32_t next = row + static_cast<uint32_t>(data.num_values());
-      chunk.data.push_back({range, row, next, dictEncoding(data.encoding())});
-      row = next;
-      ++io.data_pages;
+                  static_cast<uint32_t>(data.num_values()) <=
+                      chunk_.rows - row_ &&
+                  (page->type() != parquet::PageType::DATA_PAGE_V2 ||
+                   static_cast<const parquet::DataPageV2 &>(data).num_rows() ==
+                       data.num_values()) &&
+                  (row_ || range.start == chunk_.first_data),
+              "invalid data page row count or offset");
+      uint32_t next = row_ + static_cast<uint32_t>(data.num_values());
+      bool dictionary = dictEncoding(data.encoding());
+      require(!dictionary || chunk_.dictionary.size, "missing dictionary");
+      chunk_.data.push_back({range, row_, next, dictionary});
+      row_ = next;
+      return page;
     }
-    start = end;
+    return page;
   }
-  require(row == chunk.rows, "page map does not cover row group");
-  chunk.dictionary_only =
-      chunk.dictionary.size &&
-      std::all_of(chunk.data.begin(), chunk.data.end(),
-                  [](const Page &p) { return p.dictionary; });
-}
+
+private:
+  std::shared_ptr<HeaderReader> input_;
+  std::unique_ptr<parquet::PageReader> reader_;
+  Chunk &chunk_;
+  int64_t end_ = 0;
+  uint32_t row_ = 0;
+};
 
 using ColumnSet = std::array<bool, BW_COLS>;
 using Chunks = std::vector<std::array<Chunk, BW_COLS>>;
+using Block = std::unique_ptr<fidx_block, decltype(&fidx_block_close)>;
+
+constexpr size_t kMapHeader = 16;
+constexpr size_t kMapEntry = 32;
+constexpr size_t kPageEntry = 24;
+
+size_t directoryEnd(uint32_t groups) {
+  return kMapHeader + kMapEntry * size_t{groups} * BW_COLS;
+}
+
+size_t entryOffset(uint32_t group, unsigned column) {
+  return kMapHeader + (size_t{group} * BW_COLS + column) * kMapEntry;
+}
+
+void appendChunk(std::vector<uint8_t> &map, uint32_t group, unsigned col,
+                 const Chunk &chunk) {
+  const size_t kOffset = map.size();
+  auto *entry = map.data() + entryOffset(group, col);
+  const int64_t kEnd = chunk.data.empty() ? chunk.range.start
+                                          : chunk.data.back().range.start +
+                                                chunk.data.back().range.size;
+  require(kEnd == chunk.range.start + chunk.range.size &&
+              (chunk.data.empty() ? !chunk.rows
+                                  : chunk.data.back().end == chunk.rows),
+          "Parquet pages do not cover the chunk");
+  require(chunk.dictionary.size <= UINT32_MAX, "dictionary page too large");
+  toLe(entry, chunk.dictionary.start, 8);
+  toLe(entry + 8, chunk.dictionary.size, 4);
+  toLe(entry + 12, chunk.data.size(), 4);
+  toLe(entry + 16, kOffset, 8);
+  toLe(entry + 24, chunk.ordinal, 4);
+  bool dictionary_only =
+      chunk.dictionary.size &&
+      std::all_of(chunk.data.begin(), chunk.data.end(),
+                  [](const Page &p) { return p.dictionary; });
+  toLe(entry + 28, dictionary_only, 4);
+  map.resize(kOffset + chunk.data.size() * kPageEntry);
+  auto *out = map.data() + kOffset;
+  for (const auto &page : chunk.data) {
+    require(page.range.size <= UINT32_MAX, "data page too large");
+    toLe(out, page.range.start, 8);
+    toLe(out + 8, page.range.size, 4);
+    toLe(out + 12, page.first, 4);
+    toLe(out + 16, page.end - page.first, 4);
+    toLe(out + 20, page.dictionary, 4);
+    out += kPageEntry;
+  }
+}
+
+class PageMap {
+public:
+  PageMap(const fidx_block *block, uint32_t groups)
+      : first_page_(directoryEnd(groups)) {
+    check(fidx_block_page_map(block, &data_, &size_));
+    require(size_ >= first_page_ && !std::memcmp(data_, "PMAP", 4) &&
+                fromLe(data_ + 4, 4) == 1 && fromLe(data_ + 8, 4) == groups &&
+                fromLe(data_ + 12, 4) == BW_COLS,
+            "invalid Parquet page map directory");
+  }
+
+  size_t size() const { return size_; }
+
+  bool dictionaryOnly(uint32_t group, unsigned col) const {
+    return fromLe(data_ + entryOffset(group, col) + 28, 4) == 1;
+  }
+
+  Chunk load(uint32_t group, unsigned col, const Chunk &metadata) const {
+    Chunk chunk = metadata;
+    const auto *entry = data_ + entryOffset(group, col);
+    uint64_t dictionary = fromLe(entry, 8), dict_size = fromLe(entry + 8, 4);
+    uint64_t count = fromLe(entry + 12, 4), offset = fromLe(entry + 16, 8);
+    uint64_t flags = fromLe(entry + 28, 4);
+    require(fromLe(entry + 24, 4) == static_cast<uint64_t>(chunk.ordinal) &&
+                offset >= first_page_ && offset <= size_ &&
+                count <= (size_ - offset) / kPageEntry && count <= chunk.rows &&
+                flags <= 1 && (count || !chunk.rows),
+            "invalid Parquet page map chunk entry");
+    uint64_t next = chunk.range.start;
+    const uint64_t kEnd = next + chunk.range.size;
+    require(dict_size <= kEnd - next && dictionary == (dict_size ? next : 0) &&
+                next + dict_size == static_cast<uint64_t>(chunk.first_data),
+            "invalid mapped dictionary range");
+    chunk.dictionary = {static_cast<int64_t>(dictionary),
+                        static_cast<int64_t>(dict_size)};
+    next += dict_size;
+    uint32_t row = 0;
+    bool dictionary_only = dict_size != 0;
+    for (uint64_t i = 0; i < count; ++i) {
+      const auto *p = data_ + offset + i * kPageEntry;
+      uint64_t bytes = fromLe(p + 8, 4), rows = fromLe(p + 16, 4);
+      uint64_t encoding = fromLe(p + 20, 4);
+      require(fromLe(p, 8) == next && bytes && bytes <= kEnd - next &&
+                  fromLe(p + 12, 4) == row && rows &&
+                  rows <= chunk.rows - row && encoding <= 1 &&
+                  (!encoding || dict_size),
+              "invalid mapped data page range");
+      const auto kNextRow = row + static_cast<uint32_t>(rows);
+      chunk.data.push_back(
+          {{static_cast<int64_t>(next), static_cast<int64_t>(bytes)},
+           row,
+           kNextRow,
+           encoding != 0});
+      row = kNextRow;
+      next += bytes;
+      dictionary_only &= encoding != 0;
+    }
+    require(next == kEnd && row == chunk.rows &&
+                dictionary_only == (flags != 0),
+            "mapped pages do not cover the chunk");
+    chunk.dictionary_only = dictionary_only;
+    return chunk;
+  }
+
+private:
+  const uint8_t *data_ = nullptr;
+  size_t size_ = 0;
+  size_t first_page_;
+};
 
 Chunks chunksFor(const parquet::FileMetaData &meta, int64_t file_size,
                  const bw_workload &work, const ColumnSet &used) {
@@ -364,6 +495,8 @@ Chunks chunksFor(const parquet::FileMetaData &meta, int64_t file_size,
       int64_t size = column->total_compressed_size();
       require(start >= 4 && size >= 0 && start <= file_size &&
                   size <= file_size - start &&
+                  column->data_page_offset() >= start &&
+                  column->data_page_offset() <= start + size &&
                   column->num_values() == work.rows[g] &&
                   column->file_path().empty(),
               "invalid or external Parquet column chunk");
@@ -372,26 +505,16 @@ Chunks chunksFor(const parquet::FileMetaData &meta, int64_t file_size,
       chunks[g][col].range = {start, size};
       chunks[g][col].rows = work.rows[g];
       chunks[g][col].first_data = column->data_page_offset();
-      for (auto &stats : column->encoding_stats()) {
-        if ((stats.page_type == parquet::PageType::DATA_PAGE ||
-             stats.page_type == parquet::PageType::DATA_PAGE_V2) &&
-            stats.count > 0) {
-          chunks[g][col].encoded_pages += static_cast<uint32_t>(stats.count);
-          chunks[g][col].all_encoded_pages_dictionary &=
-              dictEncoding(stats.encoding);
-        }
-      }
+      chunks[g][col].ordinal = ordinal;
     }
   }
   return chunks;
 }
 
 template <class Visit>
-void visitValues(const Buffer &buf, const Chunk &chunk, uint32_t rows,
-                 Visit visit) {
-  auto input = std::make_shared<arrow::io::BufferReader>(buf);
-  auto reader =
-      parquet::ColumnReader::Make(chunk.descriptor, pager(input, chunk, rows));
+void visitColumn(std::unique_ptr<parquet::PageReader> pages, const Chunk &chunk,
+                 uint32_t rows, Visit visit) {
+  auto reader = parquet::ColumnReader::Make(chunk.descriptor, std::move(pages));
   auto &column = static_cast<Column &>(*reader);
   const int16_t kValid = chunk.descriptor->max_definition_level();
   int16_t defs[1024];
@@ -404,13 +527,27 @@ void visitValues(const Buffer &buf, const Chunk &chunk, uint32_t rows,
     require(n > 0 && n <= rows - row && read_values >= 0 && read_values <= n,
             "invalid value batch");
     int64_t value = 0;
-    for (int64_t i = 0; i < n; ++i, ++row)
+    for (int64_t i = 0; i < n; ++i, ++row) {
       if (!kValid || defs[i] == kValid) {
         require(value < read_values, "definition level count mismatch");
         visit(row, view(values[value++]));
+      } else {
+        visit(row, std::string_view{});
       }
+    }
     require(value == read_values, "value count mismatch");
   }
+}
+
+template <class Visit>
+void visitValues(const Buffer &buf, const Chunk &chunk, uint32_t rows,
+                 Visit visit) {
+  auto input = std::make_shared<arrow::io::BufferReader>(buf);
+  visitColumn(pager(input, chunk, rows), chunk, rows,
+              [&](uint32_t row, std::string_view value) {
+                if (value.data())
+                  visit(row, value);
+              });
 }
 
 template <class Visit>
@@ -598,19 +735,59 @@ struct Workload : bw_workload {
 };
 
 using Reader = std::unique_ptr<fidx_reader, decltype(&fidx_reader_close)>;
+using Writer = std::unique_ptr<fidx_writer, decltype(&fidx_writer_close)>;
+
+size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
+                    const Bytes &source, const char *path, Metrics &io) {
+  std::vector<Writer> writers;
+  fidx_writer *columns[BW_COLS];
+  for (unsigned col = 0; col < BW_COLS; ++col) {
+    check(fidx_writer_open_hash(&columns[col], path, source.data(),
+                                bw_names[col], bw_pipes[col], FIDX_HASH_XXH64,
+                                1729, work.groups, work.rows));
+    writers.emplace_back(columns[col], fidx_writer_close);
+    check(fidx_writer_use_v5(columns[col]));
+  }
+  std::vector<uint8_t> map(directoryEnd(work.groups));
+  std::memcpy(map.data(), "PMAP", 4);
+  toLe(map.data() + 4, 1, 4);
+  toLe(map.data() + 8, work.groups, 4);
+  toLe(map.data() + 12, BW_COLS, 4);
+  for (uint32_t g = 0; g < work.groups; ++g) {
+    for (unsigned col = 0; col < BW_COLS; ++col) {
+      auto &chunk = chunks[g][col];
+      auto *writer = columns[col];
+      bool skip = chunk.rows < FIDX_MIN_ROWS;
+      check(skip ? fidx_writer_skip(writer) : fidx_writer_begin(writer));
+      if (chunk.rows) {
+        auto buf = read(file, chunk.range, io);
+        visitColumn(
+            std::make_unique<RecordingReader>(buf, chunk), chunk, chunk.rows,
+            [&](uint32_t, std::string_view value) {
+              if (!skip)
+                check(fidx_writer_add(writer, value.data(), value.size()));
+            });
+      }
+      if (!skip)
+        check(fidx_writer_end(writer));
+      appendChunk(map, g, col, chunk);
+      io.data_pages += chunk.data.size();
+      chunk.data.clear();
+    }
+  }
+  check(fidx_block_commit_with_page_map(path, columns, BW_COLS, map.data(),
+                                        map.size()));
+  return map.size();
+}
 
 Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
-             const ColumnSet &used, const std::string &sidecars, bool cold,
+             const ColumnSet &used, const fidx_block *block, const PageMap &map,
              Metrics &io) {
   std::vector<Reader> readers;
   for (unsigned col = 0; col < BW_COLS; ++col) {
     fidx_reader *raw = nullptr;
-    if (used[col]) {
-      auto path = sidecars + "/" + bw_names[col] + ".fidx";
-      if (cold)
-        require(bw_evict(path.c_str()) != 0, "sidecar eviction advice failed");
-      check(fidx_reader_open(&raw, path.c_str(), work.source, bw_names[col]));
-    }
+    if (used[col])
+      check(fidx_block_column(block, bw_names[col], &raw));
     readers.emplace_back(raw, fidx_reader_close);
   }
   fidx_scratch *raw = nullptr;
@@ -648,7 +825,7 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
     std::array<unsigned, BW_COLS> order{};
     std::iota(order.begin(), order.end(), 0u);
     std::stable_partition(order.begin(), order.end(), [&](unsigned col) {
-      return chunks[g][col].dictionary_only;
+      return used[col] && map.dictionaryOnly(g, col);
     });
     for (auto col : order) {
       std::vector<Probe> probes;
@@ -664,8 +841,10 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
                 {&term, &selection, selection.rows.cbegin(), {}, true});
         }
       }
-      if (!probes.empty())
-        refine(file, chunks[g][col], probes, io);
+      if (!probes.empty()) {
+        auto chunk = map.load(g, col, chunks[g][col]);
+        refine(file, chunk, probes, io);
+      }
     }
     for (uint32_t q = 0; q < work.query_count; ++q)
       for (auto row : candidates[q].rows)
@@ -737,62 +916,100 @@ Hits fullScan(File &file, const Chunks &chunks, const bw_workload &work,
 } // namespace
 
 int main(int argc, char **argv) try {
-  require(argc == 4 || argc == 5, "usage: fidx-parquet-replay PARQUET "
-                                  "WORKLOAD_DIR SIDECARS [both|scan|indexed]");
-  std::string_view mode = argc == 5 ? argv[4] : "both";
-  require(mode == "both" || mode == "scan" || mode == "indexed",
+  require(argc == 6 && std::string_view(argv[4]) == "--sidecar",
+          "usage: fidx-parquet-replay build|both|scan|indexed PARQUET "
+          "WORKLOAD_DIR --sidecar FILE.fidx");
+  const std::string_view kMode = argv[1];
+  require(kMode == "build" || kMode == "both" || kMode == "scan" ||
+              kMode == "indexed",
           "invalid replay mode");
-  std::string workload_dir = argv[2];
-  Workload work(workload_dir + "/workload.bin");
-  auto oracle = readOracle(workload_dir + "/oracle.rows", work);
-  auto file = unwrap(File::Open(argv[1]));
-  int64_t size = unwrap(file->GetSize());
-  auto start = Clock::now();
-  sourceCheck(*file, size, work);
-  double source_s = seconds(start);
-  auto parquet_file = parquet::ParquetFileReader::Open(file);
+  const char *parquet_path = argv[2], *sidecar_path = argv[5];
+  const std::string kWorkloadDir = argv[3];
+  Workload work(kWorkloadDir + "/workload.bin");
+  if (kMode == "build") {
+    const std::string_view kSidecar(sidecar_path);
+    struct stat parquet_stat {
+    }, sidecar_stat{};
+    require(kSidecar.size() > 5 &&
+                kSidecar.substr(kSidecar.size() - 5) == ".fidx" &&
+                !stat(parquet_path, &parquet_stat) &&
+                (stat(sidecar_path, &sidecar_stat) ||
+                 parquet_stat.st_dev != sidecar_stat.st_dev ||
+                 parquet_stat.st_ino != sidecar_stat.st_ino),
+            "sidecar must be a separate .fidx file");
+    auto start = Clock::now();
+    auto file = unwrap(File::Open(parquet_path));
+    int64_t size = unwrap(file->GetSize());
+    auto footer = readFooter(*file, size);
+    auto source = footer.identity(size);
+    ColumnSet all;
+    all.fill(true);
+    auto metadata = footer.metadata();
+    auto chunks = chunksFor(*metadata, footer.start, work, all);
+    Metrics io;
+    size_t map_bytes =
+        buildSidecar(*file, chunks, work, source, sidecar_path, io);
+    double elapsed = seconds(start);
+    check(fidx_verify_file(sidecar_path));
+    require(!stat(sidecar_path, &sidecar_stat),
+            "cannot stat published sidecar");
+    std::cout << "{\"phase\":\"build\",\"elapsed_s\":" << elapsed
+              << ",\"file_bytes\":" << size
+              << ",\"footer_bytes\":" << footer.bytes
+              << ",\"parquet_bytes\":" << io.bytes
+              << ",\"ranges\":" << io.ranges << ",\"groups\":" << work.groups
+              << ",\"map_bytes\":" << map_bytes
+              << ",\"data_pages\":" << io.data_pages
+              << ",\"sidecar_file_bytes\":" << sidecar_stat.st_size << "}\n";
+    return 0;
+  }
+  auto oracle = readOracle(kWorkloadDir + "/oracle.rows", work);
   ColumnSet used{};
   for (uint32_t q = 0; q < work.query_count; ++q)
     for (uint32_t t = 0; t < work.queries[q].count; ++t)
       used[work.queries[q].terms[t].column] = true;
-  auto chunks = chunksFor(*parquet_file->metadata(), size, work, used);
   auto digest = resultDigest(oracle);
   size_t matches_count = 0;
   for (const auto &rows : oracle)
     matches_count += rows.size();
-  std::cout << "{\"phase\":\"source\",\"sha256_s\":" << source_s
-            << ",\"file_bytes\":" << size << ",\"groups\":" << work.groups
-            << ",\"queries\":" << work.query_count << "}\n"
-            << std::flush;
   for (bool use_index : {false, true}) {
-    if (mode == (use_index ? "scan" : "indexed"))
+    if (kMode == (use_index ? "scan" : "indexed"))
       continue;
-    if (use_index) {
-      require(bw_evict(argv[1]) != 0, "Parquet eviction advice failed");
-      Metrics prep;
-      auto disk = storageBytes();
-      start = Clock::now();
-      for (auto &group : chunks)
-        for (auto &chunk : group)
-          if (chunk.rows)
-            pageMap(*file, chunk, prep);
-      std::cout << "{\"phase\":\"page_map\",\"elapsed_s\":" << seconds(start)
-                << ",\"parquet_bytes\":" << prep.bytes
-                << ",\"kernel_bytes\":" << readDelta(disk, storageBytes())
-                << ",\"ranges\":" << prep.ranges
-                << ",\"header_chunks\":" << prep.header_chunks
-                << ",\"data_pages\":" << prep.data_pages << "}\n"
-                << std::flush;
-    }
     for (bool cold : {true, false}) {
-      if (cold)
-        require(bw_evict(argv[1]) != 0, "Parquet eviction advice failed");
+      if (cold) {
+        require(bw_evict(parquet_path) != 0, "Parquet eviction advice failed");
+        if (use_index)
+          require(bw_evict(sidecar_path) != 0,
+                  "sidecar eviction advice failed");
+      }
       Metrics io;
       auto disk = storageBytes();
-      start = Clock::now();
-      auto hits = use_index
-                      ? indexed(*file, chunks, work, used, argv[3], cold, io)
-                      : fullScan(*file, chunks, work, io);
+      auto start = Clock::now();
+      auto file = unwrap(File::Open(parquet_path));
+      int64_t size = unwrap(file->GetSize());
+      auto identity_start = Clock::now();
+      auto footer = readFooter(*file, size);
+      auto source = use_index ? footer.identity(size) : Bytes{};
+      double identity_s = seconds(identity_start);
+      auto metadata = footer.metadata();
+      auto chunks = chunksFor(*metadata, footer.start, work, used);
+      double open_s = 0, map_s = 0;
+      size_t map_bytes = 0;
+      Hits hits;
+      if (use_index) {
+        auto open_start = Clock::now();
+        fidx_block *raw = nullptr;
+        check(fidx_block_open(&raw, sidecar_path, source.data()));
+        Block block(raw, fidx_block_close);
+        open_s = seconds(open_start);
+        auto map_start = Clock::now();
+        PageMap map(block.get(), work.groups);
+        map_s = seconds(map_start);
+        map_bytes = map.size();
+        hits = indexed(*file, chunks, work, used, block.get(), map, io);
+      } else {
+        hits = fullScan(*file, chunks, work, io);
+      }
       double elapsed = seconds(start);
       auto kernel = readDelta(disk, storageBytes());
       auto actual = resultDigest(hits);
@@ -801,6 +1018,11 @@ int main(int argc, char **argv) try {
       std::cout << "{\"phase\":\"" << (use_index ? "indexed" : "full_scan")
                 << "\",\"cache\":\"" << (cold ? "cold" : "warm")
                 << "\",\"elapsed_s\":" << elapsed
+                << ",\"footer_s\":" << identity_s
+                << ",\"footer_bytes\":" << footer.bytes
+                << ",\"footer_ranges\":" << footer.reads
+                << ",\"sidecar_open_s\":" << open_s << ",\"map_s\":" << map_s
+                << ",\"map_bytes\":" << map_bytes
                 << ",\"parquet_bytes\":" << io.bytes
                 << ",\"kernel_bytes\":" << kernel << ",\"ranges\":" << io.ranges
                 << ",\"data_pages\":" << io.data_pages

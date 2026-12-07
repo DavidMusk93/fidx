@@ -13,6 +13,35 @@ four header bytes reserved as zero. All members are v5 and their extents
 exclude a member checksum. The last four bytes of the package carry the
 CRC32C for the complete envelope, padding, and members.
 
+A FIDB v4 package adds a `PAGE_MAP` to this layout. The column directory
+starts at byte 64 rather than 48. Bytes 48–55 and 56–63 hold the map offset
+and length as `u64` values. The map starts immediately after the last
+member and ends immediately before the single CRC32C trailer. It must be
+nonempty. The library treats its bytes as opaque; `fidx_block_page_map()`
+borrows a mapped view from the package handle.
+
+The native Parquet tool writes `PMAP` version 1, with little-endian fields.
+The 16-byte header holds the four-byte `PMAP` magic, version, row-group
+count and indexed column count. The latter three fields are `u32`. A
+32-byte directory entry for each `(row group, indexed column)` follows in
+row-group order, then workload column order.
+
+| Entry | Fields in order |
+| --- | --- |
+| Chunk (32 bytes) | dictionary offset `u64` (zero if absent), dictionary length `u32`, data page count `u32`, map-relative offset of the data page records `u64`, Parquet leaf ordinal `u32`, all-pages-dictionary flag `u32` |
+| Data page (24 bytes) | Parquet offset `u64`, compressed length `u32` (including page header), first row `u32`, row count `u32`, dictionary-encoding flag `u32` |
+
+Dictionary lengths include their page header. Byte ranges are absolute
+in the Parquet file and rows are relative to their group. Replay validates
+each used chunk's page records against the footer's byte range, ordinal
+and row count before requesting data pages. This map supports flat
+required or nullable byte arrays.
+
+These Parquet packages use `SHA256(u64_le(file_size) || footer_bytes ||
+u32_le(footer_length))` for the source identity. This binds the package to
+the size and footer of an immutable source snapshot. It does not detect
+changes to data pages that leave the size and footer intact.
+
 `FIDX_OPEN_FAST` (the default) does not checksum the v5 payload.
 It checks structure and accesses only the selected filter and bucket
 records and posting pages. Use `FIDX_OPEN_VERIFY` or `fidx_verify_file`

@@ -15,7 +15,8 @@ enum {
 
 /* A block package carries complete column members. */
 enum { FX_BLOCK_PREFIX = 48, FX_BLOCK_ENTRY = 20, FX_BLOCK_COLUMNS = 1024,
-       FX_BLOCK_HEADER_MAX = 8 * 1024 * 1024, FX_BLOCK_CHECKSUM = 3 };
+       FX_BLOCK_HEADER_MAX = 8 * 1024 * 1024, FX_BLOCK_CHECKSUM = 3,
+       FX_BLOCK_PAGE_MAP = 4, FX_BLOCK_MAP_PREFIX = 64 };
 typedef struct fx_storage fx_storage;
 fidx_status fx_storage_open(fx_storage **out, const char *path);
 void fx_storage_retain(fx_storage *storage);
