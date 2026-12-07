@@ -111,6 +111,7 @@ export function createTracePanel(container, {bloomGrid, onInspect}) {
   form.append(controls, keyRow, examples);
   container.replaceChildren(heading, form,
     el('p', 'Candidate rows must be checked against Parquet. READ and SKIPPED show the page plan; this tool does not open Parquet.', 'subtle'),
+    el('p', 'Row IDs restart at 0 in each group. Posting deltas accumulate only within that group; the first matching row can be greater than 0.', 'subtle'),
     progress, output, copy);
   container.setAttribute('aria-labelledby', 'trace-title');
 
@@ -219,21 +220,25 @@ export function createTracePanel(container, {bloomGrid, onInspect}) {
       flow.append(step('04 · Legacy occupancy', occupancy));
     } else flow.append(step('04 · Fingerprint buckets', 'Skipped.'));
     const posting = el('div');
+    posting.append(el('p', `Group ${result.group} row space: ${result.rowSpace.count
+      ? `${result.rowSpace.origin}–${result.rowSpace.count - 1}` : 'empty'}`, 'subtle'));
     if (d?.inline !== undefined) {
-      posting.append(el('span', 'INLINE K=1', 'badge inline'), el('p', `Row ${d.inline} is in the reference itself. No posting page is read.`, 'code'));
+      posting.append(el('span', 'INLINE K=1', 'badge inline'), el('p', `RG row ${d.inline} is in the reference itself. No posting page is read.`, 'code'));
     } else if (d?.frameCount) {
       posting.append(el('p', `${d.frameCount} frames decoded`, 'code'));
       for (const frame of d.frames) {
         const row = el('div', undefined, 'trace-frame');
         row.append(el('span', `${frame.codec} · ${frame.rows.length} rows · base ${frame.base} → last ${frame.last} · remaining ${frame.remaining} · next ${offset(frame.next)}`, 'code'),
+          el('p', `Encoded deltas: ${frame.deltas.slice(0, 16).join(', ')}${frame.deltas.length > 16 ? ' …' : ''} · base ${frame.base} + first delta ${frame.deltas[0]} = RG row ${frame.rows[0]}`, 'rows'),
           inspectButton(`Page ${frame.page} ↗`, selected, 'postings', frame.page, result.group));
         posting.append(row);
       }
       if (d.frameCount > d.frames.length) posting.append(el('p', `Showing the first ${d.frames.length} frame headers. All frames contributed to the candidate count.`, 'subtle'));
     }
+    if (d?.deltas) posting.append(el('p', `Encoded LEB128 deltas (base ${d.base}): ${d.deltas.slice(0, 128).join(', ')}${d.deltas.length > 128 ? ' …' : ''}`, 'rows'));
     if (result.status === 'ok') {
       const preview = result.rows.slice(0, 128);
-      posting.append(el('p', preview.length ? `Rows: ${preview.join(', ')}${preview.length < result.rows.length ? ` … (${count(result.rows.length)} total)` : ''}` : 'No candidate rows.', 'rows'));
+      posting.append(el('p', preview.length ? `Reconstructed RG rows: ${preview.join(', ')}${preview.length < result.rows.length ? ` … (${count(result.rows.length)} total)` : ''}` : 'No candidate rows.', 'rows'));
     } else posting.append(el('p', 'The index cannot narrow this group.', 'code'));
     flow.append(step('05 · Posting rows', posting));
     const pagePlan = el('div');

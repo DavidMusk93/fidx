@@ -50,6 +50,9 @@ static fidx_writer *build_layout(const char *file, unsigned version, const char 
             if (g == 0) {
                 key = i == 0 ? "" : i == 7 ? "solo" : i < 1200 && i % 3 != 0 ? "common" :
                       i == 1203 ? "a/range" : i == 2047 ? "abc/solo" : NULL;
+            } else if (g == 2) {
+                /* The same keys restart at local row zero after a skipped group. */
+                key = i == 0 || i == 17 ? "" : i == 7 ? "solo" : NULL;
             } else if (g == 3 && version == 2 && i < 9000) {
                 /* Dense no-run Roaring container inside a much larger slot domain. */
                 do {

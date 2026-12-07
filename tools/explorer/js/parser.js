@@ -438,14 +438,17 @@ export async function readLegacy(member, group) {
 }
 
 export function legacyRows(bytes, at, end, count, rowCount, collect = false) {
-  const rows = [];
+  const rows = [], deltas = [];
   let row = 0;
   for (let i = 0; i < count; ++i) {
     const delta = leb(bytes, at, end);
     at = delta.pos;
     row += delta.value;
     check((!i || delta.value > 0) && row < rowCount, 'Invalid legacy row delta');
-    if (collect) rows.push(row);
+    if (collect) {
+      rows.push(row);
+      deltas.push(delta.value);
+    }
   }
-  return {rows, end: at};
+  return {rows, deltas, end: at};
 }

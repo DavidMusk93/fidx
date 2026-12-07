@@ -121,18 +121,22 @@ function bucketGrid(record) {
 
 function frameFields(frame) {
   const {start, size} = frame;
-  return [field('Rows remaining', frame.remaining, start, 4), field('Last row', frame.last, start + 4, 4),
-    field('Preceding row', frame.base, start + 8, 4), field('Next reference', offset(frame.next), start + 12, 4),
+  return [field('Rows remaining', frame.remaining, start, 4), field('Last RG row', frame.last, start + 4, 4),
+    field('Preceding RG row (delta base)', frame.base, start + 8, 4), field('Next reference', offset(frame.next), start + 12, 4),
     field(frame.codec, `${frame.rows.length} rows${frame.width ? ` · ${frame.width} bits/delta` : ''}`, start + 16, size - 16)];
 }
 
-function postingVisual(frames) {
+function postingVisual(frames, group) {
   const body = el('div');
+  body.append(el('p', `Group ${group.ordinal} row IDs start at 0 and range through ${group.rows - 1}. Each posting list starts with base 0; later frames continue from the preceding matching row in this group.`, 'subtle'));
   for (const frame of frames) {
     const row = el('details', undefined, 'visual');
     row.open = frames.length <= 3;
-    row.append(el('summary', `${frame.codec} · rows ${frame.rows[0]}–${frame.last} · ${offset(frame.start)}`),
-      fieldRows(frameFields(frame)), el('p', frame.rows.join(', '), 'rows'));
+    row.append(el('summary', `${frame.codec} · RG rows ${frame.rows[0]}–${frame.last} · ${offset(frame.start)}`),
+      fieldRows(frameFields(frame)),
+      el('p', `Encoded deltas: ${frame.deltas.join(', ')}`, 'rows'),
+      el('p', `Base ${frame.base} + first delta ${frame.deltas[0]} = RG row ${frame.rows[0]}`, 'code'),
+      el('p', `Reconstructed RG rows: ${frame.rows.join(', ')}`, 'rows'));
     body.append(row);
   }
   return body;
@@ -222,7 +226,10 @@ async function inspect() {
       if (member.tiered) fields.push(field('Buckets', group.buckets, layout, 4),
         field('Posting pages', group.pages, layout + 4, 4), field('Bloom blocks', group.filters, layout + 8, 4));
       else fields.push(field('Group bytes (LEB128)', group.legacy.size, group.delta.start, group.delta.size));
-      result = {...result, fields, area: member.shared ? file.header : member.header};
+      result = {...result, fields, area: member.shared ? file.header : member.header,
+        visual: el('p', group.rows
+          ? `Group ${g} row IDs start at 0. Its row count defines the local range 0–${group.rows - 1}; posting deltas never carry over from another group.`
+          : `Group ${g} is empty and has no row IDs.`, 'subtle')};
     } else if (group && name === 'legacy') {
       const legacy = await readLegacy(member, group);
       if (legacy) result = {...result, fields: legacy.fields, area: group.legacy, visual: legacyVisual(legacy),
@@ -260,9 +267,9 @@ async function inspect() {
         }
         const fields = [field('Page bytes used', page.used, page.start, 4),
           field('Zero padding', `${4092 - page.used} bytes`, page.start + page.used, 4092 - page.used),
-          field(member.version === 5 ? 'Reserved trailer' : 'Unit CRC32C', '4 bytes', page.start + 4092, 4)];
+          field(member.version >= 5 ? 'Reserved trailer' : 'Unit CRC32C', '4 bytes', page.start + 4092, 4)];
         result = {...result, title: `Tier 2 · Posting page ${i}`, fields, area: range(page.start, 4096),
-          visual: postingVisual(frames), extra: {frames}};
+          visual: postingVisual(frames, group), extra: {frames, rowSpace: {origin: 0, count: group.rows}}};
       }
     }
     if (state !== current || request !== inspection) return;

@@ -122,5 +122,6 @@ export function decodeFrame(bytes, offset, rowCount, ref) {
     return row;
   });
   check(row === last, 'Posting last row mismatch');
-  return {remaining, last, base, next, rows, end: packed.end, width: packed.width, codec: remaining >= 128 ? 'BP128' : 'StreamVByte'};
+  return {remaining, last, base, next, rows, deltas: packed.deltas, end: packed.end, width: packed.width,
+    codec: remaining >= 128 ? 'BP128' : 'StreamVByte'};
 }

@@ -61,6 +61,17 @@ try {
     assert.deepEqual(result.rows, rows ? rows.split(',').map(Number) : [], `${name}, g${group}, ${key}`);
     if (result.status === 'unavailable') assert.equal(result.detail?.count ?? 0, Number(count));
     const detail = result.detail;
+    assert.deepEqual(result.rowSpace, {origin: 0, count: member.groups[Number(group)].rows});
+    for (const frame of detail?.frames ?? []) {
+      let row = frame.base;
+      assert.deepEqual(frame.deltas.map(delta => row += delta), frame.rows);
+      if (frame.deltas[0] === 0) coverage.add('zero first delta');
+      if (frame.base === 0 && frame.rows[0] > 0) coverage.add('nonzero first match');
+    }
+    if (detail?.deltas) {
+      let row = detail.base;
+      assert.deepEqual(detail.deltas.map(delta => row += delta), result.rows);
+    }
     if (detail?.rank) {
       const data = await readLegacy(member, member.groups[Number(group)]);
       let expectedRank = 0;
@@ -81,8 +92,15 @@ try {
     if (group === '1' && result.status === 'unavailable') coverage.add('short group');
     ++lookups;
   }
-  assert.deepEqual([...coverage].sort(), ['BP128', 'Bloom reject', 'Roaring rank', 'StreamVByte', 'inline', 'multi-frame', 'prefix', 'short group', 'stored rank']);
+  assert.deepEqual([...coverage].sort(), ['BP128', 'Bloom reject', 'Roaring rank', 'StreamVByte', 'inline', 'multi-frame',
+    'nonzero first match', 'prefix', 'short group', 'stored rank', 'zero first delta']);
   assert.equal(files.size, 18);
+  for (const {member} of files.values()) {
+    const empty = prepare(member, encode.encode(''));
+    assert.deepEqual((await traceGroup(member, member.groups[0], empty)).rows, [0]);
+    assert.deepEqual((await traceGroup(member, member.groups[2], empty)).rows, [0, 17]);
+    assert.deepEqual((await traceGroup(member, member.groups[2], prepare(member, encode.encode('solo')))).rows, [7]);
+  }
   for (let flags = 0; flags <= 3; ++flags) {
     const member = files.get(`v6-flags${flags}.fidx`).member;
     assert.equal(member.flags, flags);

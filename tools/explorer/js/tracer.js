@@ -47,6 +47,8 @@ function legacyTrace(group, hash, data) {
   }
   const list = legacyRows(data.bytes, count.pos, data.end, count.value, group.rows, true);
   detail.posting = range(data.start + post, list.end - post);
+  detail.base = 0;
+  detail.deltas = list.deltas;
   return {status: 'ok', rows: list.rows, detail};
 }
 
@@ -143,5 +145,5 @@ export async function traceGroup(member, group, prepared, map, mapColumn, signal
   cancelled(signal);
   const io = map && mapColumn != null ? planPages(await readMapChunk(map, group.ordinal, mapColumn, group.rows), result) : null;
   cancelled(signal);
-  return {...result, group: group.ordinal, io};
+  return {...result, group: group.ordinal, rowSpace: {origin: 0, count: group.rows}, io};
 }

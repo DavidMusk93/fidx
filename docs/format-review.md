@@ -99,3 +99,24 @@ bit-by-bit checks agree with every traced rank; explicit tests cover slots
 0, 511, 512, 1023 and the final slot. Chromium verifies stored checkpoint
 byte highlights, rebuilt Roaring labels and the local-popcount trace.
 Measured changed-line coverage is 35/35 JavaScript lines.
+
+## Row-group row IDs
+
+Row IDs already reset to zero in each row group, including after a skipped
+group. Posting deltas reconstruct increasing matching IDs inside that
+group. The first frame has base zero; later frames carry the preceding
+matching row as their delta base. A key's first match need not be row zero.
+
+The inspector and lookup trace now label the group row space, frame base,
+encoded deltas and reconstructed group-relative rows separately. Trace
+JSON includes the deltas and row-space origin. The fixture uses the same
+empty key at group 0 row 0 and group 2 rows 0 and 17, and `solo` at row 7
+in both groups. It tests reset behavior without changing actual row IDs.
+The v6 posting-page reserved trailer is now labeled consistently with v5.
+
+All 18 fixtures pass 1,296 native/JavaScript comparisons, including row
+zero in multiple groups, a zero first delta, nonzero first matches and
+continuation frames. Native and FIL-C CTest both pass 5/5. Chromium checks
+the decoded delta/row displays, per-group traces, ranks and mobile layout.
+Changed-line JavaScript coverage is 30/32 lines; the two unexecuted lines
+format the empty row-space label.
