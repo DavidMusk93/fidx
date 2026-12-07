@@ -93,6 +93,8 @@ fidx_status fidx_writer_open_hash(fidx_writer **out, const char *path,
 /* Before submitting any group, select AUTO (default, v2) or RAW (v1 for
  * older readers). AUTO picks the smaller occupancy payload in each group. */
 fidx_status fidx_writer_set_bitmap_mode(fidx_writer *writer, fidx_bitmap_mode mode);
+/* Opt in to the v3 layout before submitting any group. */
+fidx_status fidx_writer_use_v3(fidx_writer *writer);
 fidx_status fidx_writer_skip(fidx_writer *writer);
 fidx_status fidx_writer_begin(fidx_writer *writer);
 /* A NULL key with size zero is null. Pass a non-NULL pointer for empty bytes. */

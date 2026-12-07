@@ -55,17 +55,29 @@ class Fidx:
             function.argtypes = arguments
             function.restype = returns
             setattr(self, name if name != "and" else "intersect", function)
+        self.writer_use_v3 = getattr(lib, "fidx_writer_use_v3", None)
+        if self.writer_use_v3:
+            self.writer_use_v3.argtypes = [P]
+            self.writer_use_v3.restype = c.c_int
 
     def check(self, status, operation):
         if status != OK:
             raise RuntimeError(f"{operation}: {self.status_string(status).decode()}")
 
-    def writer(self, path, source, column, pipeline, seed, counts, hash_name):
+    def writer(self, path, source, column, pipeline, seed, counts, hash_name, layout="v2"):
         handle = P()
         self.check(self.writer_open_hash(c.byref(handle), os.fsencode(path), source, column.encode(),
                                          pipeline.encode(), HASHES[hash_name], seed,
                                          len(counts), (U * len(counts))(*counts)),
                    f"open writer for {column}")
+        if layout == "v3":
+            try:
+                if not self.writer_use_v3:
+                    raise ValueError("this library cannot write v3")
+                self.check(self.writer_use_v3(handle), "select v3")
+            except Exception:
+                self.writer_close(handle)
+                raise
         return handle
 
     def reader(self, path, source, column):

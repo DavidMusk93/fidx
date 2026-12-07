@@ -229,3 +229,15 @@ TARGET (v3 Final-Stage) — Zero-Copy, 3-Tier, Fingerprint-Gated, Page-Framed:
   of 1,295/903 ms and Bloom of 855/643 ms. FIDX read 6,046 data pages versus
   Bloom's 29,568. Both returned 42,840 exact rows with digest
   `7e6f8f476b277c4361d3c7eeedf1315e01679aaaf8fd9d87a43192b5f37b9772`.
+- **Stage 1 (`4a7560528b637363e6c21c982983473768314890`)**: Passed the
+  compatibility gate. Zig and Fil-C passed all four DST seeds with `-Werror`,
+  including one bit flipped at every byte in a v1 and a v2 header/group,
+  and reciprocal tests against division. Twelve generated legacy files and
+  all four benchmark sidecars were byte identical before and after. The
+  microbench equality check passed (3.292 ns division, 0.851 ns reciprocal).
+  In three alternating build pairs reusing Bloom, median summed column
+  wall time was 226 → 199 ms, CPU was 199 → 184 ms, and C wall time was
+  99 → 86 ms. This repeat exposes the original build wall time as an
+  outlier. Five cold/warm FIDX replay repeats measured 1,295 → 1,094 ms
+  and 903 → 871 ms respectively. Sidecar bytes, data pages and ordered
+  full-scan digest were identical. These gains do not establish 3–5×.

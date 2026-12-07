@@ -59,7 +59,7 @@ def build_fidx(args, api, source, counts, column, pipeline):
     filename = args.sidecar_dir / f"{column}.fidx"
     groups = []
     start_wall, start_cpu = perf_counter_ns(), process_time_ns()
-    writer = api.writer(filename, source, column, pipeline, args.seed, counts, args.hash)
+    writer = api.writer(filename, source, column, pipeline, args.seed, counts, args.hash, args.layout)
     c_wall = 0
     try:
         with pq.ParquetFile(args.parquet) as pf:
@@ -128,7 +128,7 @@ def build(args):
         raise RuntimeError("Parquet snapshot changed during build")
     result = {
         "schema": 1, "parquet_sha256": source, "parquet_stat": before,
-        "group_rows": counts, "seed": args.seed, "hash": args.hash,
+        "group_rows": counts, "seed": args.seed, "hash": args.hash, "layout": args.layout,
         "columns": columns, "bloom": bloom_stats,
         "files": {p.name: sha256(p) for p in sorted(args.sidecar_dir.iterdir())},
     }
@@ -505,6 +505,7 @@ def main():
         if name == "build":
             cmd.add_argument("--seed", type=lambda s: int(s, 0), default=1729)
             cmd.add_argument("--hash", choices=HASHES, default="fnv-mix")
+            cmd.add_argument("--layout", choices=("v2", "v3"), default="v2")
             cmd.add_argument("--pipeline", action="append", default=[])
             cmd.add_argument("--bloom-fpr", type=float, default=.01)
             cmd.add_argument("--reuse-bloom-from", type=Path)

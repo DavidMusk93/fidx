@@ -18,7 +18,8 @@ and are strictly sorted by bytes. An IEEE CRC-32 over the prefix and directory
 ends the header. The header is at most 8 MiB.
 
 Every member is a complete `FIDX` file with member-relative offsets. One
-package can contain both member versions. The first
+package can contain different member versions, including [v3](format-v3.md).
+The first
 member starts immediately after the envelope header; all members are contiguous
 and the last ends at EOF. The packer requires identical source identities and
 row-group counts from all inputs. The reader checks the envelope identity and

@@ -18,13 +18,19 @@ MAX_GROUPS = 1048576
 def member_header(file):
     prefix = file.read(MEMBER_PREFIX)
     if (len(prefix) != MEMBER_PREFIX or prefix[:8] not in
-            (b"FIDX\x01\0\0\0", b"FIDX\x02\0\0\0") or
+            (b"FIDX\x01\0\0\0", b"FIDX\x02\0\0\0", b"FIDX\x03\0\0\0") or
             prefix[25] != prefix[4] or prefix[26:28] != b"\0\0"):
         raise ValueError("expected a supported FIDX column file")
     header_size, file_size, groups = struct.unpack_from("<IQI", prefix, 8)
     name_size, = struct.unpack_from("<I", prefix, 68)
+    tiered = prefix[4] == 3
+
+    def size_for(pipeline_size):
+        base = 80 + name_size + pipeline_size
+        return (base + 16 * groups + 63) & ~63 if tiered else base + 9 * groups
+
     if not (0 < name_size <= 4096 and groups <= MAX_GROUPS and
-            80 + name_size + 9 * groups < header_size <= 144 + name_size + 9 * groups and
+            size_for(1) <= header_size <= size_for(64) and
             header_size <= file_size == os.fstat(file.fileno()).st_size):
         raise ValueError("invalid column header sizing")
     header = prefix + file.read(header_size - MEMBER_PREFIX)
@@ -32,11 +38,15 @@ def member_header(file):
         raise ValueError("invalid column header CRC")
     name = header[72:72 + name_size]
     pipeline_size, = struct.unpack_from("<I", header, 72 + name_size)
-    if b"\0" in name or not (0 < pipeline_size <= 64 and header_size == 80 + name_size + pipeline_size + 9 * groups):
+    if b"\0" in name or not (0 < pipeline_size <= 64 and header_size == size_for(pipeline_size)):
         raise ValueError("invalid column name or pipeline")
     counts_at = 76 + name_size + pipeline_size
     file.seek(0)
-    return name, prefix[36:68], header[counts_at:counts_at + groups * 4], file_size
+    if tiered:
+        counts = b"".join(header[at:at + 4] for at in range(counts_at, counts_at + groups * 16, 16))
+    else:
+        counts = header[counts_at:counts_at + groups * 4]
+    return name, prefix[36:68], counts, file_size
 
 
 def file_stamp(fd):

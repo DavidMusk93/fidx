@@ -8,7 +8,7 @@ then evaluates the original predicate on the surviving rows.
 An index can contain one column or all indexed columns in one block package.
 The reader checks the expected snapshot identity and column, validates
 postings, and does not narrow a query when it cannot obtain a safe list.
-See the [wire format](docs/format.md).
+See the wire formats for [v1/v2](docs/format.md) and [v3](docs/format-v3.md).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
@@ -33,9 +33,11 @@ open, use the normal Parquet read path. See [the public API](include/fidx.h)
 for buffer ownership and error handling.
 
 New writers use v2 and choose the smaller occupancy encoding per row group:
-raw bitmap with rank checkpoints, or portable Roaring. Readers accept both
-v1 and v2. To produce a v1 file, call `fidx_writer_set_bitmap_mode` with
-`FIDX_BITMAP_RAW` before adding any groups.
+raw bitmap with rank checkpoints, or portable Roaring. To produce a v1 file,
+call `fidx_writer_set_bitmap_mode` with `FIDX_BITMAP_RAW` before adding any
+groups. Call `fidx_writer_use_v3` instead to write a v3 file with lazy
+filter, directory and posting page validation. Readers accept all three
+versions. The benchmark accepts `build --layout v3`.
 
 To choose a key transform for your data, call `fidx_profile_pipelines`
 with row byte views and the candidate DSLs supported by your queries. It

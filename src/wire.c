@@ -71,6 +71,23 @@ uint32_t fx_crc(const uint8_t *p, size_t n)
     return fx_crc_extend(0, p, n);
 }
 
+uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n)
+{
+    static const uint32_t table[16] = {
+        0x00000000u, 0x105ec76fu, 0x20bd8edeu, 0x30e349b1u,
+        0x417b1dbcu, 0x5125dad3u, 0x61c69362u, 0x7198540du,
+        0x82f63b78u, 0x92a8fc17u, 0xa24bb5a6u, 0xb21572c9u,
+        0xc38d26c4u, 0xd3d3e1abu, 0xe330a81au, 0xf36e6f75u
+    };
+    crc = ~crc;
+    while (n--) {
+        crc ^= *p++;
+        crc = (crc >> 4) ^ table[crc & 15];
+        crc = (crc >> 4) ^ table[crc & 15];
+    }
+    return ~crc;
+}
+
 uint32_t fx_identity(const uint8_t source[FIDX_SOURCE_BYTES], const char *column,
                      const char *pipeline, fidx_hash hash, uint64_t seed)
 {

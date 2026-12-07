@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 enum {
-    FX_V1 = 1, FX_V2 = 2, FX_REP_RAW = 1, FX_REP_TAGGED = 2,
+    FX_V1 = 1, FX_V2 = 2, FX_V3 = 3, FX_REP_RAW = 1, FX_REP_TAGGED = 2, FX_REP_TIERED = 3,
     FX_HEADER = 72, FX_GROUP_HEADER = 16, FX_CRC = 4,
     FX_RANK = 512, FX_STRIDE = 32, FX_COLUMN_MAX = 4096, FX_PIPE_MAX = 64
 };
@@ -111,6 +111,7 @@ void fx_put64(uint8_t *p, uint64_t n);
 bool fx_getvar(const uint8_t **p, const uint8_t *end, uint32_t *n);
 uint32_t fx_crc(const uint8_t *p, size_t n);
 uint32_t fx_crc_extend(uint32_t crc, const uint8_t *p, size_t n);
+uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n);
 uint32_t fx_identity(const uint8_t source[FIDX_SOURCE_BYTES], const char *column,
                      const char *pipeline, fidx_hash hash, uint64_t seed);
 static inline uint32_t fx_version_identity(uint32_t crc, uint8_t version)
