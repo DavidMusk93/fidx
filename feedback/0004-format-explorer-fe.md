@@ -1,13 +1,13 @@
 ---
 id: "0004"
 title: "Interactive Client-Side FIDX Format Explorer Frontend (sqlite-internals / page_explorer style)"
-status: proposed
+status: in_progress
 priority: P1
 area: [wire-format, docs, tools]
 created: 2026-12-07
 updated: 2026-12-07
 target_gain: "Zero-friction visual understanding, debugging, and live lookup tracing for v1-v5 & FIDB sidecars"
-compat: "100% client-side static web app (GitHub Pages ready); reads v1, v2, v3, v4, v5 standalone & FIDB v1/v2 packages"
+compat: "100% client-side static web app (GitHub Pages ready); reads FIDX v1–v5 and FIDB v1–v4"
 ---
 
 # 0004: Interactive Client-Side FIDX Format Explorer Frontend
@@ -113,3 +113,11 @@ Browser (100% Client-Side, File/Blob slice -> DataView, handles 200 MB+ files la
 ## Decision & Verification Log
 
 - **2026-12-07**: Proposed following `0003` completion (`b75003e`).
+
+- **Stage 1:** Node and the C fixture agreed on 704 lookups across 11 files
+  (FIDX v1–v5 and FIDB v1–v4) and on 873 vectors for all three hashes and
+  both checksum algorithms. Tests cover legacy bitmap and Roaring containers,
+  prefix eligibility, Bloom rejection, inline hits, BP128 and StreamVByte
+  frames, PAGE_MAP ranges, and checksum corruption. All five CTest tests
+  passed. Opening and tracing a miss in each of the three real FIDB packages
+  from `0003` read 984–1,048 bytes per file in the Node range reader.
