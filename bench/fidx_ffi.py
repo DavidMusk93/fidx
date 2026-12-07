@@ -1,0 +1,101 @@
+"""Arrow binary buffers in, row IDs out. Only the benchmark uses Python."""
+
+import ctypes as c
+import os
+
+import pyarrow as pa
+
+MIN_ROWS = 1024
+OK, UNAVAILABLE = 0, 1
+EQ, PREFIX = 1, 2
+HASHES = {"fnv-mix": 1, "xxh64": 2}
+P, U, Z = c.c_void_p, c.c_uint32, c.c_size_t
+
+
+class Rows(c.Structure):
+    _fields_ = [("rows", c.POINTER(U)), ("count", U)]
+
+
+class Term(c.Structure):
+    _fields_ = [("index", P), ("predicate", c.c_int), ("key", c.c_char_p), ("key_size", Z)]
+
+
+class GroupStats(c.Structure):
+    _fields_ = [(name, U) for name in
+                ("occupied_slots", "omitted_slots", "omitted_rows", "largest_slot")]
+
+
+class ReaderStats(c.Structure):
+    _fields_ = [("bytes_read", c.c_uint64), ("group_reads", c.c_uint64)]
+
+
+class Fidx:
+    def __init__(self, path):
+        lib = c.CDLL(os.fspath(path))
+        signature = {
+            "writer_open_hash": (c.c_int, [c.POINTER(P), c.c_char_p, c.c_char_p, c.c_char_p,
+                                         c.c_char_p, c.c_int, c.c_uint64, U, c.POINTER(U)]),
+            "writer_begin": (c.c_int, [P]),
+            "writer_skip": (c.c_int, [P]),
+            "writer_batch": (c.c_int, [P, U, P, Z, c.c_uint, P, Z, P, Z, U]),
+            "writer_end": (c.c_int, [P]),
+            "writer_group_stats": (GroupStats, [P]),
+            "writer_commit": (c.c_int, [P]),
+            "writer_close": (None, [P]),
+            "reader_open": (c.c_int, [c.POINTER(P), c.c_char_p, c.c_char_p, c.c_char_p]),
+            "reader_close": (None, [P]),
+            "reader_set_cache_bytes": (None, [P, Z]),
+            "reader_io_stats": (ReaderStats, [P]),
+            "and": (c.c_int, [U, U, c.POINTER(Term), Z, c.POINTER(Rows)]),
+            "rows_free": (None, [c.POINTER(Rows)]),
+            "status_string": (c.c_char_p, [c.c_int]),
+        }
+        for name, (returns, arguments) in signature.items():
+            function = getattr(lib, f"fidx_{name}")
+            function.argtypes = arguments
+            function.restype = returns
+            setattr(self, name if name != "and" else "intersect", function)
+
+    def check(self, status, operation):
+        if status != OK:
+            raise RuntimeError(f"{operation}: {self.status_string(status).decode()}")
+
+    def writer(self, path, source, column, pipeline, seed, counts, hash_name):
+        handle = P()
+        self.check(self.writer_open_hash(c.byref(handle), os.fsencode(path), source, column.encode(),
+                                         pipeline.encode(), HASHES[hash_name], seed,
+                                         len(counts), (U * len(counts))(*counts)),
+                   f"open writer for {column}")
+        return handle
+
+    def reader(self, path, source, column):
+        handle = P()
+        self.check(self.reader_open(c.byref(handle), os.fsencode(path), source, column.encode()),
+                   f"open reader for {column}")
+        return handle
+
+    def add_array(self, writer, array):
+        if pa.types.is_string(array.type) or pa.types.is_binary(array.type):
+            width = 4
+        elif pa.types.is_large_string(array.type) or pa.types.is_large_binary(array.type):
+            width = 8
+        else:
+            raise ValueError(f"not a flat Arrow string/binary array: {array.type}")
+        validity, offsets, data = array.buffers()
+        self.check(self.writer_batch(writer, len(array), offsets.address, offsets.size, width,
+                                     data.address if data else None, data.size if data else 0,
+                                     validity.address if validity else None,
+                                     validity.size if validity else 0, array.offset),
+                   "ingest Arrow binary array")
+
+    def candidates(self, group, row_count, terms):
+        terms = (Term * len(terms))(*terms)
+        out = Rows()
+        status = self.intersect(group, row_count, terms, len(terms), c.byref(out))
+        try:
+            if status == UNAVAILABLE:
+                return None
+            self.check(status, "intersect")
+            return out.rows[:out.count] if out.count else []
+        finally:
+            self.rows_free(c.byref(out))

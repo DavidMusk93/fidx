@@ -1,0 +1,457 @@
+#include "internal.h"
+
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+typedef struct {
+    uint8_t *raw;
+    const uint8_t *bitmap, *rank, *offsets, *checkpoints, *posts, *end;
+} fx_group;
+
+typedef struct fx_cached {
+    fx_group group;
+    struct fx_cached *newer, *older;
+    uint32_t id;
+} fx_cached;
+
+/* A verified bitmap can reject absent slots after its posting payload leaves
+ * the cache. The retained bitmaps use at most an eighth of the same budget. */
+typedef struct fx_miss {
+    struct fx_miss *previous, *next;
+    uint32_t group;
+    uint8_t bits[];
+} fx_miss;
+
+typedef struct {
+    uint64_t start;
+    fx_cached *cached;
+    fx_miss *miss;
+    uint32_t rows, size;
+    bool corrupt;
+} fx_entry;
+
+struct fidx_reader {
+    int fd;
+    uint8_t source[FIDX_SOURCE_BYTES];
+    uint32_t groups, identity;
+    uint64_t seed, member_start;
+    fx_pipeline pipeline;
+    fidx_hash hash;
+    fx_entry *directory;
+    fx_cached *newest, *oldest;
+    fx_miss *miss_head, *miss_tail;
+    size_t cache_budget;
+    uint64_t cache_bytes;
+    size_t miss_bytes;
+    fidx_reader_stats stats;
+};
+
+static uint64_t max_group_size(uint32_t rows)
+{
+    uint32_t slots = fx_slots(rows);
+    return FX_GROUP_HEADER + FX_CRC + slots / 8 +
+           (uint64_t)fx_ceil(slots, FX_RANK) * 4 +
+           (uint64_t)rows * 15 + (uint64_t)fx_ceil(rows, FX_STRIDE) * 8;
+}
+
+static void unlink_cache(fidx_reader *r, fx_cached *c)
+{
+    if (c->newer) c->newer->older = c->older;
+    else r->newest = c->older;
+    if (c->older) c->older->newer = c->newer;
+    else r->oldest = c->newer;
+}
+
+static void remember(fidx_reader *r, fx_cached *c)
+{
+    c->newer = NULL;
+    c->older = r->newest;
+    if (r->newest) r->newest->newer = c;
+    else r->oldest = c;
+    r->newest = c;
+}
+
+static void discard(fidx_reader *r, fx_cached *c)
+{
+    unlink_cache(r, c);
+    r->cache_bytes -= sizeof(*c) + r->directory[c->id].size;
+    r->directory[c->id].cached = NULL;
+    free(c->group.raw);
+    free(c);
+}
+
+static size_t miss_size(const fx_entry *entry)
+{
+    return sizeof(fx_miss) + fx_slots(entry->rows) / 8;
+}
+
+static void drop_miss(fidx_reader *r, fx_miss *miss)
+{
+    fx_entry *entry = &r->directory[miss->group];
+    if (miss->previous) miss->previous->next = miss->next;
+    else r->miss_head = miss->next;
+    if (miss->next) miss->next->previous = miss->previous;
+    else r->miss_tail = miss->previous;
+    r->miss_bytes -= miss_size(entry);
+    entry->miss = NULL;
+    free(miss);
+}
+
+static void retain_miss(fidx_reader *r, const fx_cached *c, size_t limit)
+{
+    fx_entry *entry = &r->directory[c->id];
+    size_t size = miss_size(entry);
+    if (entry->miss || size > limit) return;
+    fx_miss *miss = malloc(size);
+    if (!miss) return; /* The cache is optional. */
+    while (r->miss_bytes > limit - size) drop_miss(r, r->miss_head);
+    miss->group = c->id;
+    miss->previous = r->miss_tail;
+    miss->next = NULL;
+    memcpy(miss->bits, c->group.bitmap, fx_slots(entry->rows) / 8);
+    if (r->miss_tail) r->miss_tail->next = miss;
+    else r->miss_head = miss;
+    r->miss_tail = miss;
+    entry->miss = miss;
+    r->miss_bytes += size;
+}
+
+void fidx_reader_set_cache_bytes(fidx_reader *r, size_t bytes)
+{
+    if (!r) return;
+    r->cache_budget = bytes;
+    if (r->newest && sizeof(fx_cached) + r->directory[r->newest->id].size > bytes) {
+        while (r->miss_head) drop_miss(r, r->miss_head);
+        while (r->oldest != r->newest) discard(r, r->oldest);
+        return;
+    }
+    size_t miss_limit = bytes / 8;
+    while (r->miss_bytes > miss_limit)
+        drop_miss(r, r->miss_head);
+    while (r->oldest != r->newest && r->cache_bytes > bytes - r->miss_bytes) {
+        retain_miss(r, r->oldest, miss_limit);
+        discard(r, r->oldest);
+    }
+    /* The remaining full group always wins over a retained bitmap. */
+    while (r->miss_head && r->cache_bytes > bytes - r->miss_bytes)
+        drop_miss(r, r->miss_head);
+}
+
+void fidx_reader_close(fidx_reader *r)
+{
+    if (!r) return;
+    close(r->fd);
+    while (r->oldest) discard(r, r->oldest);
+    while (r->miss_head) drop_miss(r, r->miss_head);
+    free(r->directory);
+    free(r);
+}
+
+fidx_reader_stats fidx_reader_io_stats(const fidx_reader *r)
+{
+    return r ? r->stats : (fidx_reader_stats){0};
+}
+
+static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t file_size,
+                                const uint8_t source[FIDX_SOURCE_BYTES], const char *column)
+{
+    const uint32_t size = fx_u32(prefix + 8), column_len = fx_u32(prefix + 68);
+    r->groups = fx_u32(prefix + 20);
+    if (memcmp(prefix, "FIDX", 4) || prefix[4] != FX_VERSION ||
+        prefix[5] || prefix[6] || prefix[7] || !fx_valid_hash(prefix[24]) ||
+        prefix[25] != FX_REP || prefix[26] || prefix[27] ||
+        fx_u64(prefix + 12) != file_size || r->groups > FIDX_MAX_GROUPS ||
+        !column_len || column_len > FX_COLUMN_MAX || size > file_size ||
+        size < fx_header_size(r->groups, column_len, 1) ||
+        size > fx_header_size(r->groups, column_len, FX_PIPE_MAX)) return FIDX_CORRUPT;
+    uint8_t *header = malloc(size);
+    if (!header) return FIDX_NOMEM;
+    r->stats.bytes_read += size;
+    fidx_status status = fx_read(r->fd, header, size, r->member_start);
+    if (status != FIDX_OK) goto done;
+    status = FIDX_CORRUPT;
+    const uint8_t *end = header + size - FX_CRC;
+    if (memcmp(prefix, header, FX_HEADER) || fx_crc(header, size - FX_CRC) != fx_u32(end))
+        goto done;
+    const uint8_t *name = header + FX_HEADER;
+    const uint32_t pipe_len = fx_u32(name + column_len);
+    if (memchr(name, 0, column_len) || !pipe_len || pipe_len > FX_PIPE_MAX ||
+        size != fx_header_size(r->groups, column_len, pipe_len)) goto done;
+    const uint8_t *pipeline = name + column_len + 4;
+    char text[FX_PIPE_MAX + 1];
+    if (memchr(pipeline, 0, pipe_len)) goto done;
+    memcpy(text, pipeline, pipe_len);
+    text[pipe_len] = 0;
+    if (!fx_parse(text, &r->pipeline)) goto done;
+    if (strlen(column) != column_len || memcmp(name, column, column_len) ||
+        memcmp(header + 36, source, FIDX_SOURCE_BYTES)) {
+        status = FIDX_MISMATCH;
+        goto done;
+    }
+    memcpy(r->source, source, FIDX_SOURCE_BYTES);
+    r->seed = fx_u64(header + 28);
+    r->hash = (fidx_hash)header[24];
+    r->identity = fx_identity(source, column, text, r->hash, r->seed);
+    if (r->groups) {
+        r->directory = malloc((size_t)r->groups * sizeof(*r->directory));
+        if (!r->directory) {
+            status = FIDX_NOMEM;
+            goto done;
+        }
+    }
+    const uint8_t *counts = pipeline + pipe_len, *p = counts + (size_t)r->groups * 4;
+    uint64_t start = size;
+    for (uint32_t g = 0; g < r->groups; ++g) {
+        uint32_t rows = fx_u32(counts + (size_t)g * 4), length;
+        if (rows > FIDX_MAX_ROWS || !fx_getvar(&p, end, &length) ||
+            (rows < FIDX_MIN_ROWS ? length != 0 :
+             (length < FX_GROUP_HEADER + FX_CRC || length > max_group_size(rows))) ||
+            length > file_size - start) goto done;
+        r->directory[g] = (fx_entry){.start = r->member_start + start, .rows = rows, .size = length};
+        start += length;
+    }
+    if (start != file_size) goto done;
+    while (p < end)
+        if (*p++ != 0) goto done;
+    status = FIDX_OK;
+done:
+    free(header);
+    return status;
+}
+
+fidx_status fidx_reader_open(fidx_reader **out, const char *path,
+                            const uint8_t source[FIDX_SOURCE_BYTES], const char *column)
+{
+    if (!out) return FIDX_INVALID;
+    *out = NULL;
+    if (!path || !source || !column || !*column) return FIDX_INVALID;
+    fidx_reader *r = calloc(1, sizeof(*r));
+    if (!r) return FIDX_NOMEM;
+    r->fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (r->fd < 0) {
+        free(r);
+        return FIDX_IO;
+    }
+    fidx_status status = FIDX_IO;
+    struct stat info;
+    if (!fstat(r->fd, &info) && S_ISREG(info.st_mode) && info.st_size >= 0) {
+        uint8_t prefix[FX_HEADER];
+        uint64_t size = (uint64_t)info.st_size;
+        r->stats.bytes_read += sizeof(prefix);
+        status = fx_read(r->fd, prefix, sizeof(prefix), 0);
+        if (status == FIDX_OK && !memcmp(prefix, "FIDB", 4)) {
+            status = fx_block_member(r->fd, size, prefix, source, column, &r->member_start,
+                                     &size, &r->stats.bytes_read);
+            if (status == FIDX_OK) {
+                r->stats.bytes_read += sizeof(prefix);
+                status = fx_read(r->fd, prefix, sizeof(prefix), r->member_start);
+            }
+        }
+        if (status == FIDX_OK) status = parse_header(r, prefix, size, source, column);
+    }
+    if (status != FIDX_OK) {
+        fidx_reader_close(r);
+        return status;
+    }
+    r->cache_budget = FIDX_DEFAULT_CACHE_BYTES;
+    *out = r;
+    return FIDX_OK;
+}
+
+static bool validate_postings(const fx_group *g, uint32_t rows, uint32_t occupied)
+{
+    const uint8_t *off = g->offsets, *post = g->posts, *checkpoint = g->checkpoints;
+    uint32_t position = 0, remaining = rows;
+    for (uint32_t i = 0; i < occupied; ++i) {
+        uint32_t delta, count;
+        if (!fx_getvar(&off, g->checkpoints, &delta) ||
+            delta > UINT32_MAX - position) return false;
+        position += delta;
+        if (position != (size_t)(post - g->posts)) return false;
+        if (i % FX_STRIDE == 0) {
+            if (fx_u32(checkpoint) != (size_t)(off - g->offsets) ||
+                fx_u32(checkpoint + 4) != position) return false;
+            checkpoint += 8;
+        }
+        if (!fx_getvar(&post, g->end, &count) || !count || count > remaining) return false;
+        remaining -= count;
+        if (fx_omit(count, rows)) continue;
+        uint32_t row = 0;
+        for (uint32_t j = 0; j < count; ++j) {
+            if (!fx_getvar(&post, g->end, &delta) || (j && !delta) || delta >= rows - row)
+                return false;
+            row += delta;
+        }
+    }
+    return off == g->checkpoints && checkpoint == g->posts && post == g->end;
+}
+
+static fidx_status read_group(fidx_reader *r, uint32_t group, fx_group *g)
+{
+    fx_entry entry = r->directory[group];
+    uint8_t *p = malloc(entry.size);
+    if (!p) return FIDX_NOMEM;
+    g->raw = p;
+    r->stats.bytes_read += entry.size;
+    ++r->stats.group_reads;
+    fidx_status status = fx_read(r->fd, p, entry.size, entry.start);
+    if (status != FIDX_OK) return status;
+    uint32_t slots = fx_slots(entry.rows), occupied = fx_u32(p);
+    uint32_t offsets = fx_u32(p + 4), posts = fx_u32(p + 8), rank_count = fx_ceil(slots, FX_RANK);
+    uint64_t sections = FX_GROUP_HEADER + FX_CRC + slots / 8 + (uint64_t)rank_count * 4 +
+                        offsets + (uint64_t)fx_ceil(occupied, FX_STRIDE) * 8 + posts;
+    if (fx_u32(p + 12) != group || occupied > entry.rows || occupied > slots ||
+        sections != entry.size ||
+        fx_crc_extend(r->identity, p, entry.size - FX_CRC) != fx_u32(p + entry.size - FX_CRC))
+        return FIDX_CORRUPT;
+    g->bitmap = p + FX_GROUP_HEADER;
+    g->rank = g->bitmap + slots / 8;
+    g->offsets = g->rank + (size_t)rank_count * 4;
+    g->checkpoints = g->offsets + offsets;
+    g->posts = g->checkpoints + (size_t)fx_ceil(occupied, FX_STRIDE) * 8;
+    g->end = g->posts + posts;
+    uint32_t ordinal = 0;
+    for (uint32_t base = 0; base < slots; base += FX_RANK) {
+        if (fx_u32(g->rank + (size_t)(base / FX_RANK) * 4) != ordinal) return FIDX_CORRUPT;
+        uint32_t end = slots - base < FX_RANK ? slots : base + FX_RANK;
+        ordinal += fx_pop(g->bitmap, base, end);
+    }
+    return ordinal == occupied && validate_postings(g, entry.rows, occupied) ? FIDX_OK : FIDX_CORRUPT;
+}
+
+static fidx_status cached_group(fidx_reader *r, uint32_t group, const fx_group **out)
+{
+    fx_entry *entry = &r->directory[group];
+    if (entry->corrupt) return FIDX_CORRUPT;
+    fx_cached *c = entry->cached;
+    if (c) {
+        if (c != r->newest) {
+            unlink_cache(r, c);
+            remember(r, c);
+        }
+    } else {
+        c = calloc(1, sizeof(*c));
+        if (!c) return FIDX_NOMEM;
+        fidx_status status = read_group(r, group, &c->group);
+        if (status != FIDX_OK) {
+            entry->corrupt = status == FIDX_CORRUPT;
+            if (entry->corrupt && entry->miss) drop_miss(r, entry->miss);
+            free(c->group.raw);
+            free(c);
+            return status;
+        }
+        c->id = group;
+        if (entry->miss) drop_miss(r, entry->miss);
+        entry->cached = c;
+        remember(r, c);
+        r->cache_bytes += sizeof(*c) + entry->size;
+        fidx_reader_set_cache_bytes(r, r->cache_budget);
+    }
+    *out = &c->group;
+    return FIDX_OK;
+}
+
+void fidx_rows_free(fidx_rows *rows)
+{
+    if (!rows) return;
+    free(rows->rows);
+    *rows = (fidx_rows){0};
+}
+
+fidx_status fidx_lookup(fidx_reader *r, uint32_t group, uint32_t rows,
+                        fidx_predicate predicate, const void *key, size_t size, fidx_rows *out)
+{
+    if (!out) return FIDX_INVALID;
+    *out = (fidx_rows){0};
+    if (!r || (!key && size)) return FIDX_INVALID;
+    if (group >= r->groups || r->directory[group].rows != rows) return FIDX_MISMATCH;
+    if (rows < FIDX_MIN_ROWS || !fx_supports(r->pipeline, predicate, size))
+        return FIDX_UNAVAILABLE;
+    const fx_entry *entry = &r->directory[group];
+    if (entry->corrupt) return FIDX_CORRUPT;
+    uint32_t slots = fx_slots(rows);
+    uint32_t slot = (uint32_t)(fx_hash(key, size, r->pipeline, r->hash, r->seed) % slots);
+    unsigned bit = 1u << (slot % 8);
+    if (!entry->cached && entry->miss && !(entry->miss->bits[slot / 8] & bit))
+        return FIDX_OK;
+    const fx_group *g = NULL;
+    fidx_status status = cached_group(r, group, &g);
+    if (status != FIDX_OK) return status;
+    if (!(g->bitmap[slot / 8] & bit)) return FIDX_OK;
+    uint32_t rank_block = slot / FX_RANK;
+    uint32_t ordinal = fx_u32(g->rank + (size_t)rank_block * 4) +
+                       fx_pop(g->bitmap, rank_block * FX_RANK, slot);
+    uint32_t block = ordinal / FX_STRIDE, delta;
+    const uint8_t *checkpoint = g->checkpoints + (size_t)block * 8;
+    const uint8_t *offset = g->offsets + fx_u32(checkpoint);
+    uint32_t position = fx_u32(checkpoint + 4);
+    for (uint32_t j = block * FX_STRIDE; j < ordinal; ++j) {
+        if (!fx_getvar(&offset, g->checkpoints, &delta)) return FIDX_CORRUPT;
+        position += delta;
+    }
+    const uint8_t *p = g->posts + position;
+    uint32_t count;
+    if (!fx_getvar(&p, g->end, &count)) return FIDX_CORRUPT;
+    if (fx_omit(count, rows)) {
+        out->count = count;
+        return FIDX_UNAVAILABLE;
+    }
+    uint32_t *ids = malloc((size_t)count * sizeof(*ids));
+    if (!ids) return FIDX_NOMEM;
+    for (uint32_t i = 0, row = 0; i < count; ++i) {
+        if (!fx_getvar(&p, g->end, &delta)) {
+            free(ids);
+            return FIDX_CORRUPT;
+        }
+        row += delta;
+        ids[i] = row;
+    }
+    *out = (fidx_rows){ids, count};
+    return FIDX_OK;
+}
+
+fidx_status fidx_and(uint32_t group, uint32_t rows, const fidx_term *terms,
+                     size_t term_count, fidx_rows *out)
+{
+    if (!out) return FIDX_INVALID;
+    *out = (fidx_rows){0};
+    if (!terms && term_count) return FIDX_INVALID;
+    const uint8_t *source = NULL;
+    for (size_t i = 0; i < term_count; ++i) {
+        if (!terms[i].index) continue;
+        if (source && memcmp(source, terms[i].index->source, FIDX_SOURCE_BYTES)) return FIDX_MISMATCH;
+        source = terms[i].index->source;
+    }
+    bool narrowed = false;
+    for (size_t i = 0; i < term_count; ++i) {
+        fidx_term t = terms[i];
+        if (!t.index) continue;
+        fidx_rows next;
+        if (fidx_lookup(t.index, group, rows, t.predicate, t.key, t.key_size, &next) != FIDX_OK)
+            continue;
+        if (!narrowed) {
+            *out = next;
+            narrowed = true;
+        } else {
+            uint32_t a = 0, b = 0, n = 0;
+            while (a < out->count && b < next.count) {
+                uint32_t x = out->rows[a], y = next.rows[b];
+                if (x == y) out->rows[n++] = x;
+                a += x <= y;
+                b += y <= x;
+            }
+            out->count = n;
+            fidx_rows_free(&next);
+        }
+        if (!out->count) {
+            fidx_rows_free(out);
+            return FIDX_OK;
+        }
+    }
+    if (narrowed && (uint64_t)out->count * 1000 <= rows) return FIDX_OK;
+    fidx_rows_free(out);
+    return FIDX_UNAVAILABLE;
+}

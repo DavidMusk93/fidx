@@ -1,0 +1,580 @@
+#include "internal.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static uint64_t seed, state;
+static const uint8_t source[32] = {1, 2, 3};
+static const uint8_t other_source[32] = {4};
+
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "DST seed=%" PRIu64 " line=%d: %s\n", seed, __LINE__, #expr); \
+        exit(1); \
+    } \
+} while (0)
+
+static uint64_t random64(void)
+{
+    uint64_t z = (state += UINT64_C(0x9e3779b97f4a7c15));
+    z = (z ^ (z >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)) * UINT64_C(0x94d049bb133111eb);
+    return z ^ (z >> 31);
+}
+
+static void put(fidx_writer *w, const char *key)
+{
+    CHECK(fidx_writer_add(w, key, key ? strlen(key) : 0) == FIDX_OK);
+}
+
+static fidx_status lookup(fidx_reader *r, uint32_t g, uint32_t n, fidx_predicate p,
+                          const char *text, fidx_rows *res)
+{
+    return fidx_lookup(r, g, n, p, text, strlen(text), res);
+}
+
+static bool contains(const fidx_rows *res, uint32_t row)
+{
+    for (uint32_t i = 0; i < res->count; ++i)
+        if (res->rows[i] == row) return true;
+    return false;
+}
+
+static void collision_keys(char a[32], char b[32], char c[32])
+{
+    fx_pipeline pipeline = {0};
+    uint32_t slots = fx_slots(2000);
+    strcpy(a, "collision-anchor");
+    uint64_t anchor = fx_hash(a, strlen(a), pipeline, FIDX_HASH_FNV_MIX, seed) % slots;
+    bool collided = false;
+    for (uint32_t i = 0; i < 1000000; ++i) {
+        char key[32];
+        snprintf(key, sizeof(key), "distinct-%" PRIu32, i);
+        if (fx_hash(key, strlen(key), pipeline, FIDX_HASH_FNV_MIX, seed) % slots == anchor) {
+            strcpy(b, key);
+            collided = true;
+        } else {
+            strcpy(c, key);
+        }
+        if (collided && i) return;
+    }
+    CHECK(false);
+}
+
+static fidx_reader *boundaries(const char *path)
+{
+    const uint32_t groups[] = {1023, 2000, 2000, 2000, 2000, 1024};
+    fidx_writer *w;
+    CHECK(fidx_writer_open(&w, path, source, "domain", "h(r)", seed, 6, groups) == FIDX_OK);
+    CHECK(fidx_writer_begin(w) == FIDX_INVALID);
+    CHECK(fidx_writer_skip(w) == FIDX_OK);
+    char a[32], b[32], c[32] = {0};
+    collision_keys(a, b, c);
+    CHECK(*c);
+    for (uint32_t g = 1; g < 6; ++g) {
+        CHECK(fidx_writer_begin(w) == FIDX_OK);
+        for (uint32_t i = 0; i < groups[g]; ++i) {
+            const char *key = NULL;
+            if (g == 1 && i < 62) key = i < 31 ? a : b;
+            if (g == 2 && i < 60) key = i < 30 ? a : b;
+            if (g == 3 && i < 2) key = c;
+            if (g == 4 && i < 3) key = c;
+            if (g == 5 && i == 1023) key = "";
+            put(w, key);
+        }
+        CHECK(fidx_writer_end(w) == FIDX_OK);
+    }
+    CHECK(fidx_writer_commit(w) == FIDX_OK);
+    fidx_writer_close(w);
+
+    fidx_reader *r = NULL;
+    CHECK(fidx_reader_open(&r, path, other_source, "domain") == FIDX_MISMATCH && !r);
+    CHECK(fidx_reader_open(&r, path, source, "url_uri") == FIDX_MISMATCH && !r);
+    CHECK(fidx_reader_open(&r, path, source, "domain") == FIDX_OK);
+    fidx_rows hit;
+    CHECK(lookup(r, 0, 1023, FIDX_EQ, a, &hit) == FIDX_UNAVAILABLE && !hit.rows);
+    CHECK(lookup(r, 1, 1024, FIDX_EQ, a, &hit) == FIDX_MISMATCH && !hit.rows);
+    CHECK(lookup(r, 1, 2000, FIDX_EQ, a, &hit) == FIDX_UNAVAILABLE);
+    CHECK(hit.count == 62 && !hit.rows);
+    CHECK(lookup(r, 1, 2000, FIDX_EQ, c, &hit) == FIDX_OK && !hit.count);
+    CHECK(lookup(r, 2, 2000, FIDX_EQ, a, &hit) == FIDX_OK && hit.count == 60);
+    for (uint32_t i = 0; i < 60; ++i) CHECK(hit.rows[i] == i);
+    fidx_rows_free(&hit);
+    CHECK(lookup(r, 5, 1024, FIDX_EQ, "", &hit) == FIDX_OK && hit.count == 1);
+    CHECK(hit.rows[0] == 1023);
+    fidx_rows_free(&hit);
+    fidx_term t = {r, FIDX_EQ, c, strlen(c)};
+    CHECK(fidx_and(3, 2000, &t, 1, &hit) == FIDX_OK && hit.count == 2);
+    fidx_rows_free(&hit);
+    CHECK(fidx_and(4, 2000, &t, 1, &hit) == FIDX_UNAVAILABLE && !hit.rows);
+    const fidx_term and[] = {t, {r, FIDX_EQ, a, strlen(a)}, {NULL, FIDX_EQ, NULL, 0}};
+    CHECK(fidx_and(2, 2000, and, 3, &hit) == FIDX_OK && !hit.count);
+    uint64_t reads = fidx_reader_io_stats(r).group_reads;
+    CHECK(lookup(r, 1, 2000, FIDX_EQ, a, &hit) == FIDX_UNAVAILABLE && hit.count == 62);
+    CHECK(lookup(r, 5, 1024, FIDX_EQ, "", &hit) == FIDX_OK && hit.count == 1);
+    fidx_rows_free(&hit);
+    CHECK(fidx_reader_io_stats(r).group_reads == reads);
+    fidx_reader_set_cache_bytes(r, 0);
+    CHECK(lookup(r, 5, 1024, FIDX_EQ, "", &hit) == FIDX_OK && hit.count == 1);
+    fidx_rows_free(&hit);
+    CHECK(fidx_reader_io_stats(r).group_reads == reads);
+    CHECK(lookup(r, 1, 2000, FIDX_EQ, a, &hit) == FIDX_UNAVAILABLE && hit.count == 62);
+    CHECK(lookup(r, 5, 1024, FIDX_EQ, "", &hit) == FIDX_OK && hit.count == 1);
+    fidx_rows_free(&hit);
+    CHECK(fidx_reader_io_stats(r).group_reads == reads + 2);
+    return r;
+}
+
+static void intersection(const char *a, const char *b)
+{
+    const uint32_t n = 2000;
+    const uint32_t groups[] = {n, n};
+    fidx_writer *w;
+    CHECK(fidx_writer_open(&w, a, source, "a", "h(r)", seed, 2, groups) == FIDX_OK);
+    CHECK(fidx_writer_begin(w) == FIDX_OK);
+    for (uint32_t i = 0; i < n; ++i) put(w, i < 40 ? "a" : NULL);
+    CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_begin(w) == FIDX_OK);
+    for (uint32_t i = 0; i < n; ++i) put(w, i < 80 ? "a" : NULL);
+    CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_commit(w) == FIDX_OK);
+    fidx_writer_close(w);
+    CHECK(fidx_writer_open(&w, b, source, "b", "h(sub(r, 0, 19))", seed, 2, groups) == FIDX_OK);
+    CHECK(fidx_writer_begin(w) == FIDX_OK);
+    for (uint32_t i = 0; i < n; ++i)
+        put(w, i >= 39 && i < 78 ? "1234567890123456789/path" : NULL);
+    CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_begin(w) == FIDX_OK);
+    for (uint32_t i = 0; i < n; ++i) put(w, i == 79 ? "1234567890123456789/path" : NULL);
+    CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_commit(w) == FIDX_OK);
+    fidx_writer_close(w);
+    fidx_reader *r[2];
+    CHECK(fidx_reader_open(&r[0], a, source, "a") == FIDX_OK);
+    CHECK(fidx_reader_open(&r[1], b, source, "b") == FIDX_OK);
+    fidx_term terms[] = {{r[0], FIDX_EQ, "a", 1}, {r[1], FIDX_PREFIX, "1234567890123456789", 19}};
+    fidx_rows hit;
+    CHECK(fidx_and(0, n, terms, 1, &hit) == FIDX_UNAVAILABLE);
+    CHECK(fidx_and(0, n, terms + 1, 1, &hit) == FIDX_UNAVAILABLE);
+    CHECK(fidx_and(0, n, terms, 2, &hit) == FIDX_OK && hit.count == 1 && hit.rows[0] == 39);
+    fidx_rows_free(&hit);
+    CHECK(fidx_and(1, n, terms, 1, &hit) == FIDX_UNAVAILABLE);
+    CHECK(fidx_and(1, n, terms, 2, &hit) == FIDX_OK && hit.count == 1 && hit.rows[0] == 79);
+    fidx_rows_free(&hit);
+    terms[1].key_size = 18;
+    CHECK(fidx_and(0, n, terms, 2, &hit) == FIDX_UNAVAILABLE);
+    for (unsigned i = 0; i < 2; ++i) fidx_reader_close(r[i]);
+}
+
+static void sliced(const char *path, fidx_hash hash)
+{
+    const uint32_t n = 4096;
+    fidx_writer *w;
+    CHECK(fidx_writer_open_hash(&w, path, source, "uri", "h(sub(r, 0, 19))",
+                                hash, seed, 1, &n) == FIDX_OK);
+    CHECK(fidx_writer_begin(w) == FIDX_OK);
+    char values[4096][48];
+    int32_t offsets[4098];
+    uint8_t validity[513] = {0};
+    char data[sizeof(values)];
+    uint32_t bytes = 0;
+    offsets[0] = offsets[1] = 0;
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t family = (uint32_t)(random64() % 303);
+        if (i % 41 == 0) family = 303;
+        if (i % 31 == 0) {
+            *values[i] = 0;
+        } else {
+            int written = snprintf(values[i], sizeof(values[i]), "/%018" PRIu32 "/%" PRIu32,
+                                   family, (uint32_t)random64());
+            CHECK(written > 0 && (size_t)written < sizeof(values[i]));
+            memcpy(data + bytes, values[i], (size_t)written);
+            bytes += (uint32_t)written;
+            validity[(i + 1) / 8] |= (uint8_t)(1u << ((i + 1) % 8));
+        }
+        offsets[i + 2] = (int32_t)bytes;
+    }
+    CHECK(fidx_writer_batch(w, n, offsets, sizeof(offsets) - 1, 4, data, bytes,
+                            validity, sizeof(validity), 1) == FIDX_INVALID);
+    CHECK(fidx_writer_batch(w, n, offsets, sizeof(offsets), 4, data, bytes,
+                            validity, sizeof(validity) - 1, 1) == FIDX_INVALID);
+    CHECK(fidx_writer_batch(w, n, offsets, sizeof(offsets), 4, data, bytes,
+                            validity, sizeof(validity), 1) == FIDX_OK);
+    CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_commit(w) == FIDX_OK);
+    fidx_writer_close(w);
+    fidx_reader *r;
+    CHECK(fidx_reader_open(&r, path, source, "uri") == FIDX_OK);
+    for (unsigned q = 0; q < 512; ++q) {
+        char term[48];
+        uint32_t row = (uint32_t)(random64() % n);
+        fidx_predicate mode = (q % 2 == 0 || !*values[row]) ? FIDX_EQ : FIDX_PREFIX;
+        if (q % 7 == 0) strcpy(term, "/000010000000000000/no-match");
+        else strcpy(term, values[row]);
+        if (mode == FIDX_PREFIX) term[19] = 0;
+        fidx_rows hit;
+        fidx_status status = lookup(r, 0, n, mode, term, &hit);
+        CHECK(status == FIDX_OK || status == FIDX_UNAVAILABLE);
+        uint32_t expected = 0, found = 0;
+        for (uint32_t j = 0; j < n; ++j) {
+            if (!*values[j]) continue;
+            bool matches = mode == FIDX_EQ ? !strcmp(values[j], term) :
+                                            !strncmp(values[j], term, strlen(term));
+            expected += matches;
+            if (matches && (status != FIDX_OK || contains(&hit, j))) ++found;
+        }
+        CHECK(found == expected);
+        if (status == FIDX_OK)
+            for (uint32_t i = 1; i < hit.count; ++i) CHECK(hit.rows[i - 1] < hit.rows[i]);
+        fidx_rows_free(&hit);
+    }
+    fidx_rows hit;
+    CHECK(lookup(r, 0, n, FIDX_PREFIX, "/000", &hit) == FIDX_UNAVAILABLE);
+    fidx_reader_close(r);
+}
+
+static uint8_t *entire_file(const char *path, size_t *n)
+{
+    int fd = open(path, O_RDONLY);
+    CHECK(fd >= 0);
+    struct stat st;
+    CHECK(!fstat(fd, &st) && st.st_size > 0);
+    *n = (size_t)st.st_size;
+    uint8_t *bytes = malloc(*n);
+    CHECK(bytes && fx_read(fd, bytes, *n, 0) == FIDX_OK);
+    CHECK(!close(fd));
+    return bytes;
+}
+
+static void block_package(const char *a, const char *b, const char *out)
+{
+    uint32_t rows = 1024;
+    const char *names[] = {"a", "uri"}, *paths[] = {a, b};
+    fx_buf block = {0};
+    uint8_t header[FX_BLOCK_PREFIX + 2 * FX_BLOCK_ENTRY + 4 + FX_CRC] = {0};
+    memcpy(header, "FIDB", 4);
+    fx_put32(header + 4, 1);
+    fx_put32(header + 8, sizeof(header));
+    fx_put32(header + 12, 2);
+    memcpy(header + 16, source, FIDX_SOURCE_BYTES);
+    CHECK(fx_append(&block, header, sizeof(header)));
+    size_t entry = FX_BLOCK_PREFIX;
+    for (unsigned i = 0; i < 2; ++i) {
+        fidx_writer *w;
+        CHECK(fidx_writer_open(&w, paths[i], source, names[i], "h(r)", seed, 1, &rows) == FIDX_OK);
+        CHECK(fidx_writer_begin(w) == FIDX_OK);
+        for (uint32_t row = 0; row < rows; ++row) put(w, row == i ? "key" : NULL);
+        CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_commit(w) == FIDX_OK);
+        fidx_writer_close(w);
+        size_t n, name_len = strlen(names[i]);
+        uint8_t *bytes = entire_file(paths[i], &n);
+        fx_put64(block.p + entry, block.n);
+        fx_put64(block.p + entry + 8, n);
+        fx_put32(block.p + entry + 16, (uint32_t)name_len);
+        memcpy(block.p + entry + FX_BLOCK_ENTRY, names[i], name_len);
+        entry += FX_BLOCK_ENTRY + name_len;
+        CHECK(fx_append(&block, bytes, n));
+        free(bytes);
+    }
+    CHECK(entry == sizeof(header) - FX_CRC);
+    fx_put32(block.p + entry, fx_crc(block.p, entry));
+    int fd = open(out, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    CHECK(fd >= 0 && fx_write(fd, block.p, block.n, 0));
+    fidx_reader *r;
+    fidx_rows hit;
+    CHECK(fidx_reader_open(&r, out, other_source, "a") == FIDX_MISMATCH && !r);
+    CHECK(fidx_reader_open(&r, out, source, "n/a") == FIDX_MISMATCH && !r);
+    for (unsigned i = 0; i < 2; ++i) {
+        CHECK(fidx_reader_open(&r, out, source, names[i]) == FIDX_OK);
+        CHECK(lookup(r, 0, rows, FIDX_EQ, "key", &hit) == FIDX_OK &&
+              hit.count == 1 && hit.rows[0] == i);
+        fidx_rows_free(&hit);
+        fidx_reader_close(r);
+    }
+    /* Overlapping ranges are rejected even with a recomputed directory CRC. */
+    fx_put64(block.p + FX_BLOCK_PREFIX + FX_BLOCK_ENTRY + 1, sizeof(header));
+    fx_put32(block.p + entry, fx_crc(block.p, entry));
+    CHECK(fx_write(fd, block.p, entry + FX_CRC, 0));
+    CHECK(fidx_reader_open(&r, out, source, "a") == FIDX_CORRUPT && !r);
+    CHECK(!close(fd));
+    free(block.p);
+}
+
+static void negative_cache(const char *path)
+{
+    const uint32_t n = 4096, group_rows[] = {n, n};
+    fidx_writer *w;
+    CHECK(fidx_writer_open(&w, path, source, "domain", "h(r)", seed, 2, group_rows) == FIDX_OK);
+    uint32_t slots = fx_slots(n);
+    bool *occupied = calloc(slots, sizeof(*occupied));
+    CHECK(occupied);
+    for (uint32_t row = 0; row < 512; ++row) {
+        char key[32];
+        snprintf(key, sizeof(key), "cache-%" PRIu32, row);
+        occupied[fx_hash(key, strlen(key), (fx_pipeline){0}, FIDX_HASH_FNV_MIX, seed) % slots] = true;
+    }
+    char absent[32];
+    uint32_t probe = 0;
+    do {
+        snprintf(absent, sizeof(absent), "absent-%" PRIu32, probe++);
+        CHECK(probe < 10000);
+    } while (occupied[fx_hash(absent, strlen(absent), (fx_pipeline){0}, FIDX_HASH_FNV_MIX, seed) % slots]);
+    free(occupied);
+    for (uint32_t g = 0; g < 2; ++g) {
+        CHECK(fidx_writer_begin(w) == FIDX_OK);
+        for (uint32_t row = 0; row < n; ++row) {
+            char key[32];
+            snprintf(key, sizeof(key), "cache-%" PRIu32, row % 512);
+            put(w, g == 1 && row == 0 ? absent : key);
+        }
+        CHECK(fidx_writer_end(w) == FIDX_OK);
+    }
+    CHECK(fidx_writer_commit(w) == FIDX_OK);
+    fidx_writer_close(w);
+    size_t file_bytes;
+    uint8_t *bytes = entire_file(path, &file_bytes);
+    size_t groups_bytes = file_bytes - fx_u32(bytes + 8);
+    free(bytes);
+    fidx_reader *r;
+    CHECK(fidx_reader_open(&r, path, source, "domain") == FIDX_OK);
+    /* Both payloads alone consume this budget. Only one fits when cache
+     * entry overhead is included, and the older bitmap can be retained. */
+    fidx_reader_set_cache_bytes(r, groups_bytes);
+    fidx_rows out;
+    for (uint32_t g = 0; g < 2; ++g) {
+        CHECK(lookup(r, g, n, FIDX_EQ, g ? absent : "cache-0", &out) == FIDX_OK && contains(&out, 0));
+        fidx_rows_free(&out);
+    }
+    CHECK(fidx_reader_io_stats(r).group_reads == 2);
+    CHECK(lookup(r, 0, n, FIDX_EQ, absent, &out) == FIDX_OK && !out.count);
+    CHECK(fidx_reader_io_stats(r).group_reads == 2);
+    CHECK(lookup(r, 0, n, FIDX_EQ, "cache-0", &out) == FIDX_OK && contains(&out, 0));
+    fidx_rows_free(&out);
+    CHECK(fidx_reader_io_stats(r).group_reads == 3);
+    CHECK(lookup(r, 1, n, FIDX_EQ, absent, &out) == FIDX_OK && contains(&out, 0));
+    fidx_rows_free(&out);
+    CHECK(fidx_reader_io_stats(r).group_reads == 4);
+    fidx_reader_set_cache_bytes(r, 0);
+    CHECK(lookup(r, 0, n, FIDX_EQ, absent, &out) == FIDX_OK && !out.count);
+    CHECK(fidx_reader_io_stats(r).group_reads == 5);
+    fidx_reader_close(r);
+}
+
+static void write_file(const char *path, const uint8_t *bytes, size_t n)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    CHECK(fd >= 0 && fx_write(fd, bytes, n, 0) && !close(fd));
+}
+
+static void corruption(const char *good, const char *bad)
+{
+    size_t n;
+    uint8_t *bytes = entire_file(good, &n);
+    fidx_reader *r;
+    for (unsigned i = 0; i < 36; ++i) {
+        write_file(bad, bytes, (size_t)(random64() % n));
+        CHECK(fidx_reader_open(&r, bad, source, "domain") == FIDX_CORRUPT && !r);
+    }
+    uint32_t start = fx_u32(bytes + 8);
+    size_t directory = FX_HEADER + strlen("domain") + 4 + strlen("h(r)") + 6 * 4;
+    const uint8_t *p = bytes + directory;
+    uint32_t size;
+    CHECK(fx_getvar(&p, bytes + start, &size) && size == 0);
+    CHECK(fx_getvar(&p, bytes + start, &size) && size > 0);
+    uint32_t rank = start + FX_GROUP_HEADER + fx_slots(2000) / 8;
+    uint32_t checkpoints = rank + fx_ceil(fx_slots(2000), FX_RANK) * 4 + fx_u32(bytes + start + 4);
+    uint32_t post = checkpoints + 8;
+    const uint32_t offsets[] = {rank, checkpoints, post};
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); ++i) {
+        uint32_t at = offsets[i], end = start + size - FX_CRC;
+        uint8_t saved = bytes[at];
+        bytes[at] = i == 2 ? 0 : (uint8_t)(saved ^ 1);
+        fx_put32(bytes + end, fx_crc_extend(fx_identity(source, "domain", "h(r)", FIDX_HASH_FNV_MIX, seed),
+                                           bytes + start, size - FX_CRC));
+        write_file(bad, bytes, n);
+        CHECK(fidx_reader_open(&r, bad, source, "domain") == FIDX_OK);
+        fidx_rows hit;
+        CHECK(lookup(r, 1, 2000, FIDX_EQ, "any", &hit) == FIDX_CORRUPT && !hit.rows);
+        fidx_term term = {r, FIDX_EQ, "any", 3};
+        CHECK(fidx_and(1, 2000, &term, 1, &hit) == FIDX_UNAVAILABLE);
+        fidx_reader_close(r);
+        bytes[at] = saved;
+    }
+    free(bytes);
+}
+
+static void displaced_groups(const char *path, const char *peer)
+{
+    const uint32_t rows[] = {1024, 1024};
+    const char *names[] = {"domain", "uri"}, *paths[] = {path, peer};
+    for (unsigned file = 0; file < 2; ++file) {
+        fidx_writer *w;
+        CHECK(fidx_writer_open(&w, paths[file], source, names[file], "h(r)", seed, 2, rows) == FIDX_OK);
+        for (unsigned g = 0; g < 2; ++g) {
+            CHECK(fidx_writer_begin(w) == FIDX_OK);
+            put(w, g == 0 ? "a" : "b");
+            for (uint32_t i = 1; i < rows[g]; ++i) put(w, NULL);
+            CHECK(fidx_writer_end(w) == FIDX_OK);
+        }
+        CHECK(fidx_writer_commit(w) == FIDX_OK);
+        fidx_writer_close(w);
+    }
+    size_t n, m;
+    uint8_t *bytes = entire_file(path, &n), *other = entire_file(peer, &m);
+    uint32_t a = fx_u32(bytes + 8), b = fx_u32(other + 8);
+    size_t group_size = (n - a) / 2;
+    CHECK(group_size && group_size * 2 == n - a && n - a == m - b);
+    uint8_t *first = malloc(group_size);
+    CHECK(first);
+    memcpy(first, bytes + a, group_size);
+    memcpy(bytes + a, bytes + a + group_size, group_size);
+    memcpy(bytes + a + group_size, first, group_size);
+    write_file(path, bytes, n);
+    fidx_reader *r;
+    fidx_rows hit;
+    CHECK(fidx_reader_open(&r, path, source, "domain") == FIDX_OK);
+    CHECK(lookup(r, 0, 1024, FIDX_EQ, "a", &hit) == FIDX_CORRUPT && !hit.rows);
+    CHECK(lookup(r, 1, 1024, FIDX_EQ, "b", &hit) == FIDX_CORRUPT && !hit.rows);
+    fidx_reader_close(r);
+    memcpy(other + b, first, group_size); /* Valid CRC for another column. */
+    write_file(peer, other, m);
+    CHECK(fidx_reader_open(&r, peer, source, "uri") == FIDX_OK);
+    CHECK(lookup(r, 0, 1024, FIDX_EQ, "a", &hit) == FIDX_CORRUPT && !hit.rows);
+    fidx_reader_close(r);
+    free(first);
+    free(bytes);
+    free(other);
+}
+
+static void pinned_directory(const char *dir)
+{
+    int cwd = open(".", O_RDONLY | O_DIRECTORY);
+    CHECK(cwd >= 0 && !chdir(dir));
+    fidx_writer *w;
+    CHECK(fidx_writer_open(&w, "pinned", source, "domain", "h(r)", seed, 0, NULL) == FIDX_OK);
+    CHECK(!fchdir(cwd) && !close(cwd));
+    CHECK(fidx_writer_commit(w) == FIDX_OK);
+    fidx_writer_close(w);
+    char path[128];
+    snprintf(path, sizeof(path), "%s/pinned", dir);
+    fidx_reader *r;
+    CHECK(fidx_reader_open(&r, path, source, "domain") == FIDX_OK);
+    fidx_reader_close(r);
+}
+
+static void changed_hash(const char *good, const char *bad)
+{
+    size_t n;
+    uint8_t *bytes = entire_file(good, &n);
+    uint32_t header = fx_u32(bytes + 8);
+    CHECK(bytes[24] == FIDX_HASH_XXH64);
+    bytes[24] = 3; /* An unsupported hash ID cannot select a default. */
+    fx_put32(bytes + header - FX_CRC, fx_crc(bytes, header - FX_CRC));
+    write_file(bad, bytes, n);
+    fidx_reader *r;
+    CHECK(fidx_reader_open(&r, bad, source, "uri") == FIDX_CORRUPT && !r);
+    bytes[24] = FIDX_HASH_FNV_MIX;
+    fx_put32(bytes + header - FX_CRC, fx_crc(bytes, header - FX_CRC));
+    write_file(bad, bytes, n);
+    CHECK(fidx_reader_open(&r, bad, source, "uri") == FIDX_OK);
+    fidx_rows hit;
+    CHECK(lookup(r, 0, 4096, FIDX_EQ, "probe", &hit) == FIDX_CORRUPT && !hit.rows);
+    fidx_reader_close(r);
+    free(bytes);
+}
+
+static void interrupted(const char *path)
+{
+    size_t n;
+    uint8_t *old = entire_file(path, &n);
+    int ready[2];
+    CHECK(!pipe(ready));
+    pid_t child = fork();
+    CHECK(child >= 0);
+    if (!child) {
+        close(ready[0]);
+        const uint32_t rows = 1024;
+        fidx_writer *w;
+        CHECK(fidx_writer_open(&w, path, other_source, "domain", "h(r)", 1, 1, &rows) == FIDX_OK);
+        CHECK(fidx_writer_begin(w) == FIDX_OK);
+        for (uint32_t i = 0; i < rows; ++i) put(w, i == 0 ? "changed" : NULL);
+        CHECK(fidx_writer_end(w) == FIDX_OK);
+        CHECK(write(ready[1], "x", 1) == 1);
+        for (;;) pause();
+    }
+    close(ready[1]);
+    char wake;
+    ssize_t got;
+    do got = read(ready[0], &wake, 1); while (got < 0 && errno == EINTR);
+    CHECK(got == 1 && !kill(child, SIGKILL));
+    close(ready[0]);
+    int status;
+    CHECK(waitpid(child, &status, 0) == child && WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL);
+    size_t after_size;
+    uint8_t *after = entire_file(path, &after_size);
+    CHECK(n == after_size && !memcmp(old, after, n));
+    free(after);
+    free(old);
+}
+
+static void clean(const char *dir)
+{
+    DIR *d = opendir(dir);
+    CHECK(d);
+    struct dirent *ent;
+    while ((ent = readdir(d))) {
+        if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
+        char path[512];
+        CHECK(snprintf(path, sizeof(path), "%s/%s", dir, ent->d_name) > 0);
+        CHECK(!unlink(path));
+    }
+    CHECK(!closedir(d) && !rmdir(dir));
+}
+
+int main(int argc, char **argv)
+{
+    char *end;
+    CHECK(argc == 2);
+    errno = 0;
+    seed = strtoull(argv[1], &end, 10);
+    CHECK(*argv[1] && !*end && !errno);
+    state = seed;
+    CHECK(fx_xxh64("", 0, 0) == UINT64_C(0xef46db3751d8e999));
+    CHECK(fx_xxh64("abc", 3, 0) == UINT64_C(0x44bc2cf5ad770999));
+    uint8_t long_key[80];
+    for (uint8_t i = 0; i < sizeof(long_key); ++i) long_key[i] = i;
+    CHECK(fx_xxh64(long_key, sizeof(long_key), 1729) == UINT64_C(0xff37994ffa9c9634));
+    fx_pipeline p;
+    CHECK(fx_parse("h(sub(r,-8,8))", &p));
+    CHECK(fx_hash("x", 1, p, FIDX_HASH_FNV_MIX, seed) ==
+          fx_hash("x", 1, (fx_pipeline){0}, FIDX_HASH_FNV_MIX, seed));
+    CHECK(fx_hash("12345678", 8, p, FIDX_HASH_XXH64, seed) ==
+          fx_hash("x12345678", 9, p, FIDX_HASH_XXH64, seed));
+    CHECK(!fx_supports(p, FIDX_PREFIX, 50));
+    CHECK(!fx_parse("h(sub(r,0,0))", &p) && !fx_parse("h(sub(r,-2147483648,8))", &p));
+    CHECK(fx_slots(1024) == 1128 && fx_slots(1048576) == 1153440);
+    char dir[] = "fidx-dst-XXXXXX";
+    CHECK(mkdtemp(dir));
+    char base[128], alt[128], bad[128];
+    snprintf(base, sizeof(base), "%s/base", dir);
+    snprintf(alt, sizeof(alt), "%s/alt", dir);
+    snprintf(bad, sizeof(bad), "%s/bad", dir);
+    negative_cache(bad);
+    block_package(base, alt, bad);
+    fidx_reader_close(boundaries(base));
+    sliced(alt, FIDX_HASH_FNV_MIX);
+    sliced(alt, FIDX_HASH_XXH64);
+    changed_hash(alt, bad);
+    intersection(alt, bad);
+    corruption(base, bad);
+    displaced_groups(alt, bad);
+    interrupted(base);
+    pinned_directory(dir);
+    clean(dir);
+    printf("DST seed=%" PRIu64 " passed\n", seed);
+    return 0;
+}
