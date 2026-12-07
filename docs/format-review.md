@@ -26,10 +26,11 @@ their patches are completed.
 
 ## Copy-column correction
 
-The replacement files are byte-identical to the three native replay sidecars
-from feedback 0003. Each contains exactly the four real indexed columns and
-its own source's page map. The original size-test fixture remains outside the
-workspace outputs for historical benchmark evidence.
+The first replacements were byte-identical to the three native replay
+sidecars from feedback 0003. The final delivered files are rebuilt in the
+shared, dense format below. Each contains exactly the four real indexed
+columns and its own source's page map. The original size-test fixture
+remains outside the workspace outputs for historical benchmark evidence.
 
 ## Block catalog explanation
 
@@ -120,3 +121,61 @@ continuation frames. Native and FIL-C CTest both pass 5/5. Chromium checks
 the decoded delta/row displays, per-group traces, ranks and mobile layout.
 Changed-line JavaScript coverage is 30/32 lines; the two unexecuted lines
 format the empty row-space label.
+
+## Final real-data verification
+
+| Source | Original v5 bytes | Final v6 bytes | Bytes removed | Queries | Exact matches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 01 | 64,209,020 | 63,758,601 | 450,419 | 33 | 135 |
+| 02 | 63,954,380 | 63,503,885 | 450,495 | 32 | 123 |
+| 03 | 72,334,228 | 71,826,109 | 508,119 | 31 | 111 |
+
+All three final files contain the four original columns, FIDB v5 shared
+metadata, FIDX v6 layout flags 3, and their source's unchanged page map.
+Stored Bloom and bucket bytes equal active record bytes in every source:
+there is no tier padding. Posting pages retain their documented fixed-page
+layout and reserved trailer.
+
+All 3,329 term/group lookups and independent page plans agree between C and
+JavaScript across 49 row groups. The original and dense native candidate
+outputs are byte-identical for every source. Native Parquet replay checks
+all 96 queries in cold and warm runs against the full-scan row oracle and
+result digest; all pass.
+
+| Source | Result digest (SHA-256) |
+| --- | --- |
+| 01 | `1cd32af53184314d115ba18f7534a322735d0c9098ade36c6b663798e7115c56` |
+| 02 | `6f2c151bdc4baec30c37a140793670441471df137d24ba6f9b8811e72c9d984e` |
+| 03 | `d8a7e037be346c37c26cf4fbe5c495147f5fc06f192f4d4518bab6e4bdfb6c1a` |
+
+The final native and FIL-C CTest suites pass 5/5. Chromium checks the
+delivered first source's four-column catalog, whole-file CRC32C and
+candidate/page trace, as well as synthetic rank/delta inspection and a
+390-pixel layout. A Debug gcov build measures the replay's changed version
+selection line at 1/1 executable lines, with four executions.
+
+FIL-C verification uses `/opt/fil/bin/filcc` with explicit
+`--filc-resource-dir=/opt/fil`, the available LLVM 16 `ld.lld`, its C++
+runtime library path, and native archive utilities. The bundled archive
+and linker binaries fail to load `libc.so.6`; system GNU ld is too old for
+the current FIL-C runtime's RELR sections. No installed toolchain files
+were modified.
+
+## Patch references
+
+Each requested concern has a separate commit and exported patch.
+
+| Concern | Commit |
+| --- | --- |
+| Copy columns | `3de6654` |
+| FIDB catalog role | `890b035` |
+| Shared block header | `e512b27` |
+| Bloom padding | `cd5729e` |
+| Bucket padding | `05c5481` |
+| Rank visibility | `dfa9342` |
+| Row-group row IDs | `1c67ef8` |
+
+Delivered examples live in `outputs/fidx-explorer/` in the parent workspace:
+`real-block-01.fidx`, `real-block-02.fidx`, `real-block-03.fidx`, and the
+synthetic `demo.fidx`. `large-real.fidx` is an identical convenience copy of
+source 01. The `patches/` directory contains the seven exported patches.
