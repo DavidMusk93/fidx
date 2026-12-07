@@ -51,9 +51,9 @@ if(BUILD_TESTING)
     execute_process(COMMAND "${FIDX_NODE}" -p "process.versions.node.split('.')[0]"
       OUTPUT_VARIABLE FIDX_NODE_MAJOR OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(FIDX_NODE_MAJOR GREATER_EQUAL 20)
-      add_executable(fidx-explorer-fixture tools/explorer/fixture.c)
+      add_executable(fidx-explorer-fixture tools/explorer/fixture.c bench/workload.c)
       target_link_libraries(fidx-explorer-fixture PRIVATE fidx)
-      target_include_directories(fidx-explorer-fixture PRIVATE src)
+      target_include_directories(fidx-explorer-fixture PRIVATE src bench)
       add_test(NAME fidx.explorer
         COMMAND "${FIDX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/explorer/test_parser.mjs"
           "$<TARGET_FILE:fidx-explorer-fixture>")

@@ -10,6 +10,28 @@ The reader checks the expected snapshot identity and column, validates
 postings, and does not narrow a query when it cannot obtain a safe list.
 See the wire formats for [v1/v2](docs/format.md) and [v3/v4](docs/format-v3.md).
 
+The [Format Explorer](tools/explorer/) opens local `.fidx` files, visualizes
+their byte layout, and traces equality or eligible prefix lookups through
+the index to an embedded Parquet page map. It supports FIDX v1–v5 and
+FIDB v1–v4. Load the built-in C-generated demo or choose your own file;
+file bytes and query keys stay in your browser.
+
+Serve the repository locally with `python3 -m http.server 8000`, then open
+`http://localhost:8000/tools/explorer/`. The directory contains static HTML,
+CSS, and ES modules and can be hosted directly on GitHub Pages. There is no
+npm install or build step. Large files use bounded `Blob.slice` reads;
+whole-file CRC32C verification is an optional separate action.
+
+Trace results are candidate rows, and READ/SKIPPED ranges describe a page
+plan without opening Parquet. PMAP v1 records column slots rather than
+names: the explorer recognizes the native benchmark's four-column order
+and single-column maps, and lets you select a slot for other maps.
+All-group totals cover every group; detailed views show the first sixteen.
+Row, frame, and page previews are bounded and label their full counts.
+
+`node tools/explorer/test_parser.mjs` builds a temporary C oracle and checks
+JavaScript parity. CTest runs the same test when Node 20 or later is present.
+
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
 cmake --build build

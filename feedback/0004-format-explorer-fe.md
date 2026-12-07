@@ -122,7 +122,8 @@ Browser (100% Client-Side, File/Blob slice -> DataView, handles 200 MB+ files la
   passed. Opening and tracing a miss in each of the three real FIDB packages
   from `0003` read 984–1,048 bytes per file in the Node range reader.
 
-- **Stage 2:** Chromium verified the proportional map, offset-synchronized
+- **Stage 2 (`6e4688911456859306c85e3af5c9718592960bb5`):**
+  Chromium verified the proportional map, offset-synchronized
   hex and ASCII, Bloom lanes, inline slots, both frame codecs, page-map
   fields, CRC verification, themes, and a 390 px viewport without page
   overflow. The built-in demo is a 5,244-byte C-generated FIDB v4 with a
@@ -133,3 +134,43 @@ Browser (100% Client-Side, File/Blob slice -> DataView, handles 200 MB+ files la
   columns to exercise a single file over 200 MB. Tier totals refine the
   envelope's proportional map after the first render; no index payload
   is loaded to calculate them. CTest remained 5/5.
+
+- **Stage 3:** Added the interactive UTF-8 / hex key tracer with column,
+  predicate, and one/all-group controls. The trace displays exact slice and
+  hash bytes, eight Bloom bit probes, matching fingerprint slots, inline
+  references or decoded posting frames, and dictionary/data-page READ versus
+  SKIPPED ranges. Cancellation and file changes discard pending traces.
+  All-group summaries include every group; detailed previews are bounded to
+  sixteen groups, 128 rows, 64 buckets/frames, and 64 pages per group. JSON
+  copies label candidate/page counts alongside those bounded previews.
+  README documents static hosting, the native parity test, and the page-map
+  column-slot convention.
+
+  The optional `test_parser.mjs FIXTURE --corpus SIDECAR WORKLOAD` verification
+  matched C candidate rows and statuses for every term of the 96 real queries:
+
+  | Source | Groups | Queries | Term/group lookups | Independent page plans |
+  | --- | ---: | ---: | ---: | ---: |
+  | 1 | 15 | 33 | 1,035 | 1,035 |
+  | 2 | 16 | 32 | 1,088 | 1,088 |
+  | 3 | 18 | 31 | 1,206 | 1,206 |
+  | Total | 49 | 96 | 3,329 | 3,329 |
+
+  Page-plan verification selects ranges independently from native C row IDs
+  and includes dictionary bytes only when required. The browser demo's
+  `solo` equality returned inline row 7 and planned 192 / 672 bytes
+  (71.43% skipped); `absent` planned zero data bytes. A real first-source
+  one-hit workload key returned 12 candidates across its 15 groups, exactly
+  matching C, and planned 1,358,056 / 863,250,771 bytes (99.84% skipped).
+  These are candidate-based plans; the explorer does not open Parquet or
+  claim that candidates already satisfy the original predicate.
+
+  Chromium verified the full trace, both key encodings, invalid inputs,
+  inline and multi-frame paths, eligible and ineligible prefixes, legacy
+  occupancy, all-group summaries, cancellation, copy, and byte-inspector
+  navigation. Desktop and 390 px screenshots were reviewed with no page
+  overflow or external requests. The 241,767,424-byte real-input package
+  painted in 42–61 ms across five further opens, with 1,283 bytes read before
+  the first view. CTest passed 5/5; the C-generated demo still matched its
+  embedded bytes exactly. Node covered 100% of tracer lines; Chromium V8
+  covered 15/15 changed app lines and 314/320 nonblank trace-panel lines.

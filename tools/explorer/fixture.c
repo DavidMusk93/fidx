@@ -1,5 +1,6 @@
 /* Synthetic values only. Build with libfidx; stdout is the independent oracle. */
 #include "internal.h"
+#include "workload.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -163,8 +164,44 @@ static void block_one(const char *dir)
     oracle(block, "block1.fidx", "key");
 }
 
+static void corpus_oracle(const char *sidecar, const char *workload)
+{
+    bw_workload work;
+    require(bw_load(workload, &work) != 0);
+    FILE *file = fopen(sidecar, "rb");
+    uint8_t prefix[72];
+    require(file && fread(prefix, 1, sizeof(prefix), file) == sizeof(prefix) && !fclose(file));
+    const uint8_t *source = prefix + (!memcmp(prefix, "FIDB", 4) ? 16 : 36);
+    fidx_reader *readers[BW_COLS];
+    for (unsigned c = 0; c < BW_COLS; ++c)
+        require(fidx_reader_open(&readers[c], sidecar, source, bw_names[c]) == FIDX_OK);
+    for (uint32_t q = 0; q < work.query_count; ++q) {
+        for (uint32_t t = 0; t < work.queries[q].count; ++t) {
+            const bw_term *term = &work.queries[q].terms[t];
+            for (uint32_t g = 0; g < work.groups; ++g) {
+                fidx_rows out;
+                fidx_status status = fidx_lookup(readers[term->column], g, work.rows[g],
+                    (fidx_predicate)term->predicate, term->key, term->size, &out);
+                require(status == FIDX_OK || status == FIDX_UNAVAILABLE);
+                printf("r\t%" PRIu32 "\t%" PRIu32 "\t%" PRIu32 "\t%d\t%" PRIu32 "\t",
+                    q, t, g, status, out.count);
+                if (status == FIDX_OK)
+                    for (uint32_t i = 0; i < out.count; ++i) printf("%s%" PRIu32, i ? "," : "", out.rows[i]);
+                puts("");
+                fidx_rows_free(&out);
+            }
+        }
+    }
+    for (unsigned c = 0; c < BW_COLS; ++c) fidx_reader_close(readers[c]);
+    bw_free(&work);
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !strcmp(argv[1], "--corpus")) {
+        corpus_oracle(argv[2], argv[3]);
+        return 0;
+    }
     require(argc == 2);
     char output[4096];
     for (unsigned version = 1; version <= 5; ++version) {

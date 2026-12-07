@@ -1,8 +1,8 @@
 import {BlobSource, field, frameAt, openFile, openMember, readLegacy, readMap, readMapChunk, readPostingPage, readTier, verifyTrailer} from './parser.js';
 import {popcounts, range} from './decode.js';
-import {hashNames} from './hash.js';
 import {inline} from './tracer.js';
 import {HexView, copyText, el, json, offset} from './hexview.js';
+import {createTracePanel} from './trace-panel.js';
 
 const $ = id => document.getElementById(id);
 const hexView = new HexView($('hex'));
@@ -15,6 +15,18 @@ const number = n => n.toLocaleString('en-US');
 const byteLabel = n => n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(2)} KB` : `${n} B`;
 const percent = n => `${(100 * n).toFixed(n < .01 ? 3 : 1)}%`;
 let current, epoch = 0, inspection = 0, displayed, selectedToken;
+const tracePanel = createTracePanel($('trace-panel'), {
+  bloomGrid,
+  async onInspect(column, section, record, group) {
+    const state = current;
+    $('column').value = column;
+    $('group').value = group;
+    await selectColumn(column, section);
+    if (state !== current) return;
+    await choose(section, record);
+    $('inspector-title').scrollIntoView({block: 'start'});
+  },
+});
 
 function status(message, error = false) {
   $('status').textContent = message;
@@ -349,6 +361,7 @@ async function load(blob, demo = false, started = performance.now()) {
   const own = ++epoch;
   ++inspection;
   current?.verification?.abort();
+  tracePanel.clear();
   current = null;
   $('workspace').hidden = true;
   delete $('workspace').dataset.paintedMs;
@@ -380,6 +393,7 @@ async function load(blob, demo = false, started = performance.now()) {
       if (state === current) {
         $('workspace').dataset.paintedMs = (performance.now() - started).toFixed(2);
         detailSpace(state);
+        tracePanel.setFile(state);
       }
     }));
   } catch (error) {

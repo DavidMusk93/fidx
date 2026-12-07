@@ -40,7 +40,11 @@ function legacyTrace(group, hash, data) {
   return {status: 'ok', rows: list.rows, detail};
 }
 
-async function tieredTrace(member, group, hash) {
+function cancelled(signal) {
+  if (signal?.aborted) throw new DOMException('Trace cancelled', 'AbortError');
+}
+
+async function tieredTrace(member, group, hash, signal) {
   const detail = {kind: 'tiered', buckets: [], frames: [], bucketCount: 0, frameCount: 0};
   const finish = (rows = [], status = 'ok', reason) => ({rows, status, reason, detail});
   if (!group.filters) return finish([], 'ok', 'No indexed values in this group');
@@ -57,6 +61,7 @@ async function tieredTrace(member, group, hash) {
   detail.fingerprint = fp;
   detail.home = home;
   for (let step = 0; ; ++step) {
+    cancelled(signal);
     check(step < group.buckets, 'Bucket chain has no empty slot');
     const bucket = await readTier(member, group, 'directory', (home + step) & (group.buckets - 1));
     const matches = bucket.slots.flatMap((slot, i) => slot.ref && slot.fingerprint === fp ? [i] : []);
@@ -76,6 +81,7 @@ async function tieredTrace(member, group, hash) {
   const rows = [];
   let remaining, last = 0, page;
   for (; ref; ) {
+    cancelled(signal);
     const index = Math.floor(ref / PAGE);
     if (page?.index !== index) page = await readPostingPage(member, group, index);
     const frame = frameAt(page, group, ref % PAGE);
@@ -114,15 +120,18 @@ export function planPages(chunk, result) {
     saved: totalBytes ? 1 - readBytes / totalBytes : null};
 }
 
-export async function traceGroup(member, group, prepared, map, mapColumn) {
+export async function traceGroup(member, group, prepared, map, mapColumn, signal) {
+  cancelled(signal);
   let result;
   if (group.rows < MIN_ROWS || !prepared.supported) {
     result = {status: 'unavailable', rows: [], reason: group.rows < MIN_ROWS ? 'Group has fewer than 1,024 rows' : 'Predicate cannot use this pipeline'};
   } else if (member.tiered) {
-    result = await tieredTrace(member, group, prepared.hash);
+    result = await tieredTrace(member, group, prepared.hash, signal);
   } else {
     result = legacyTrace(group, prepared.hash, await readLegacy(member, group));
   }
+  cancelled(signal);
   const io = map && mapColumn != null ? planPages(await readMapChunk(map, group.ordinal, mapColumn, group.rows), result) : null;
+  cancelled(signal);
   return {...result, group: group.ordinal, io};
 }

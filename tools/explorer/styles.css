@@ -97,6 +97,29 @@ button:hover:not(:disabled),.button:not(.primary):hover { background:var(--soft)
 .bucket { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:4px }
 .bucket .token { display:flex; width:100%; min-height:52px; flex-direction:column; align-items:flex-start; gap:3px; padding:5px }
 .jump { padding:2px 5px; font-size:10px; color:var(--accent) }
+.trace-key-row { display:flex; align-items:end; gap:8px; flex-wrap:wrap }
+.trace-key { display:grid; flex:1; min-width:160px; gap:3px; color:var(--quiet); font-size:12px; font-weight:650 }
+.trace-key input { width:100%; font-family:var(--mono) }
+.trace-examples { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:10px; font-size:12px; color:var(--quiet) }
+.trace-input-steps { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:16px }
+.trace-step { min-width:0; border:1px solid var(--line); border-radius:7px; padding:10px }
+.trace-step h3 { margin:0 0 7px; color:var(--accent) }
+.trace-step p { margin:5px 0; white-space:pre-wrap; overflow-wrap:anywhere }
+.trace-flow { display:grid; grid-template-columns:1fr 1fr; gap:9px }
+.trace-group-result { border-top:1px solid var(--line); margin-top:12px; padding-top:10px }
+.trace-group-result > summary { cursor:pointer; font-weight:650; margin-bottom:9px }
+.trace-group-result .bit-row { min-width:280px; grid-template-columns:3ch repeat(32,minmax(5px,1fr)); gap:1px }
+.trace-group-result .visual { border:0; padding:0 }
+.trace-bucket,.trace-frame,.trace-page { border-top:1px solid var(--line); padding:5px 0; display:flex; align-items:center; gap:6px }
+.trace-bucket,.trace-frame { flex-wrap:wrap }
+.trace-slots { display:flex; flex-wrap:wrap; gap:3px }
+.trace-slots .match { color:var(--accent); background:var(--soft); outline:1px solid var(--accent) }
+.trace-pages { max-height:300px; overflow:auto }
+.trace-page { align-items:start }
+.trace-page .code { min-width:0 }
+.trace-inspect { margin:5px 0; font-size:11px; color:var(--accent) }
+#trace-copy { margin-top:12px }
+@media (max-width:850px) { .trace-flow,.trace-input-steps { grid-template-columns:1fr } }
 .rows,.code { overflow-wrap:anywhere; font-size:12px }
 .empty { padding:12px; margin:0; color:var(--quiet); font-size:13px }
 footer { border-top:1px solid var(--line); padding:15px 0 22px; color:var(--quiet); font-size:12px }

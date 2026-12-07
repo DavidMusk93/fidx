@@ -7,6 +7,8 @@ import {fileURLToPath} from 'node:url';
 import {crc32, crc32c, hashBytes, parsePipeline, sliceKey} from './js/hash.js';
 import {BlobSource, openFile, openMember, readLegacy, readMap, readMapChunk, readTier, verifyTrailer} from './js/parser.js';
 import {prepare, traceGroup} from './js/tracer.js';
+import {inputBytes} from './js/trace-panel.js';
+import {demoFile} from './js/demo.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const work = await mkdtemp(join(tmpdir(), 'fidx-explorer-'));
@@ -85,6 +87,16 @@ try {
   assert.equal(solo.io.skippedBytes, 480);
   const miss = await traceGroup(demo.member, demo.member.groups[0], prepare(demo.member, encode.encode('absent')), demo.map, 0);
   assert.equal(miss.io.readBytes, 0);
+  assert.deepEqual(new Uint8Array(await demoFile().arrayBuffer()), new Uint8Array(await readFile(join(work, 'demo.fidx'))));
+  assert.deepEqual([...inputBytes(' 73 6F 6c 6f ', 'hex')], [...encode.encode('solo')]);
+  assert.deepEqual([...inputBytes('é🙂', 'utf8')], [...encode.encode('é🙂')]);
+  assert.deepEqual([...inputBytes('', 'hex')], []);
+  for (const invalid of ['0', '0x73', 'gg', '73-6f']) assert.throws(() => inputBytes(invalid, 'hex'), /hexadecimal/);
+  assert.throws(() => inputBytes('key', 'unknown'), /encoding/);
+  const cancel = new AbortController();
+  cancel.abort();
+  await assert.rejects(() => traceGroup(demo.member, demo.member.groups[0], prepare(demo.member, encode.encode('solo')), demo.map, 0, cancel.signal),
+    error => error.name === 'AbortError');
   const data = await readFile(join(work, 'demo.fidx'));
   data[demo.map.start + 20] ^= 1;
   const changed = await openFile(new BlobSource(new Blob([data])));
@@ -104,7 +116,15 @@ try {
     const {copyFile} = await import('node:fs/promises');
     await copyFile(join(work, 'demo.fidx'), process.env.FIDX_EXPLORER_DEMO_OUT);
   }
-  for (const path of process.argv.slice(3)) {
+  const extra = process.argv.slice(3);
+  for (let i = 0; i < extra.length; ++i) {
+    if (extra[i] === '--corpus') {
+      assert(i + 2 < extra.length, 'usage: test_parser.mjs FIXTURE [--corpus SIDECAR WORKLOAD]…');
+      const sidecar = extra[++i], workload = extra[++i];
+      await checkCorpus(executable, sidecar, workload);
+      continue;
+    }
+    const path = extra[i];
     const fd = await open(path, 'r');
     try {
       const {size} = await fd.stat();
@@ -133,4 +153,63 @@ try {
   console.log(`C parity: ${files.size} files, ${lookups} lookups, ${hashes} vectors × 3 hashes + 2 CRCs`);
 } finally {
   await rm(work, {recursive: true, force: true});
+}
+
+async function checkCorpus(executable, sidecar, workload) {
+  const fd = await open(sidecar, 'r');
+  try {
+    const {size} = await fd.stat();
+    const source = {size, async read(start, length) {
+      assert(start >= 0 && length >= 0 && start + length <= size);
+      const bytes = new Uint8Array(length);
+      assert.equal((await fd.read(bytes, 0, length, start)).bytesRead, length);
+      return bytes;
+    }};
+    const file = await openFile(source), map = await readMap(file);
+    const binary = await readFile(workload), d = new DataView(binary.buffer, binary.byteOffset, binary.byteLength);
+    assert.equal(binary.subarray(0, 4).toString(), 'FBW1');
+    const groups = d.getUint32(36, true), queries = d.getUint32(40, true);
+    let at = 44 + groups * 4;
+    const terms = [], names = ['domain', 'url_uri', 'url_path', 'client_real_ip'];
+    for (let q = 0; q < queries; ++q) {
+      const count = d.getUint32(at + 4, true);
+      at += 8;
+      terms[q] = [];
+      for (let t = 0; t < count; ++t) {
+        const column = d.getUint32(at, true), predicate = d.getUint32(at + 4, true), length = d.getUint32(at + 8, true);
+        at += 12;
+        const index = file.columns.findIndex(entry => entry.name === names[column]);
+        const member = await openMember(file, index);
+        terms[q].push({member, key: prepare(member, binary.subarray(at, at + length), predicate === 1 ? 'EQ' : 'PREFIX'),
+          mapColumn: map?.names?.indexOf(member.name)});
+        at += length;
+      }
+    }
+    assert.equal(at, binary.length);
+    const oracle = execFileSync(resolve(executable), ['--corpus', sidecar, workload], {encoding: 'utf8', maxBuffer: 128 * 1024 * 1024});
+    let lookups = 0, plans = 0;
+    for (const line of oracle.trimEnd().split('\n')) {
+      const [, query, term, group, status, count, rows] = line.split('\t');
+      const {member, key, mapColumn} = terms[Number(query)][Number(term)];
+      const result = await traceGroup(member, member.groups[Number(group)], key, map, mapColumn >= 0 ? mapColumn : null);
+      assert.equal(result.status, status === '0' ? 'ok' : 'unavailable');
+      const expected = rows ? rows.split(',').map(Number) : [];
+      assert.deepEqual(result.rows, expected);
+      if (result.status === 'ok') assert.equal(result.rows.length, Number(count));
+      if (result.io) {
+        // Independent range selection uses every native row, including dictionaries.
+        const selected = result.io.pages.filter(page => status !== '0' ||
+          expected.some(row => row >= page.first && row < page.first + page.rows));
+        let readBytes = selected.reduce((sum, page) => sum + page.size, 0);
+        if (result.io.dictionary && (status !== '0' || selected.some(page => page.dictionary))) readBytes += result.io.dictionary.size;
+        assert.equal(result.io.readBytes, readBytes);
+        assert.equal(result.io.readPages, selected.length);
+        ++plans;
+      }
+      ++lookups;
+    }
+    console.log(`Real corpus parity: ${groups} groups, ${queries} queries, ${lookups} term/group lookups and ${plans} page plans`);
+  } finally {
+    await fd.close();
+  }
 }
