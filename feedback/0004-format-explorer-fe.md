@@ -1,7 +1,7 @@
 ---
 id: "0004"
 title: "Interactive Client-Side FIDX Format Explorer Frontend (sqlite-internals / page_explorer style)"
-status: in_progress
+status: done
 priority: P1
 area: [wire-format, docs, tools]
 created: 2026-12-07
@@ -135,7 +135,8 @@ Browser (100% Client-Side, File/Blob slice -> DataView, handles 200 MB+ files la
   envelope's proportional map after the first render; no index payload
   is loaded to calculate them. CTest remained 5/5.
 
-- **Stage 3:** Added the interactive UTF-8 / hex key tracer with column,
+- **Stage 3 (`2820e95a8e1d139111d7a190e6627aa8eccb0385`):**
+  Added the interactive UTF-8 / hex key tracer with column,
   predicate, and one/all-group controls. The trace displays exact slice and
   hash bytes, eight Bloom bit probes, matching fingerprint slots, inline
   references or decoded posting frames, and dictionary/data-page READ versus
