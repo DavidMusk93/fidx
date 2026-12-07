@@ -78,3 +78,24 @@ groups crossing the old 42-record page boundaries. The 18-file fixture suite
 covers 1,296 lookups. All 1,035 real first-source term/group results are
 byte-identical to the original v5 sidecar's native oracle. CTest 5/5 and
 browser inspection of both tiers pass.
+
+## Rank visibility
+
+The legacy raw occupancy layout stores exclusive `u32` ranks every 512
+slots. Roaring occupancy is expanded and its ranks rebuilt once when a
+group opens. Both native and explorer lookups add the checkpoint value to
+a local popcount covering at most 511 bits. They do not count the whole
+occupancy bitmap per lookup.
+
+The explorer now displays checkpoint values and their actual stored byte
+locations, or labels them as rebuilt for Roaring. Lookup traces show the
+checkpoint, local bit count, popcount and final posting ordinal. Tiered
+Bloom and bucket views explain direct reference addressing: Bloom tests
+membership, and each bucket slot carries its posting reference, so a
+Bloom rank is unnecessary.
+
+Native/JavaScript parity remains 18 files and 1,296 lookups. Independent
+bit-by-bit checks agree with every traced rank; explicit tests cover slots
+0, 511, 512, 1023 and the final slot. Chromium verifies stored checkpoint
+byte highlights, rebuilt Roaring labels and the local-popcount trace.
+Measured changed-line coverage is 35/35 JavaScript lines.

@@ -6,7 +6,7 @@ import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {crc32, crc32c, hashBytes, parsePipeline, sliceKey} from './js/hash.js';
 import {BlobSource, openFile, openMember, readLegacy, readMap, readMapChunk, readTier, verifyTrailer} from './js/parser.js';
-import {prepare, traceGroup} from './js/tracer.js';
+import {legacyRank, prepare, traceGroup} from './js/tracer.js';
 import {inputBytes} from './js/trace-panel.js';
 import {demoFile} from './js/demo.js';
 
@@ -61,6 +61,17 @@ try {
     assert.deepEqual(result.rows, rows ? rows.split(',').map(Number) : [], `${name}, g${group}, ${key}`);
     if (result.status === 'unavailable') assert.equal(result.detail?.count ?? 0, Number(count));
     const detail = result.detail;
+    if (detail?.rank) {
+      const data = await readLegacy(member, member.groups[Number(group)]);
+      let expectedRank = 0;
+      for (let bit = 0; bit < detail.slot; ++bit) expectedRank += (data.bitmap[bit >>> 3] >>> (bit & 7)) & 1;
+      assert.equal(detail.rank.ordinal, expectedRank);
+      assert.equal(detail.rank.prefix + detail.rank.local, expectedRank);
+      assert(detail.rank.scannedBits >= 0 && detail.rank.scannedBits <= 511);
+      assert.equal(Boolean(detail.rank.checkpoint), !data.tag);
+      if (detail.rank.checkpoint) assert.equal(data.d.getUint32(detail.rank.checkpoint.start - data.start, true), detail.rank.prefix);
+      coverage.add(data.tag ? 'Roaring rank' : 'stored rank');
+    }
     if (detail?.inline !== undefined) coverage.add('inline');
     if (detail?.frameCount > 1) coverage.add('multi-frame');
     if (detail?.frames?.some(f => f.codec === 'BP128')) coverage.add('BP128');
@@ -70,7 +81,7 @@ try {
     if (group === '1' && result.status === 'unavailable') coverage.add('short group');
     ++lookups;
   }
-  assert.deepEqual([...coverage].sort(), ['BP128', 'Bloom reject', 'StreamVByte', 'inline', 'multi-frame', 'prefix', 'short group']);
+  assert.deepEqual([...coverage].sort(), ['BP128', 'Bloom reject', 'Roaring rank', 'StreamVByte', 'inline', 'multi-frame', 'prefix', 'short group', 'stored rank']);
   assert.equal(files.size, 18);
   for (let flags = 0; flags <= 3; ++flags) {
     const member = files.get(`v6-flags${flags}.fidx`).member;
@@ -108,6 +119,15 @@ try {
   const v2 = files.get('v2.fidx').member;
   assert((await readLegacy(v2, v2.groups[0])).containers.some(c => c.type === 'Array'));
   assert((await readLegacy(v2, v2.groups[3])).containers.some(c => c.type === 'Bitmap'));
+  const raw = await readLegacy(files.get('v1.fidx').member, files.get('v1.fidx').member.groups[0]);
+  for (const slot of [0, 511, 512, 1023, raw.slots - 1]) {
+    const rank = legacyRank(raw, slot);
+    let expected = 0;
+    for (let bit = 0; bit < slot; ++bit) expected += (raw.bitmap[bit >>> 3] >>> (bit & 7)) & 1;
+    assert.equal(rank.ordinal, expected, `rank boundary ${slot}`);
+    assert.equal(rank.scannedBits, slot % 512);
+  }
+  for (const slot of [-1, raw.slots, 0.5]) assert.throws(() => legacyRank(raw, slot), /outside occupancy/);
   const demo = files.get('demo.fidx');
   const chunk = await readMapChunk(demo.map, 0, 0, 2048);
   assert.deepEqual(chunk.pages.map(p => [p.offset, p.size, p.first, p.rows, p.dictionary]),

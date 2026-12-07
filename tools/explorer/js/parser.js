@@ -426,7 +426,8 @@ export async function readLegacy(member, group) {
     if (100 * count.value <= 3 * group.rows) post = legacyRows(bytes, post, end, count.value, group.rows).end;
   }
   check(at === checkpoints && post === end, 'Unexpected legacy group padding');
-  return {bytes, d, ...decoded, ranks, slots, occupied, tag, start, offsets, checkpoints, posts, end,
+  const rankTable = raw ? range(start + bitmapEnd, rankBytes) : null;
+  return {bytes, d, ...decoded, ranks, rankTable, slots, occupied, tag, start, offsets, checkpoints, posts, end,
     fields: [field('Occupied slots', occupied, start, 4), field('Offset bytes', offsetBytes, start + 4, 4),
       field('Posting bytes', postBytes, start + 8, 4), field('Group / occupancy tag', word, start + 12, 4),
       field(raw ? 'Raw bitmap' : 'Roaring occupancy', `${slots} slots`, start + 16, raw ? slots / 8 : offsets - 16),

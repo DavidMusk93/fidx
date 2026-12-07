@@ -189,6 +189,7 @@ export function createTracePanel(container, {bloomGrid, onInspect}) {
     if (d?.buckets?.length) {
       const buckets = el('div');
       buckets.append(el('p', `Home ${d.home} · fingerprint 0x${d.fingerprint.toString(16).padStart(4, '0')} · ${d.bucketCount} buckets probed`, 'code'));
+      buckets.append(el('p', 'Posting references come directly from matching slots. No Bloom rank or popcount is needed.', 'subtle'));
       const table = el('div', undefined, 'trace-buckets');
       for (const bucket of d.buckets) {
         const row = el('div', undefined, 'trace-bucket');
@@ -207,7 +208,15 @@ export function createTracePanel(container, {bloomGrid, onInspect}) {
       if (d.bucketCount > d.buckets.length) buckets.append(el('p', `Showing the first ${d.buckets.length} buckets of ${d.bucketCount}.`, 'subtle'));
       flow.append(step('04 · Fingerprint buckets', buckets));
     } else if (d?.kind === 'legacy') {
-      flow.append(step('04 · Legacy occupancy', `Slot ${d.slot} · ${d.occupied ? `occupied, rank ${d.ordinal}` : 'clear bit'}${d.count ? ` · K=${d.count}` : ''}`));
+      const occupancy = el('div');
+      occupancy.append(el('p', `Slot ${d.slot} · ${d.occupied ? `occupied, rank ${d.ordinal}` : 'clear bit'}${d.count ? ` · K=${d.count}` : ''}`, 'code'));
+      if (d.rank) {
+        const rank = d.rank;
+        occupancy.append(el('p', `Checkpoint before slot ${rank.firstSlot}: ${rank.prefix} (${rank.storage}) + local popcount ${rank.local} over ${rank.scannedBits} bits = ordinal ${rank.ordinal}.`, 'code'));
+        if (rank.checkpoint) occupancy.append(el('p', `Rank u32 at ${offset(rank.checkpoint.start)} · 4 bytes`, 'code'));
+      }
+      occupancy.append(inspectButton('Inspect occupancy and ranks ↗', selected, 'legacy', 0, result.group));
+      flow.append(step('04 · Legacy occupancy', occupancy));
     } else flow.append(step('04 · Fingerprint buckets', 'Skipped.'));
     const posting = el('div');
     if (d?.inline !== undefined) {

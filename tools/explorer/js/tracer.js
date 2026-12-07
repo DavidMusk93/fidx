@@ -10,16 +10,26 @@ export function prepare(member, key, predicate = 'EQ') {
   return {key, predicate, slice, supported, hash: supported ? hashBytes(member.hash, slice.bytes, member.seed) : null};
 }
 
+export function legacyRank(data, slot) {
+  check(Number.isInteger(slot) && slot >= 0 && slot < data.slots, 'Rank slot outside occupancy');
+  const block = Math.floor(slot / 512), firstSlot = block * 512, byte = slot >>> 3;
+  const prefix = data.ranks[block];
+  let local = 0;
+  for (let i = block * 64; i < byte; ++i) local += popcounts[data.bitmap[i]];
+  local += popcounts[data.bitmap[byte] & ((1 << (slot & 7)) - 1)];
+  return {block, firstSlot, prefix, local, scannedBits: slot - firstSlot, ordinal: prefix + local,
+    storage: data.rankTable ? 'stored' : 'rebuilt from Roaring at open',
+    checkpoint: data.rankTable ? range(data.rankTable.start + block * 4, 4) : null};
+}
+
 function legacyTrace(group, hash, data) {
   const slot = Number(hash % BigInt(data.slots));
   const occupied = Boolean(data.bitmap[slot >>> 3] & (1 << (slot & 7)));
   const detail = {kind: 'legacy', slot, occupied, tag: data.tag};
   if (!data.tag) detail.bitmap = range(data.start + 16 + (slot >>> 3), 1);
   if (!occupied) return {status: 'ok', rows: [], detail};
-  const block = Math.floor(slot / 512), byte = slot >>> 3;
-  let ordinal = data.ranks[block];
-  for (let i = block * 64; i < byte; ++i) ordinal += popcounts[data.bitmap[i]];
-  ordinal += popcounts[data.bitmap[byte] & ((1 << (slot & 7)) - 1)];
+  detail.rank = legacyRank(data, slot);
+  const ordinal = detail.rank.ordinal;
   const point = data.checkpoints + Math.floor(ordinal / 32) * 8;
   let at = data.offsets + u32(data.d, point), post = data.posts + u32(data.d, point + 4);
   for (let i = ordinal - ordinal % 32; i < ordinal; ++i) {
@@ -45,7 +55,7 @@ function cancelled(signal) {
 }
 
 async function tieredTrace(member, group, hash, signal) {
-  const detail = {kind: 'tiered', buckets: [], frames: [], bucketCount: 0, frameCount: 0};
+  const detail = {kind: 'tiered', addressing: 'direct bucket references', buckets: [], frames: [], bucketCount: 0, frameCount: 0};
   const finish = (rows = [], status = 'ok', reason) => ({rows, status, reason, detail});
   if (!group.filters) return finish([], 'ok', 'No indexed values in this group');
   const index = Number(((hash >> 32n) * BigInt(group.filters)) >> 32n);

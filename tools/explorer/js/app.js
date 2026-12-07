@@ -80,6 +80,7 @@ export function bloomGrid(record) {
   const fill = lanes.reduce((a, b) => a + b, 0);
   const fpr = lanes.reduce((product, n) => product * (n / 32), 1);
   body.append(el('p', `${fill}/256 bits set (${percent(fill / 256)}) · estimated FPR ${percent(fpr)}`, 'subtle'));
+  body.append(el('p', 'Bloom lanes only test membership. Bucket slots store posting references directly, so lookup needs no Bloom rank or popcount.', 'subtle'));
   const grid = el('div', undefined, 'bit-grid');
   for (let lane = 0; lane < 8; ++lane) {
     const line = el('div', undefined, 'bit-row');
@@ -98,6 +99,7 @@ export function bloomGrid(record) {
 
 function bucketGrid(record) {
   const body = el('div', undefined, 'visual');
+  body.append(el('p', 'Each of the 16 slots stores its fingerprint and direct posting reference. A zero reference marks unused hash-table capacity.', 'subtle'));
   const grid = el('div', undefined, 'bucket');
   record.slots.forEach((slot, i) => {
     const node = el('button', undefined, 'token');
@@ -151,6 +153,13 @@ function legacyVisual(data) {
     field(`${c.type} container ${c.high}`, `${c.cardinality} slots`, data.start + 16 + c.start, c.size));
   if (entries.length) body.append(fieldRows(entries));
   if (data.containers.length > entries.length) body.append(el('p', `Showing ${entries.length} of ${data.containers.length} containers`, 'subtle'));
+  body.append(el('p', `Exclusive rank checkpoints every 512 slots · ${data.rankTable ? 'stored as u32 values' : 'rebuilt from Roaring once at open'}. Lookup adds a local popcount of at most 511 bits.`, 'subtle'));
+  const ranks = Array.from(data.ranks.slice(0, 32), (value, i) => data.rankTable
+    ? field(`Rank before slot ${i * 512}`, value, data.rankTable.start + i * 4, 4)
+    : el('p', `Rank before slot ${i * 512}: ${value}`, 'code'));
+  if (data.rankTable) body.append(fieldRows(ranks));
+  else body.append(...ranks);
+  if (data.ranks.length > ranks.length) body.append(el('p', `Showing ${ranks.length} of ${data.ranks.length} rank checkpoints`, 'subtle'));
   return body;
 }
 
@@ -216,7 +225,8 @@ async function inspect() {
       result = {...result, fields, area: member.shared ? file.header : member.header};
     } else if (group && name === 'legacy') {
       const legacy = await readLegacy(member, group);
-      if (legacy) result = {...result, fields: legacy.fields, area: group.legacy, visual: legacyVisual(legacy)};
+      if (legacy) result = {...result, fields: legacy.fields, area: group.legacy, visual: legacyVisual(legacy),
+        extra: {ranks: Array.from(legacy.ranks), rankTable: legacy.rankTable}};
     } else if (group && (name === 'filter' || name === 'directory')) {
       const count = name === 'filter' ? group.filters : group.buckets;
       const i = setLimit(ordinal, count);
