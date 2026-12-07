@@ -51,3 +51,16 @@ including a two-column shared block and shared blocks with/without a page map.
 All five CTest checks pass, including malformed shared metadata, FAST bounds
 checks, whole-file corruption and range-provider reads. The C++ version
 selection passes the required changed-scope cpp-lint check.
+
+## Dense Bloom records
+
+V6 flag bit 0 stores each Split-Block Bloom filter in exactly 32 bytes.
+The first real source now uses 4,105,504 stored and active Bloom bytes,
+removing 34,464 bytes of reservations. Its sidecar is 64,173,897 bytes.
+The shared-header-only version is 64,208,361 bytes.
+
+C/JavaScript parity passes on 16 files and 1,024 fixture lookups, including
+375-filter groups spanning the old page boundaries. The first real source
+passes 1,035 term/group comparisons and independent page plans. CTest is
+5/5. Chromium checks the shared catalog, exact row-count byte highlights,
+dense Bloom inspection, inline/list/miss traces and 390-pixel layout.

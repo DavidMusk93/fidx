@@ -26,7 +26,7 @@ static void path(char out[4096], const char *dir, const char *file)
     require(n > 0 && n < 4096);
 }
 
-static fidx_writer *build(const char *file, unsigned version, const char *name, const char *pipe)
+static fidx_writer *build_layout(const char *file, unsigned version, const char *name, const char *pipe, uint16_t flags)
 {
     fidx_writer *w;
     fidx_hash hash = version == 1 ? FIDX_HASH_FNV_MIX :
@@ -37,6 +37,7 @@ static fidx_writer *build(const char *file, unsigned version, const char *name, 
     if (version == 4) require(fidx_writer_use_v4(w) == FIDX_OK);
     if (version == 5) require(fidx_writer_use_v5(w) == FIDX_OK);
     if (version == 6) require(fidx_writer_use_v6(w) == FIDX_OK);
+    if (version == 6 && flags != UINT16_MAX) require(fidx_writer_set_layout_flags(w, flags) == FIDX_OK);
     for (unsigned g = 0; g < 4; ++g) {
         if (kRows[g] < FIDX_MIN_ROWS) {
             require(fidx_writer_skip(w) == FIDX_OK);
@@ -55,12 +56,20 @@ static fidx_writer *build(const char *file, unsigned version, const char *name, 
                     require(snprintf(unique, sizeof(unique), "roaring-%" PRIu32, next++) > 0);
                 } while (fx_xxh64(unique, strlen(unique), kSeed) % fx_slots(kRows[g]) >= 65536);
                 key = unique;
+            } else if (g == 3 && version == 6 && flags != UINT16_MAX && i < 9000) {
+                require(snprintf(unique, sizeof(unique), "dense-%" PRIu32, i) > 0);
+                key = unique;
             }
             require(fidx_writer_add(w, key, key ? strlen(key) : 0) == FIDX_OK);
         }
         require(fidx_writer_end(w) == FIDX_OK);
     }
     return w;
+}
+
+static fidx_writer *build(const char *file, unsigned version, const char *name, const char *pipe)
+{
+    return build_layout(file, version, name, pipe, UINT16_MAX);
 }
 
 static void oracle(const char *file, const char *name, const char *column)
@@ -240,6 +249,15 @@ int main(int argc, char **argv)
     oracle(output, "shared.fidx", "key");
     fidx_writer_close(shared[0]);
     fidx_writer_close(shared[1]);
+    for (uint16_t flags = 0; flags <= 1; ++flags) {
+        char name[] = "v6-flags0.fidx";
+        name[8] = (char)('0' + flags);
+        path(output, argv[1], name);
+        fidx_writer *w = build_layout(output, 6, "key", "h(r)", flags);
+        require(fidx_writer_commit(w) == FIDX_OK);
+        fidx_writer_close(w);
+        oracle(output, name, "key");
+    }
     path(output, argv[1], "prefix.fidx");
     fidx_writer *prefix = build(output, 5, "prefix", "h(sub(r, 0, 2))");
     require(fidx_writer_commit(prefix) == FIDX_OK);

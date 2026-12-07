@@ -54,5 +54,10 @@ descriptors used by v5, plus its file checksum. Its layout flags occupy the
 uint16 at offset 6. In a shared block, each record carries the equivalent
 flags; there is no per-column file prefix. Unknown flags are rejected.
 
+Flag bit 0 stores Bloom filters contiguously, exactly 32 bytes per record.
+There are no page tails, alignment bytes or checksum reservations in this
+tier. The whole-file CRC32C protects these bytes. The default v6 writer sets
+this bit; zero retains the original v5 filter layout.
+
 FIDX v1–v5 and FIDB v1–v4 keep their original readers and layouts. Selecting
 `fidx_writer_use_v6` opts into the new format before the first group.

@@ -112,7 +112,8 @@ size_t fx_tier_size(uint8_t version, fx_tier tier, uint32_t count)
 
 size_t fx_tier_size_ex(uint8_t version, uint16_t flags, fx_tier tier, uint32_t count)
 {
-    (void)flags; /* v6 feature bits select dense tiers in subsequent patches. */
+    if (version == FX_V6 && tier == FX_FILTER && (flags & FX_DENSE_FILTER))
+        return (size_t)count * FX4_FILTER;
     if (!fx_compact(version)) return (size_t)count * (tier == FX_FILTER ? FX3_FILTER : FX3_BUCKET);
     uint32_t capacity = tier == FX_FILTER ? FX4_FILTERS : FX4_BUCKETS;
     size_t width = tier == FX_FILTER ? FX4_FILTER : FX4_BUCKET;
@@ -126,7 +127,8 @@ fx_unit fx_tier_unit(uint8_t version, fx_tier tier, uint32_t count, uint32_t rec
 
 fx_unit fx_tier_unit_ex(uint8_t version, uint16_t flags, fx_tier tier, uint32_t count, uint32_t record)
 {
-    (void)flags;
+    if (version == FX_V6 && tier == FX_FILTER && (flags & FX_DENSE_FILTER))
+        return (fx_unit){(size_t)record * FX4_FILTER, FX4_FILTER, 0, record};
     if (!fx_compact(version)) {
         size_t width = tier == FX_FILTER ? FX3_FILTER : FX3_BUCKET;
         return (fx_unit){record * width, width, 0, record};

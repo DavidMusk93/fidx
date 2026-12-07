@@ -205,6 +205,7 @@ static fidx_status select_tiered(fidx_writer *w, uint8_t version)
         if (!w->layouts) return FIDX_NOMEM;
     }
     w->version = version;
+    w->flags = 0;
     w->position = fx3_header_size(w->groups, strlen(w->column), strlen(w->text));
     return FIDX_OK;
 }
@@ -212,12 +213,17 @@ static fidx_status select_tiered(fidx_writer *w, uint8_t version)
 fidx_status fidx_writer_use_v3(fidx_writer *w) { return select_tiered(w, FX_V3); }
 fidx_status fidx_writer_use_v4(fidx_writer *w) { return select_tiered(w, FX_V4); }
 fidx_status fidx_writer_use_v5(fidx_writer *w) { return select_tiered(w, FX_V5); }
-fidx_status fidx_writer_use_v6(fidx_writer *w) { return select_tiered(w, FX_V6); }
+fidx_status fidx_writer_use_v6(fidx_writer *w)
+{
+    fidx_status status = select_tiered(w, FX_V6);
+    if (status == FIDX_OK) w->flags = FX_DENSE_FILTER;
+    return status;
+}
 
 fidx_status fidx_writer_set_layout_flags(fidx_writer *w, uint16_t flags)
 {
     if (!healthy(w) || w->version != FX_V6 || w->active || w->next ||
-        flags != 0) return FIDX_INVALID;
+        (flags & ~FX_DENSE_FILTER)) return FIDX_INVALID;
     w->flags = flags;
     return FIDX_OK;
 }

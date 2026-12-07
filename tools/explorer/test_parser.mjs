@@ -71,7 +71,20 @@ try {
     ++lookups;
   }
   assert.deepEqual([...coverage].sort(), ['BP128', 'Bloom reject', 'StreamVByte', 'inline', 'multi-frame', 'prefix', 'short group']);
-  assert.equal(files.size, 14);
+  assert.equal(files.size, 16);
+  for (let flags = 0; flags <= 1; ++flags) {
+    const member = files.get(`v6-flags${flags}.fidx`).member;
+    assert.equal(member.flags, flags);
+    for (const group of member.groups) {
+      if (flags & 1) assert.equal(group.filter.size, group.filters * 32);
+      if (group.filters > 1) {
+        const first = await readTier(member, group, 'filter', 0);
+        const last = await readTier(member, group, 'filter', group.filters - 1);
+        if (flags & 1) assert.equal(last.start + 32, group.filter.start + group.filter.size);
+        assert.equal(first.dense, Boolean(flags & 1));
+      }
+    }
+  }
   const shared = files.get('shared.fidx').file;
   assert.equal(shared.shared, true);
   assert.deepEqual(shared.columns.map(c => c.name), ['key', 'prefix']);
