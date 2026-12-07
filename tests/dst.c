@@ -474,6 +474,71 @@ static void negative_cache(const char *path)
     fidx_reader_close(r);
 }
 
+static void fast_wire(const char *column, const char *package)
+{
+    const uint32_t rows = 1024;
+    fidx_writer *w;
+    CHECK(fidx_writer_open_hash(&w, column, source, "key", "h(r)", FIDX_HASH_XXH64, seed, 1,
+                                &rows) == FIDX_OK);
+    CHECK(fidx_writer_use_v5(w) == FIDX_OK && fidx_writer_begin(w) == FIDX_OK);
+    for (uint32_t i = 0; i < rows; ++i) put(w, i < 101 ? "present" : NULL);
+    CHECK(fidx_writer_end(w) == FIDX_OK);
+    CHECK(fidx_block_commit(package, &w, 1) == FIDX_OK);
+    CHECK(fidx_writer_commit(w) == FIDX_OK);
+    fidx_writer_close(w);
+
+    const char *paths[] = {column, package};
+    for (unsigned i = 0; i < 2; ++i) {
+        const char *path = paths[i];
+        size_t size;
+        uint8_t *image = entire_file(path, &size);
+        size_t member = i ? (size_t)fx_u64(image + FX_BLOCK_PREFIX) : 0;
+        size_t directory = member + fx_u32(image + member + 8);
+        CHECK(fidx_verify_file(path) == FIDX_OK);
+        fidx_reader *r;
+        CHECK(fidx_reader_open_ex(&r, path, source, "key", FIDX_OPEN_VERIFY) == FIDX_OK);
+        fidx_rows hit;
+        CHECK(lookup(r, 0, rows, FIDX_EQ, "present", &hit) == FIDX_OK && hit.count == 101);
+        fidx_rows_free(&hit);
+        fidx_reader_close(r);
+
+        int fd = open(path, O_RDWR);
+        CHECK(fd >= 0);
+        const size_t flips[] = {0, 4, member + 8, directory, size - 40, size - 1};
+        for (size_t j = 0; j < sizeof(flips) / sizeof(*flips); ++j) {
+            size_t at = flips[j];
+            uint8_t bad = image[at] ^ 1;
+            CHECK(fx_write(fd, &bad, 1, at));
+            CHECK(fidx_verify_file(path) == FIDX_CORRUPT);
+            CHECK(fidx_reader_open_ex(&r, path, source, "key", FIDX_OPEN_VERIFY) == FIDX_CORRUPT && !r);
+            CHECK(fx_write(fd, image + at, 1, at));
+        }
+        /* Point the matching fingerprint beyond the posting extent. FAST
+         * must reject the reference without relying on the trailer. */
+        uint32_t bucket = fx3_bucket_index(fx_xxh64("present", 7, seed), FX3_MIN_BUCKETS);
+        size_t ref = directory + bucket * FX4_BUCKET + 2 * FX3_SLOTS;
+        uint8_t outside[4];
+        fx_put32(outside, FX3_PAGE * 99);
+        CHECK(fx_write(fd, outside, sizeof(outside), ref));
+        CHECK(fidx_reader_open(&r, path, source, "key") == FIDX_OK);
+        CHECK(lookup(r, 0, rows, FIDX_EQ, "present", &hit) == FIDX_CORRUPT && !hit.rows);
+        const fidx_io io = {NULL, test_read_ranges, test_storage_release};
+        fidx_block *block;
+        if (i) {
+            const fx_buf contents = {.p = image, .n = size};
+            test_storage provider = {.image = &contents};
+            CHECK(fidx_block_open_io_ex(&block, size, &io, &provider, source, FIDX_OPEN_VERIFY) == FIDX_OK);
+            fidx_block_close(block);
+            CHECK(provider.releases == 1);
+        }
+        fidx_reader_close(r);
+        CHECK(!ftruncate(fd, (off_t)(size - 1)));
+        CHECK(fidx_reader_open(&r, path, source, "key") == FIDX_CORRUPT && !r);
+        CHECK(!close(fd));
+        free(image);
+    }
+}
+
 static void write_file(const char *path, const uint8_t *bytes, size_t n)
 {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -1369,6 +1434,7 @@ int main(int argc, char **argv)
     block_package(base, alt, bad, FX_V2);
     block_package(base, alt, bad, FX_V3);
     block_package(base, alt, bad, FX_V4);
+    fast_wire(base, bad);
     fidx_reader_close(boundaries(base));
     sliced(alt, FIDX_HASH_FNV_MIX);
     sliced(alt, FIDX_HASH_XXH64);

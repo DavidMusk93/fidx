@@ -140,6 +140,60 @@ fidx_status fx_copy(const fx_storage *s, uint64_t at, size_t n, void *to)
     return status;
 }
 
+fidx_status fx_storage_verify(const fx_storage *s)
+{
+    uint8_t head[20], tail[FX_CRC], tmp[64 * 1024];
+    fidx_status status = fx_copy(s, 0, sizeof(head), head);
+    if (status != FIDX_OK) return status;
+    if (!memcmp(head, "FIDX", 4)) {
+        if (head[4] >= FX_V1 && head[4] <= FX_V4)
+            return fx_u64(head + 12) == s->size ? FIDX_UNAVAILABLE : FIDX_CORRUPT;
+        if (head[4] != FX_V5 || s->size < FX_HEADER + FX_CRC ||
+            fx_u64(head + 12) != s->size - FX_CRC) return FIDX_CORRUPT;
+    } else if (!memcmp(head, "FIDB", 4)) {
+        uint32_t version = fx_u32(head + 4);
+        if (version == 1 || version == 2) {
+            uint32_t n = fx_u32(head + 8);
+            if (n < FX_BLOCK_PREFIX + FX_CRC || n > FX_BLOCK_HEADER_MAX || n > s->size)
+                return FIDX_CORRUPT;
+            uint8_t *header = malloc(n);
+            if (!header) return FIDX_NOMEM;
+            status = fx_copy(s, 0, n, header);
+            if (status == FIDX_OK)
+                status = fx_crc(header, n - FX_CRC) == fx_u32(header + n - FX_CRC) ?
+                         FIDX_UNAVAILABLE : FIDX_CORRUPT;
+            free(header);
+            return status;
+        }
+        if (version != FX_BLOCK_CHECKSUM || s->size < FX_BLOCK_PREFIX + FX_CRC)
+            return FIDX_CORRUPT;
+    } else return FIDX_CORRUPT;
+    uint64_t end = s->size - FX_CRC;
+    status = fx_copy(s, end, sizeof(tail), tail);
+    if (status != FIDX_OK) return status;
+    uint32_t crc = 0;
+    for (uint64_t at = 0; at < end;) {
+        size_t n = end - at < sizeof(tmp) ? (size_t)(end - at) : sizeof(tmp);
+        const uint8_t *bytes;
+        status = fx_access(s, at, n, tmp, &bytes);
+        if (status != FIDX_OK) return status;
+        crc = fx_crc32c(crc, bytes, n);
+        at += n;
+    }
+    return crc == fx_u32(tail) ? FIDX_OK : FIDX_CORRUPT;
+}
+
+fidx_status fidx_verify_file(const char *path)
+{
+    if (!path) return FIDX_INVALID;
+    fx_storage *s;
+    fidx_status status = fx_storage_open(&s, path);
+    if (status != FIDX_OK) return status;
+    status = fx_storage_verify(s);
+    fx_storage_release(s);
+    return status;
+}
+
 fidx_status fx_read_ranges(const fx_storage *s, const fidx_io_range *ranges, size_t count)
 {
     if (!count) return FIDX_OK;
@@ -166,13 +220,16 @@ static fidx_status check_padding(const fx_storage *s, uint64_t at, uint64_t alig
 static fidx_status check_envelope(const fidx_block *block, const uint8_t *prefix, uint32_t n)
 {
     const uint8_t *header = block->header, *end = header + n - FX_CRC;
-    if (memcmp(header, prefix, FX_BLOCK_PREFIX) || fx_crc(header, n - FX_CRC) != fx_u32(end))
+    uint32_t version = fx_u32(prefix + 4);
+    bool sealed = version == FX_BLOCK_CHECKSUM;
+    if (memcmp(header, prefix, FX_BLOCK_PREFIX) ||
+        (sealed ? fx_u32(end) != 0 : fx_crc(header, n - FX_CRC) != fx_u32(end)))
         return FIDX_CORRUPT;
     if (memcmp(header + 16, block->source, FIDX_SOURCE_BYTES)) return FIDX_MISMATCH;
     const uint8_t *p = header + FX_BLOCK_PREFIX, *previous = NULL;
     uint32_t previous_len = 0;
-    uint64_t next = n, size = block->storage->size;
-    bool aligned = fx_u32(prefix + 4) == 2;
+    uint64_t next = n, size = block->storage->size - (sealed ? FX_CRC : 0);
+    bool aligned = version != 1;
     for (uint32_t i = 0; i < block->count; ++i) {
         if ((size_t)(end - p) < FX_BLOCK_ENTRY) return FIDX_CORRUPT;
         uint64_t at = fx_u64(p), bytes = fx_u64(p + 8);
@@ -203,10 +260,11 @@ fidx_status fx_block_open(fidx_block **out, fx_storage *s, const uint8_t *source
     fidx_status status = fx_copy(s, 0, sizeof(prefix), prefix);
     if (status != FIDX_OK) return status;
     uint32_t version = fx_u32(prefix + 4), n = fx_u32(prefix + 8), count = fx_u32(prefix + 12);
-    if (memcmp(prefix, "FIDB", 4) || (version != 1 && version != 2) ||
+    if (memcmp(prefix, "FIDB", 4) || (version < 1 || version > FX_BLOCK_CHECKSUM) ||
         !count || count > FX_BLOCK_COLUMNS ||
         n < FX_BLOCK_PREFIX + FX_CRC + count * (FX_BLOCK_ENTRY + 1) ||
-        n > FX_BLOCK_HEADER_MAX || n > s->size) return FIDX_CORRUPT;
+        n > FX_BLOCK_HEADER_MAX ||
+        n + (version == FX_BLOCK_CHECKSUM ? FX_CRC : 0) > s->size) return FIDX_CORRUPT;
     fidx_block *b = malloc(sizeof(*b) + n);
     if (!b) return FIDX_NOMEM;
     b->storage = s;
@@ -224,20 +282,34 @@ fidx_status fx_block_open(fidx_block **out, fx_storage *s, const uint8_t *source
 
 fidx_status fidx_block_open(fidx_block **out, const char *path, const uint8_t source[FIDX_SOURCE_BYTES])
 {
+    return fidx_block_open_ex(out, path, source, FIDX_OPEN_FAST);
+}
+
+fidx_status fidx_block_open_ex(fidx_block **out, const char *path, const uint8_t *source,
+                              fidx_open_flags flags)
+{
     if (!out) return FIDX_INVALID;
     *out = NULL;
-    if (!path || !source) return FIDX_INVALID;
+    if (!path || !source || (flags != FIDX_OPEN_FAST && flags != FIDX_OPEN_VERIFY))
+        return FIDX_INVALID;
     fx_storage *s;
     fidx_status status = fx_storage_open(&s, path);
     if (status != FIDX_OK) return status;
     uint64_t bytes = 0;
-    status = fx_block_open(out, s, source, &bytes);
+    if (flags == FIDX_OPEN_VERIFY) status = fx_storage_verify(s);
+    if (status == FIDX_OK) status = fx_block_open(out, s, source, &bytes);
     fx_storage_release(s);
     return status;
 }
 
 fidx_status fidx_block_open_io(fidx_block **out, uint64_t size, const fidx_io *io, void *context,
                               const uint8_t source[FIDX_SOURCE_BYTES])
+{
+    return fidx_block_open_io_ex(out, size, io, context, source, FIDX_OPEN_FAST);
+}
+
+fidx_status fidx_block_open_io_ex(fidx_block **out, uint64_t size, const fidx_io *io, void *context,
+                                 const uint8_t *source, fidx_open_flags flags)
 {
     if (!out) return FIDX_INVALID;
     *out = NULL;
@@ -248,7 +320,9 @@ fidx_status fidx_block_open_io(fidx_block **out, uint64_t size, const fidx_io *i
         return FIDX_NOMEM;
     }
     uint64_t bytes = 0;
-    fidx_status status = fx_block_open(out, s, source, &bytes);
+    fidx_status status = flags == FIDX_OPEN_VERIFY ? fx_storage_verify(s) :
+                         flags == FIDX_OPEN_FAST ? FIDX_OK : FIDX_INVALID;
+    if (status == FIDX_OK) status = fx_block_open(out, s, source, &bytes);
     fx_storage_release(s);
     return status;
 }
@@ -265,7 +339,8 @@ fidx_status fx_block_column(const fidx_block *b, const char *column, fidx_reader
         const uint8_t *name = p + FX_BLOCK_ENTRY;
         if (wanted == len && !memcmp(name, column, len))
             return fx_reader_open(out, b->storage, fx_u64(p), fx_u64(p + 8),
-                                  b->source, column, bytes);
+                                  b->source, column, bytes,
+                                  fx_u32(b->header + 4) == FX_BLOCK_CHECKSUM);
         p = name + len;
     }
     return FIDX_MISMATCH;

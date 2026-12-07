@@ -16,7 +16,12 @@ typedef struct { uint32_t buckets, pages, filters; } fx3_layout;
 
 static inline bool fx_tiered(uint8_t version)
 {
-    return version == FX_V3 || version == FX_V4;
+    return version == FX_V3 || version == FX_V4 || version == FX_V5;
+}
+
+static inline bool fx_compact(uint8_t version)
+{
+    return version == FX_V4 || version == FX_V5;
 }
 
 typedef enum { FX_FILTER, FX_DIRECTORY } fx_tier;

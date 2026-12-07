@@ -2,9 +2,33 @@
 
 #include <stdatomic.h>
 
+#if FX_X86_AVX2
+#include <cpuid.h>
+static bool cpu_avx2(void)
+{
+    unsigned a, b, c, d;
+    const unsigned xsave = bit_AVX | bit_OSXSAVE;
+    if (!__get_cpuid(1, &a, &b, &c, &d) || (c & xsave) != xsave ||
+        !__get_cpuid_count(7, 0, &a, &b, &c, &d) || !(b & bit_AVX2)) return false;
+    /* Both the XMM and YMM state must be enabled by the operating system. */
+    __asm__ volatile("xgetbv" : "=a"(a), "=d"(d) : "c"(0));
+    return (a & 6) == 6;
+}
+
+bool fx_avx2(void)
+{
+    static atomic_uint mode;
+    unsigned selected = atomic_load_explicit(&mode, memory_order_relaxed);
+    if (!selected) {
+        selected = cpu_avx2() ? 2u : 1u;
+        atomic_store_explicit(&mode, selected, memory_order_relaxed);
+    }
+    return selected == 2;
+}
+#endif
+
 #if !defined(FIDX_SCALAR_CRC) && !defined(__FILC__) && (defined(__GNUC__) || defined(__clang__))
 #if defined(__x86_64__)
-#include <cpuid.h>
 #include <nmmintrin.h>
 #if defined(__clang__) && __clang_major__ >= 16
 #define FX_CRC_TARGET __attribute__((target("sse4.2,crc32")))

@@ -259,6 +259,7 @@ static bool build_column(const bw_workload *work, const char *input, const char 
                                           bw_pipes[column], FIDX_HASH_XXH64, 1729,
                                           work->groups, work->rows));
     if (ok && version == 4) ok = check(fidx_writer_use_v4(writer));
+    if (ok && version == 5) ok = check(fidx_writer_use_v5(writer));
     if (ok && version == 3) ok = check(fidx_writer_use_v3(writer));
     metrics[1] += now(CLOCK_MONOTONIC) - wall;
     metrics[2] += now(CLOCK_PROCESS_CPUTIME_ID) - cpu;
@@ -365,7 +366,7 @@ int main(int argc, char **argv)
     char *end;
     const char *arg = make ? argv[5] : argc == 5 ? argv[4] : merge ? "32" : "1";
     unsigned long value = strtoul(arg, &end, 10);
-    if (!*arg || *end || !value || (make ? value < 2 || value > 4 : value > 100)) return 2;
+    if (!*arg || *end || !value || (make ? value < 2 || value > 5 : value > 100)) return 2;
     bw_workload work;
     if (!bw_load(argv[2], &work)) {
         fputs("could not read benchmark workload\n", stderr);

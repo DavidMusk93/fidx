@@ -1,6 +1,9 @@
 #include "v3.h"
 
 #include <string.h>
+#if FX_X86_AVX2
+#include <immintrin.h>
+#endif
 #if defined(__SSE2__)
 #include <emmintrin.h>
 #endif
@@ -23,7 +26,7 @@ bool fx3_valid_layout(fx3_layout l, uint32_t rows, uint8_t version)
     if (!l.buckets || rows < FIDX_MIN_ROWS) return !l.buckets && !l.pages && !l.filters;
     return l.buckets >= FX3_MIN_BUCKETS && !(l.buckets & (l.buckets - 1)) &&
            l.buckets <= bucket_count(rows) && l.filters &&
-           l.filters <= fx_ceil(rows, version == FX_V4 ? 24 : 16) &&
+           l.filters <= fx_ceil(rows, fx_compact(version) ? 24 : 16) &&
            l.pages <= fx_ceil(rows * 16, FX3_PAGE - 544);
 }
 
@@ -65,19 +68,26 @@ static void filter_add(uint8_t *p, uint64_t hash)
         fx_put32(p, fx_u32(p) | bloom_bit((uint32_t)hash, lane));
 }
 
+#if FX_X86_AVX2
+__attribute__((target("avx2")))
+static unsigned matches_avx2(const uint8_t *p, uint16_t fp)
+{
+    __m256i key = _mm256_set1_epi16((short)fp);
+    __m256i found = _mm256_cmpeq_epi16(_mm256_loadu_si256((const __m256i_u *)(const void *)p), key);
+    /* One bit from each lane. The caller reads bit 2*slot. */
+    return (unsigned)_mm256_movemask_epi8(found) & UINT32_C(0x55555555);
+}
+#endif
+
 unsigned fx3_matches(const uint8_t *p, uint16_t fp)
 {
-#if defined(__SSE2__)
-    __m128i key = _mm_set1_epi16((short)fp);
-    __m128i lo = _mm_cmpeq_epi16(_mm_loadu_si128((const __m128i *)(const void *)p), key);
-    __m128i hi = _mm_cmpeq_epi16(_mm_loadu_si128((const __m128i *)(const void *)(p + 16)), key);
-    return (unsigned)_mm_movemask_epi8(_mm_packs_epi16(lo, hi));
-#else
+#if FX_X86_AVX2
+    if (fx_avx2()) return matches_avx2(p, fp);
+#endif
     unsigned mask = 0;
     for (unsigned i = 0; i < FX3_SLOTS; ++i)
-        if ((uint32_t)p[2 * i] + ((uint32_t)p[2 * i + 1] << 8) == fp) mask |= 1u << i;
+        if ((uint32_t)p[2 * i] + ((uint32_t)p[2 * i + 1] << 8) == fp) mask |= 1u << (2 * i);
     return mask;
-#endif
 }
 
 uint32_t fx3_unit_crc(uint32_t identity, uint32_t group, uint32_t index,
@@ -97,7 +107,7 @@ static size_t tail_size(uint32_t count, size_t width)
 
 size_t fx_tier_size(uint8_t version, fx_tier tier, uint32_t count)
 {
-    if (version != FX_V4) return (size_t)count * (tier == FX_FILTER ? FX3_FILTER : FX3_BUCKET);
+    if (!fx_compact(version)) return (size_t)count * (tier == FX_FILTER ? FX3_FILTER : FX3_BUCKET);
     uint32_t capacity = tier == FX_FILTER ? FX4_FILTERS : FX4_BUCKETS;
     size_t width = tier == FX_FILTER ? FX4_FILTER : FX4_BUCKET;
     return (size_t)(count / capacity) * FX3_PAGE + tail_size(count % capacity, width);
@@ -105,7 +115,7 @@ size_t fx_tier_size(uint8_t version, fx_tier tier, uint32_t count)
 
 fx_unit fx_tier_unit(uint8_t version, fx_tier tier, uint32_t count, uint32_t record)
 {
-    if (version != FX_V4) {
+    if (!fx_compact(version)) {
         size_t width = tier == FX_FILTER ? FX3_FILTER : FX3_BUCKET;
         return (fx_unit){record * width, width, 0, record};
     }
@@ -295,7 +305,7 @@ bool fx3_encode(const fx3_pair *pairs, uint32_t count, uint32_t identity, uint32
     if (!count) return true;
     uint32_t distinct = 0;
     for (uint32_t i = 0; i < count; i = run_end(pairs, count, i)) ++distinct;
-    uint32_t buckets = bucket_count(distinct), blocks = fx_ceil(distinct, version == FX_V4 ? 24 : 16);
+    uint32_t buckets = bucket_count(distinct), blocks = fx_ceil(distinct, fx_compact(version) ? 24 : 16);
     size_t dir_size = fx_tier_size(version, FX_DIRECTORY, buckets);
     size_t filter_size = fx_tier_size(version, FX_FILTER, blocks);
     if (!fx_grow(directory, dir_size) || !fx_grow(filters, filter_size)) return false;
@@ -329,9 +339,11 @@ bool fx3_encode(const fx3_pair *pairs, uint32_t count, uint32_t identity, uint32
         i = end;
     }
     stats->occupied_slots = distinct;
-    seal_tier(filters, version, FX_FILTER, blocks, identity, group);
-    seal_tier(directory, version, FX_DIRECTORY, buckets, identity, group);
-    seal(pages, FX3_PAGE, identity, group);
+    if (version != FX_V5) {
+        seal_tier(filters, version, FX_FILTER, blocks, identity, group);
+        seal_tier(directory, version, FX_DIRECTORY, buckets, identity, group);
+        seal(pages, FX3_PAGE, identity, group);
+    }
     *layout = (fx3_layout){buckets, (uint32_t)(pages->n / FX3_PAGE), blocks};
     return true;
 }

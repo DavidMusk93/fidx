@@ -7,7 +7,7 @@
 #include <string.h>
 
 enum {
-    FX_V1 = 1, FX_V2 = 2, FX_V3 = 3, FX_V4 = 4,
+    FX_V1 = 1, FX_V2 = 2, FX_V3 = 3, FX_V4 = 4, FX_V5 = 5,
     FX_REP_RAW = 1, FX_REP_TAGGED = 2, FX_REP_TIERED = 3,
     FX_HEADER = 72, FX_GROUP_HEADER = 16, FX_CRC = 4,
     FX_RANK = 512, FX_STRIDE = 32, FX_COLUMN_MAX = 4096, FX_PIPE_MAX = 64
@@ -15,12 +15,13 @@ enum {
 
 /* A block package carries complete column members. */
 enum { FX_BLOCK_PREFIX = 48, FX_BLOCK_ENTRY = 20, FX_BLOCK_COLUMNS = 1024,
-       FX_BLOCK_HEADER_MAX = 8 * 1024 * 1024 };
+       FX_BLOCK_HEADER_MAX = 8 * 1024 * 1024, FX_BLOCK_CHECKSUM = 3 };
 typedef struct fx_storage fx_storage;
 fidx_status fx_storage_open(fx_storage **out, const char *path);
 void fx_storage_retain(fx_storage *storage);
 void fx_storage_release(fx_storage *storage);
 uint64_t fx_storage_size(const fx_storage *storage);
+fidx_status fx_storage_verify(const fx_storage *storage);
 const uint8_t *fx_view(const fx_storage *storage, uint64_t at, size_t n);
 fidx_status fx_access(const fx_storage *storage, uint64_t at, size_t n,
                       uint8_t *fallback, const uint8_t **view);
@@ -29,9 +30,13 @@ fidx_status fx_read_ranges(const fx_storage *storage, const fidx_io_range *range
 fidx_status fx_block_open(fidx_block **out, fx_storage *storage, const uint8_t *source,
                           uint64_t *bytes);
 fidx_status fx_reader_open(fidx_reader **out, fx_storage *storage, uint64_t at, uint64_t size,
-                           const uint8_t *source, const char *column, uint64_t bytes);
+                           const uint8_t *source, const char *column, uint64_t bytes, bool sealed);
 fidx_status fx_block_column(const fidx_block *block, const char *column, fidx_reader **out,
                             uint64_t bytes);
+bool fx_avx2(void);
+#if !defined(__FILC__) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#define FX_X86_AVX2 1
+#endif
 
 typedef struct {
     bool sliced;

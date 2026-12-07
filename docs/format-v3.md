@@ -1,4 +1,27 @@
-# FIDX tiered column members (versions 3 and 4)
+# FIDX tiered column members (versions 3–5)
+
+## Version 5
+
+v5 keeps the v4 record, frame, and page sizes. The former per-page CRC
+positions and the final four bytes of the column header are reserved zero
+bytes. A standalone v5 file ends with one little-endian CRC32C over all
+preceding bytes, with initial CRC zero. Its header's file size field
+excludes those four trailer bytes.
+
+A FIDB v3 package uses the aligned FIDB v2 member directory with its final
+four header bytes reserved as zero. All members are v5 and their extents
+exclude a member checksum. The last four bytes of the package carry the
+CRC32C for the complete envelope, padding, and members.
+
+`FIDX_OPEN_FAST` (the default) does not checksum the v5 payload.
+It checks structure and accesses only the selected filter and bucket
+records and posting pages. Use `FIDX_OPEN_VERIFY` or `fidx_verify_file`
+when admitting a file to a trusted cache, then keep the file immutable
+while any reader uses it. Corrupted data can change results in FAST mode,
+even when it passes all structural checks. Older formats retain their
+original integrity checks.
+
+## Version 4
 
 Version 4 keeps the tiered header and descriptor counts from version 3. The
 version byte is `4`. The version 3 rules below still apply to version 3.

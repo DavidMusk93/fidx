@@ -2,14 +2,8 @@
 
 #include <stdlib.h>
 #include <string.h>
-#if !defined(__FILC__) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
-#include <cpuid.h>
+#if FX_X86_AVX2
 #include <immintrin.h>
-#include <stdatomic.h>
-#define FX_AND_AVX2 1
-#elif defined(__aarch64__) && defined(__ARM_NEON)
-#include <arm_neon.h>
-#define FX_AND_NEON 1
 #endif
 
 typedef struct {
@@ -199,7 +193,8 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
     }
     fidx_status status = FIDX_CORRUPT;
     const uint8_t *end = header + size - FX_CRC;
-    if (memcmp(prefix, header, FX_HEADER) || fx_crc(header, size - FX_CRC) != fx_u32(end))
+    if (memcmp(prefix, header, FX_HEADER) ||
+        (r->version == FX_V5 ? fx_u32(end) != 0 : fx_crc(header, size - FX_CRC) != fx_u32(end)))
         goto done;
     const uint8_t *name = header + FX_HEADER;
     const uint32_t pipe_len = fx_u32(name + column_len);
@@ -272,11 +267,12 @@ done:
 }
 
 fidx_status fx_reader_open(fidx_reader **out, fx_storage *storage, uint64_t at, uint64_t size,
-                           const uint8_t *source, const char *column, uint64_t bytes)
+                           const uint8_t *source, const char *column, uint64_t bytes, bool sealed)
 {
     uint8_t prefix[FX_HEADER];
     fidx_status status = fx_copy(storage, at, sizeof(prefix), prefix);
     if (status != FIDX_OK) return status;
+    if ((prefix[4] == FX_V5) != sealed) return FIDX_CORRUPT;
     fidx_reader *r = calloc(1, sizeof(*r));
     if (!r) return FIDX_NOMEM;
     fx_storage_retain(storage);
@@ -296,23 +292,32 @@ fidx_status fx_reader_open(fidx_reader **out, fx_storage *storage, uint64_t at, 
 fidx_status fidx_reader_open(fidx_reader **out, const char *path,
                             const uint8_t source[FIDX_SOURCE_BYTES], const char *column)
 {
+    return fidx_reader_open_ex(out, path, source, column, FIDX_OPEN_FAST);
+}
+
+fidx_status fidx_reader_open_ex(fidx_reader **out, const char *path,
+                               const uint8_t *source, const char *column, fidx_open_flags flags)
+{
     if (!out) return FIDX_INVALID;
     *out = NULL;
-    if (!path || !source || !column || !*column) return FIDX_INVALID;
+    if (!path || !source || !column || !*column ||
+        (flags != FIDX_OPEN_FAST && flags != FIDX_OPEN_VERIFY)) return FIDX_INVALID;
     fx_storage *storage;
     fidx_status status = fx_storage_open(&storage, path);
     if (status != FIDX_OK) return status;
-    uint8_t magic[4];
-    status = fx_copy(storage, 0, sizeof(magic), magic);
-    if (status == FIDX_OK && !memcmp(magic, "FIDB", sizeof(magic))) {
+    if (flags == FIDX_OPEN_VERIFY) status = fx_storage_verify(storage);
+    uint8_t magic[5];
+    if (status == FIDX_OK) status = fx_copy(storage, 0, sizeof(magic), magic);
+    if (status == FIDX_OK && !memcmp(magic, "FIDB", 4)) {
         fidx_block *block = NULL;
         uint64_t bytes = sizeof(magic);
         status = fx_block_open(&block, storage, source, &bytes);
         if (status == FIDX_OK) status = fx_block_column(block, column, out, bytes);
         fidx_block_close(block);
     } else if (status == FIDX_OK) {
-        status = fx_reader_open(out, storage, 0, fx_storage_size(storage),
-                                source, column, sizeof(magic));
+        uint64_t extent = fx_storage_size(storage) - (magic[4] == FX_V5 ? FX_CRC : 0);
+        status = fx_reader_open(out, storage, 0, extent,
+                                source, column, sizeof(magic), magic[4] == FX_V5);
     }
     fx_storage_release(storage);
     return status;
@@ -452,7 +457,7 @@ static fidx_status checked_unit(fidx_reader *r, uint32_t group, uint32_t unit,
 {
     r->stats.bytes_read += n;
     fidx_status status = fx_access(r->storage, start + unit * (uint64_t)n, n, fallback, out);
-    if (status != FIDX_OK) return status;
+    if (status != FIDX_OK || r->version == FX_V5) return status;
     return fx3_unit_crc(r->identity, group, unit, *out, n) == fx_u32(*out + n - FX_CRC) ?
            FIDX_OK : FIDX_CORRUPT;
 }
@@ -484,13 +489,21 @@ static fidx_status checked_tier(fidx_reader *r, uint32_t group, fx_tier tier,
                                 uint64_t start, fx_unit unit, uint8_t *fallback,
                                 const uint8_t **bytes)
 {
-    r->stats.bytes_read += unit.size;
     if (!*bytes) {
         fidx_status s = fx_access(r->storage, start + unit.offset, unit.size, fallback, bytes);
         if (s != FIDX_OK) return s;
     }
+    r->stats.bytes_read += unit.size;
     return fx_tier_crc(r->version, tier, r->identity, group, unit.index, *bytes, unit.size) ==
            fx_u32(*bytes + unit.size - FX_CRC) ? FIDX_OK : FIDX_CORRUPT;
+}
+
+static fidx_status read_record(fidx_reader *r, uint64_t start, fx_unit unit,
+                               size_t width, uint8_t *fallback, const uint8_t **bytes)
+{
+    r->stats.bytes_read += width;
+    return *bytes ? FIDX_OK :
+           fx_access(r->storage, start + unit.offset + unit.record, width, fallback, bytes);
 }
 
 static fidx_status probe_v3(fidx_reader *r, uint32_t group, uint64_t hash,
@@ -503,29 +516,35 @@ static fidx_status probe_v3(fidx_reader *r, uint32_t group, uint64_t hash,
     const uint8_t *bytes = filter;
     uint32_t block = fx3_filter_index(hash, l.filters);
     fx_unit unit = fx_tier_unit(r->version, FX_FILTER, l.filters, block);
-    fidx_status s = checked_tier(r, group, FX_FILTER, e->filter, unit, fallback, &bytes);
+    bool fast = r->version == FX_V5;
+    fidx_status s = fast ? read_record(r, e->filter, unit, FX4_FILTER, fallback, &bytes) :
+                    checked_tier(r, group, FX_FILTER, e->filter, unit, fallback, &bytes);
     if (s != FIDX_OK) return s;
-    if (!fx3_filter_test(bytes + unit.record, hash)) return FIDX_OK;
+    if (!fx3_filter_test(bytes + (fast ? 0 : unit.record), hash)) return FIDX_OK;
     uint32_t bucket = fx3_bucket_index(hash, l.buckets), ref = 0;
     const uint8_t *page_bytes = NULL;
     uint32_t page_index = UINT32_MAX;
     for (uint32_t n = 0;; ++n, bucket = (bucket + 1) & (l.buckets - 1)) {
         if (n == l.buckets) return FIDX_CORRUPT;
         unit = fx_tier_unit(r->version, FX_DIRECTORY, l.buckets, bucket);
-        if (page_index != unit.index) {
+        if (fast) {
+            bytes = NULL;
+            s = read_record(r, e->start, unit, FX4_BUCKET, fallback, &bytes);
+            if (s != FIDX_OK) return s;
+        } else if (page_index != unit.index) {
             page_bytes = NULL;
             s = checked_tier(r, group, FX_DIRECTORY, e->start, unit, fallback, &page_bytes);
             if (s != FIDX_OK) return s;
             page_index = unit.index;
         }
-        bytes = page_bytes + unit.record;
+        if (!fast) bytes = page_bytes + unit.record;
         unsigned matches = fx3_matches(bytes, fx3_fingerprint(hash));
         bool full = true;
         for (unsigned slot = 0; slot < FX3_SLOTS; ++slot) {
             uint32_t value = fx_u32(bytes + 2 * FX3_SLOTS + 4 * slot);
             if (!value) {
                 full = false;
-            } else if (matches & (1u << slot)) {
+            } else if (matches & (1u << (2 * slot))) {
                 if (ref) return FIDX_UNAVAILABLE; /* Never choose between colliding fingerprints. */
                 ref = value;
             }
@@ -603,6 +622,7 @@ fidx_status fidx_probe_groups(fidx_reader *r, const fidx_prepared_key *key, uint
     if (!r || !key || (count && (!rows || !out))) return FIDX_INVALID;
     if (key->reader != r || first > r->groups || count > r->groups - first) return FIDX_MISMATCH;
     enum { BATCH = 32, PAGE_BATCH = 4 };
+    bool fast = r->version == FX_V5;
     bool compact = r->version == FX_V4;
     uint32_t limit = compact ? PAGE_BATCH : BATCH;
     bool tiered = fx_tiered(r->version) && fx_supports(r->pipeline, key->predicate, key->size);
@@ -619,12 +639,13 @@ fidx_status fidx_probe_groups(fidx_reader *r, const fidx_prepared_key *key, uint
                     continue;
                 fx_unit unit = fx_tier_unit(r->version, FX_FILTER, e->tiered.filters,
                                            fx3_filter_index(key->hash, e->tiered.filters));
-                uint64_t at = e->filter + unit.offset;
-                views[i] = fx_view(r->storage, at, unit.size);
+                uint64_t at = e->filter + unit.offset + (fast ? unit.record : 0);
+                size_t width = fast ? FX4_FILTER : unit.size;
+                views[i] = fx_view(r->storage, at, width);
                 if (!views[i]) {
                     uint8_t *dst = blocks + i * (compact ? FX3_PAGE : FX3_FILTER);
                     views[i] = dst;
-                    ranges[pending++] = (fidx_io_range){at, unit.size, dst};
+                    ranges[pending++] = (fidx_io_range){at, width, dst};
                 }
             }
             /* On a failed batch, isolate errors per group via ordinary reads. */
@@ -703,40 +724,12 @@ static uint32_t gallop_frame(uint32_t *a, uint32_t na, uint32_t i, uint32_t *kep
     return i;
 }
 
-#if FX_AND_AVX2 || FX_AND_NEON
-#if FX_AND_AVX2
-static bool cpu_avx2(void)
-{
-    unsigned a, b, c, d;
-    const unsigned xsave = bit_AVX | bit_OSXSAVE;
-    if (!__get_cpuid(1, &a, &b, &c, &d) || (c & xsave) != xsave ||
-        !__get_cpuid_count(7, 0, &a, &b, &c, &d) || !(b & bit_AVX2)) return false;
-    /* Both the XMM and YMM state must be enabled by the operating system. */
-    __asm__ volatile("xgetbv" : "=a"(a), "=d"(d) : "c"(0));
-    return (a & 6) == 6;
-}
-
-static bool avx2_available(void)
-{
-    static atomic_uint mode;
-    unsigned selected = atomic_load_explicit(&mode, memory_order_relaxed);
-    if (!selected) {
-        selected = cpu_avx2() ? 2u : 1u;
-        atomic_store_explicit(&mode, selected, memory_order_relaxed);
-    }
-    return selected == 2;
-}
-
+#if FX_X86_AVX2
 __attribute__((target("avx2")))
-#endif
 static uint32_t vector_frame(uint32_t *a, uint32_t na, uint32_t i, uint32_t *kept,
                              const uint32_t *b, uint32_t nb)
 {
-#if FX_AND_AVX2
     const uint32_t lanes = 8;
-#else
-    const uint32_t lanes = 4;
-#endif
     while (nb >= lanes && i < na) {
         uint32_t x = a[i];
         if (x > b[lanes - 1]) {
@@ -746,12 +739,8 @@ static uint32_t vector_frame(uint32_t *a, uint32_t na, uint32_t i, uint32_t *kep
         }
         do {
             if (x >= b[0]) {
-#if FX_AND_AVX2
                 __m256i v = _mm256_loadu_si256((const __m256i_u *)(const void *)b);
                 bool hit = _mm256_movemask_epi8(_mm256_cmpeq_epi32(v, _mm256_set1_epi32((int)x))) != 0;
-#else
-                bool hit = vmaxvq_u32(vceqq_u32(vld1q_u32(b), vdupq_n_u32(x))) != 0;
-#endif
                 if (hit) a[(*kept)++] = x;
             }
             ++i;
@@ -769,10 +758,8 @@ static fx_merge_frame frame_merge(uint32_t small, uint32_t large)
 {
     if (large >= 16 * small) return gallop_frame;
     if (small >= 8) {
-#if FX_AND_AVX2
-        if (avx2_available()) return vector_frame;
-#elif FX_AND_NEON
-        return vector_frame;
+#if FX_X86_AVX2
+        if (fx_avx2()) return vector_frame;
 #endif
     }
     return scalar_frame;

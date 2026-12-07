@@ -27,6 +27,7 @@ typedef enum {
 typedef enum { FIDX_EQ = 1, FIDX_PREFIX = 2 } fidx_predicate;
 typedef enum { FIDX_HASH_FNV_MIX = 1, FIDX_HASH_XXH64 = 2, FIDX_HASH_XXH3_64 = 3 } fidx_hash;
 typedef enum { FIDX_BITMAP_AUTO = 0, FIDX_BITMAP_RAW = 1 } fidx_bitmap_mode;
+typedef enum { FIDX_OPEN_FAST = 0, FIDX_OPEN_VERIFY = 1 } fidx_open_flags;
 typedef struct fidx_writer fidx_writer;
 typedef struct fidx_reader fidx_reader;
 typedef struct fidx_block fidx_block;
@@ -138,6 +139,8 @@ fidx_status fidx_writer_set_bitmap_mode(fidx_writer *writer, fidx_bitmap_mode mo
 fidx_status fidx_writer_use_v3(fidx_writer *writer);
 /* Select the compact page-CRC layout before writing the first group. */
 fidx_status fidx_writer_use_v4(fidx_writer *writer);
+/* Select the compact layout with a single checksum for the published file. */
+fidx_status fidx_writer_use_v5(fidx_writer *writer);
 fidx_status fidx_writer_skip(fidx_writer *writer);
 fidx_status fidx_writer_begin(fidx_writer *writer);
 /* A NULL key with size zero is null. Pass a non-NULL pointer for empty bytes. */
@@ -179,16 +182,28 @@ void fidx_writer_close(fidx_writer *writer);
  * cache validated groups and require external synchronization if shared. */
 fidx_status fidx_reader_open(fidx_reader **out, const char *path,
                             const uint8_t source[FIDX_SOURCE_BYTES], const char *column);
+/* FAST trusts the immutable v5 payload and checks structure as it is read.
+ * VERIFY checks the entire published file once before opening. Legacy files
+ * keep their original checks and return UNAVAILABLE for whole-file verify. */
+fidx_status fidx_reader_open_ex(fidx_reader **out, const char *path,
+                               const uint8_t source[FIDX_SOURCE_BYTES],
+                               const char *column, fidx_open_flags flags);
+fidx_status fidx_verify_file(const char *path);
 void fidx_reader_close(fidx_reader *reader);
 /* A block checks its envelope once. Column readers retain the immutable
  * snapshot independently and may outlive the block handle. */
 fidx_status fidx_block_open(fidx_block **out, const char *path,
                            const uint8_t source[FIDX_SOURCE_BYTES]);
+fidx_status fidx_block_open_ex(fidx_block **out, const char *path,
+                              const uint8_t source[FIDX_SOURCE_BYTES], fidx_open_flags flags);
 /* Copies callbacks; takes ownership of context when out, io and source are
  * valid, including on open failure. release may be NULL. */
 fidx_status fidx_block_open_io(fidx_block **out, uint64_t file_size,
                               const fidx_io *io, void *context,
                               const uint8_t source[FIDX_SOURCE_BYTES]);
+fidx_status fidx_block_open_io_ex(fidx_block **out, uint64_t file_size,
+                                 const fidx_io *io, void *context,
+                                 const uint8_t source[FIDX_SOURCE_BYTES], fidx_open_flags flags);
 fidx_status fidx_block_column(const fidx_block *block, const char *column, fidx_reader **out);
 void fidx_block_close(fidx_block *block);
 /* Per-handle budget shared by validated groups and retained miss bitmaps.

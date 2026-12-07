@@ -1,7 +1,7 @@
 ---
 id: "0003"
 title: "SSD-Isolated Single-File Sidecar with Embedded Page Map, Zero Hot-Path CRC & x86_64-Only SIMD"
-status: proposed
+status: in_progress
 priority: P0
 area: [wire-format, lookup, io, parquet, bench]
 created: 2026-12-07
@@ -151,3 +151,42 @@ STORAGE TOPOLOGY (SSD-Cached Index, Cold HDD Parquet):
 ## Decision & Verification Log
 
 - **2026-12-07**: Proposed following `0002` completion audit (`3a9acb0`) and user production constraints (x86_64-only, eliminate unnecessary hot-path CRC, standalone SSD-cacheable `.fidx` isolated from HDD Parquet).
+
+- **Baseline (`eef0b8e`) and Stage 1**: Retained v1–v4 read behavior; new
+  v5 members carry no per-unit checksum. The default trusts immutable
+  v5 bytes and protects memory with structural checks; opt-in verification
+  checks one CRC32C trailer on the host file, including a FIDB package.
+  The release binary emits a single `VPCMPEQW` for all 16 fingerprints.
+  All four x86_64 DST seeds passed before and after (3.09 s / 3.48 s).
+  The new tests cover trailer verification and malformed references and
+  truncated files in FAST mode. GCC covered 143/147 changed executable
+  lines.
+
+  Pure-C lookup comparisons below use the 96-query real corpus workload
+  with three repeats per mode, GCC Release and one x86_64 core. Times are
+  p50 / p95 / p99 in µs. The 10-hit class has 18 samples per cache mode;
+  other classes have 54. Candidate counts and fallback counts agreed in
+  all 576 samples. Allocation and `pread` counts stayed zero.
+
+  | Cache | Case | v4 | v5 |
+  | --- | --- | ---: | ---: |
+  | Cold | 0-hit | 5512 / 7660 / 7945 | 3405 / 5113 / 13915 |
+  | Cold | 1-hit | 13506 / 25832 / 28643 | 10344 / 20608 / 22039 |
+  | Cold | 10-hit | 20633 / 26232 / 26232 | 14214 / 28694 / 28694 |
+  | Cold | AND 2 | 18870 / 44327 / 47201 | 12853 / 32184 / 59008 |
+  | Cold | AND 3 | 29300 / 74086 / 86042 | 21487 / 51541 / 57878 |
+  | Cold | AND 4 | 34441 / 108805 / 120115 | 24961 / 75135 / 138112 |
+  | Warm | 0-hit | 5.80 / 12.10 / 17.16 | 1.03 / 3.91 / 4.89 |
+  | Warm | 1-hit | 17.71 / 54.50 / 65.07 | 4.97 / 18.31 / 47.86 |
+  | Warm | 10-hit | 30.38 / 224.15 / 224.15 | 9.27 / 213.53 / 213.53 |
+  | Warm | AND 2 | 31.98 / 493.24 / 660.58 | 13.34 / 565.19 / 628.68 |
+  | Warm | AND 3 | 54.06 / 813.47 / 1085.05 | 23.63 / 920.33 / 959.70 |
+  | Warm | AND 4 | 42.23 / 151.74 / 210.95 | 9.39 / 37.55 / 74.36 |
+
+  Mean miss bytes fell from 42,496 to 587 logical and 107,861 to
+  68,267 kernel cold. Kernel bytes were zero warm. Whole-source warm
+  miss improved 5.65×, short of the 0.5 µs target. On the same
+  11.45 GB decoded buffers, v4 versus v5 writer calls took 6.09 versus
+  4.80 s of wall time, including durable publication (1.88 versus
+  2.38 GB/s). Standalone v5 adds only the four-byte trailer per file:
+  200,389,632 versus 200,389,680 bytes across the twelve columns.

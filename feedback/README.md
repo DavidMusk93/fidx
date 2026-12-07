@@ -48,4 +48,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | --- | --- | --- | --- | --- |
 | [0001](0001-100x-performance-roadmap-v3.md) | 100x Performance Roadmap: Zero-Copy 3-Tier v3 Format, Fingerprints & Parallel Radix Build | P0 | wire-format, lookup, build, io, parquet | done |
 | [0002](0002-compact-v3-and-native-bench.md) | Compact v3 Page-CRC Layout, Single-Pass Multi-Column Build & 25GB+ Native Benchmark | P0 | wire-format, lookup, build, bench, parquet | done |
-| [0003](0003-ssd-sidecar-no-hot-crc-x86_64.md) | SSD-Isolated Single-File Sidecar with Embedded Page Map, Zero Hot-Path CRC & x86_64-Only SIMD | P0 | wire-format, lookup, io, parquet, bench | proposed |
+| [0003](0003-ssd-sidecar-no-hot-crc-x86_64.md) | SSD-Isolated Single-File Sidecar with Embedded Page Map, Zero Hot-Path CRC & x86_64-Only SIMD | P0 | wire-format, lookup, io, parquet, bench | in_progress |

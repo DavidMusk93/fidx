@@ -210,6 +210,7 @@ static fidx_status select_tiered(fidx_writer *w, uint8_t version)
 
 fidx_status fidx_writer_use_v3(fidx_writer *w) { return select_tiered(w, FX_V3); }
 fidx_status fidx_writer_use_v4(fidx_writer *w) { return select_tiered(w, FX_V4); }
+fidx_status fidx_writer_use_v5(fidx_writer *w) { return select_tiered(w, FX_V5); }
 
 fidx_status fidx_writer_skip(fidx_writer *w)
 {
@@ -601,6 +602,20 @@ static bool copy_extent(int from, uint64_t start, uint64_t size, int to, uint64_
     return true;
 }
 
+static bool seal_file(int fd, uint64_t end)
+{
+    uint8_t bytes[64 * 1024];
+    uint32_t crc = 0;
+    for (uint64_t at = 0; at < end;) {
+        size_t n = end - at < sizeof(bytes) ? (size_t)(end - at) : sizeof(bytes);
+        if (fx_read(fd, bytes, n, at) != FIDX_OK) return false;
+        crc = fx_crc32c(crc, bytes, n);
+        at += n;
+    }
+    fx_put32(bytes, crc);
+    return fx_write(fd, bytes, FX_CRC, end);
+}
+
 static fidx_status write_column_header(const fidx_writer *w, int fd, uint64_t at)
 {
     size_t column = strlen(w->column), pipe = strlen(w->text);
@@ -642,7 +657,7 @@ static fidx_status write_column_header(const fidx_writer *w, int fd, uint64_t at
             *p++ = (uint8_t)value;
         }
     }
-    fx_put32(header + size - FX_CRC, fx_crc(header, size - FX_CRC));
+    if (w->version != FX_V5) fx_put32(header + size - FX_CRC, fx_crc(header, size - FX_CRC));
     bool written = fx_write(fd, header, size, at);
     free(header);
     return written ? FIDX_OK : FIDX_IO;
@@ -654,6 +669,7 @@ fidx_status fidx_writer_commit(fidx_writer *w)
     fidx_status status = write_column_header(w, w->fd, 0);
     if (status != FIDX_OK) return status;
     if (!copy_extent(w->filter_fd, 0, w->filter_bytes, w->fd, w->position)) return FIDX_IO;
+    if (w->version == FX_V5 && !seal_file(w->fd, w->position + w->filter_bytes)) return FIDX_IO;
     if (!sync_fd(w->fd)) return FIDX_IO;
     if (renameat(w->parent, w->temp, w->parent, w->name) == 0) w->published = true;
     return w->published && sync_fd(w->parent) ? FIDX_OK : FIDX_IO;
@@ -682,9 +698,11 @@ fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, siz
     fidx_writer *columns[FX_BLOCK_COLUMNS];
     uint32_t size = FX_BLOCK_PREFIX + FX_CRC;
     const fidx_writer *first = writers[0];
+    bool sealed = first && first->version == FX_V5;
     for (size_t i = 0; i < count; ++i) {
         fidx_writer *w = writers[i];
         if (!healthy(w) || w->active || !fx_tiered(w->version) || w->next != w->groups ||
+            (w->version == FX_V5) != sealed ||
             w->groups != first->groups || memcmp(w->source, first->source, FIDX_SOURCE_BYTES) ||
             (w->groups && memcmp(w->rows, first->rows, (size_t)w->groups * sizeof(*w->rows))))
             return FIDX_INVALID;
@@ -703,7 +721,7 @@ fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, siz
     uint8_t *header = malloc(size);
     if (!header) return FIDX_NOMEM;
     memcpy(header, "FIDB", 4);
-    fx_put32(header + 4, 2);
+    fx_put32(header + 4, sealed ? FX_BLOCK_CHECKSUM : 2);
     fx_put32(header + 8, size);
     fx_put32(header + 12, (uint32_t)count);
     memcpy(header + 16, first->source, FIDX_SOURCE_BYTES);
@@ -720,7 +738,7 @@ fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, siz
         entry += FX_BLOCK_ENTRY + n;
         next = at + bytes;
     }
-    fx_put32(entry, fx_crc(header, size - FX_CRC));
+    fx_put32(entry, sealed ? 0 : fx_crc(header, size - FX_CRC));
     char temp[FX_TEMP_BYTES];
     int parent = open_parent(path, slash);
     int fd = parent < 0 ? -1 : create_temp(parent, temp);
@@ -730,6 +748,7 @@ fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, siz
         status = assemble_column(columns[i], fd, fx_u64(entry));
         entry += FX_BLOCK_ENTRY + fx_u32(entry + 16);
     }
+    if (status == FIDX_OK && sealed && !seal_file(fd, next)) status = FIDX_IO;
     if (fd >= 0) {
         if (status == FIDX_OK && sync_fd(fd) && renameat(parent, temp, parent, name) == 0) {
             if (!sync_fd(parent)) status = FIDX_IO;
