@@ -64,3 +64,8 @@ and measure aliasing before selecting shorter transforms.
 
 The [synthetic benchmark instructions](docs/benchmark.md) compare full scan
 parity, Parquet page reads, and candidate lookup strategies on generated data.
+
+Architectural proposals, performance RFCs, and production findings live in
+[feedback/](feedback/README.md). Contributors and coding agents can submit new
+items using [feedback/TEMPLATE.md](feedback/TEMPLATE.md) and execute open items
+against their recorded verification gates.

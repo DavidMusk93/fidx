@@ -1,0 +1,49 @@
+# FIDX Feedback Mechanism
+
+`feedback/` is a first-class, versioned inbox for architectural RFCs,
+performance proposals, production findings, and API refinements. It is designed
+so both maintainers and autonomous coding agents can submit, triage, execute,
+and verify improvements directly in git without losing context.
+
+## Lifecycle
+
+```text
+proposed ──> accepted ──> in_progress ──> verified ──> done
+   │            │              │
+   └──> rejected└──> deferred  └──> superseded
+```
+
+- **proposed**: Submitted with first-principles diagnosis, exact code targets,
+  and objective verification gates.
+- **accepted**: Approved for implementation; ready to be claimed by a human or
+  coding agent.
+- **in_progress**: Actively being implemented against a recorded baseline.
+- **verified**: All acceptance gates and benchmarks pass; awaiting merge/tag.
+- **done**: Landed on `main` with before/after measurements logged.
+- **rejected / deferred / superseded**: Kept in git history for institutional
+  memory; never delete closed feedback files.
+
+## Submitting Feedback
+
+1. Copy [TEMPLATE.md](TEMPLATE.md) to `feedback/NNNN-short-kebab-slug.md` using
+   the next sequential 4-digit ID.
+2. Ground every claim in exact file paths, line numbers, or benchmark evidence.
+3. Prefer **final-stage, production-grade designs** over incremental workarounds.
+4. Define objective **Acceptance & Verification Gates** (`ctest`, `fidx-micro`,
+   `parquet_bench.py`, `perf stat`, fuzz/corruption tests).
+5. Add a row to the [Index](#index) below.
+
+## Executing Feedback (For Maintainers & Agents)
+
+1. Pick the highest-priority `proposed` or `accepted` item.
+2. Record baseline numbers (`ctest`, `fidx-micro`, `parquet_bench.py`) before
+   editing code and update `status: in_progress`.
+3. Implement stage-by-stage, keeping every commit green against existing tests.
+4. Append measured before/after results and commit hashes to the item's
+   `## Decision & Verification Log`, then set `status: done` (or `verified`).
+
+## Index
+
+| ID | Title | Priority | Area | Status |
+| --- | --- | --- | --- | --- |
+| [0001](0001-100x-performance-roadmap-v3.md) | 100x Performance Roadmap: Zero-Copy 3-Tier v3 Format, Fingerprints & Parallel Radix Build | P0 | wire-format, lookup, build, io, parquet | proposed |
