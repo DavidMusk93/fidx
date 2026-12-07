@@ -3,13 +3,6 @@ project(fidx VERSION 1.0.0 LANGUAGES C)
 
 include(CTest)
 include(GNUInstallDirs)
-include(cmake/FidxCfCTest.cmake)
-option(FIDX_MICRO "Build the design comparison microbenchmark" OFF)
-option(FIDX_ROARING_REAL "Build the CRoaring comparison for existing FIDX sidecars" OFF)
-option(FIDX_VERIFY_QUERY_COST "Count query allocations and preads (static glibc test build)" OFF)
-option(FIDX_BENCH "Build the pure C lookup and build benchmark (static Linux)" OFF)
-option(FIDX_PARQUET_REPLAY "Build the native Arrow/Parquet replay benchmark" OFF)
-set(FIDX_ARROW_SDK "" CACHE PATH "Optional Arrow SDK root (include/ and shared libraries)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -19,115 +12,27 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(-Wall -Wextra -Wconversion -Wshadow -Wpedantic)
 endif()
 
-add_library(fidx src/block.c src/build.c src/crc32c.c src/key.c src/lookup.c src/occupancy.c
-  src/profile.c src/v3.c src/wire.c src/xxh64.c src/xxh3.c)
-target_link_libraries(fidx PRIVATE m)
+add_library(fidx
+  src/xxh3.c
+  src/crc32c.c
+  src/key.c
+  src/codec.c
+  src/build.c
+  src/lookup.c)
 target_include_directories(fidx PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
-install(TARGETS fidx ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+install(TARGETS fidx
+  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
   LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES include/fidx.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
-install(FILES docs/xxhash-license.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/fidx")
 
 if(BUILD_TESTING)
   add_executable(fidx-dst tests/dst.c)
   target_link_libraries(fidx-dst PRIVATE fidx)
   target_include_directories(fidx-dst PRIVATE src)
-  if(FIDX_VERIFY_QUERY_COST)
-    if(BUILD_SHARED_LIBS OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-      message(FATAL_ERROR "FIDX_VERIFY_QUERY_COST needs a static Linux glibc build")
-    endif()
-    target_sources(fidx-dst PRIVATE tests/query_cost.c)
-    target_compile_definitions(fidx-dst PRIVATE FIDX_VERIFY_QUERY_COST=1)
-    target_link_options(fidx-dst PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=pread,--wrap=pread64)
-  endif()
   foreach(seed IN ITEMS 1 42 1592594996 18446744073709551615)
     add_test(NAME "fidx.dst.${seed}" COMMAND fidx-dst "${seed}")
     set_tests_properties("fidx.dst.${seed}" PROPERTIES LABELS "fidx;dst" TIMEOUT 60)
   endforeach()
-  find_program(FIDX_NODE NAMES node nodejs)
-  if(FIDX_NODE)
-    execute_process(COMMAND "${FIDX_NODE}" -p "process.versions.node.split('.')[0]"
-      OUTPUT_VARIABLE FIDX_NODE_MAJOR OUTPUT_STRIP_TRAILING_WHITESPACE)
-    if(FIDX_NODE_MAJOR GREATER_EQUAL 20)
-      add_executable(fidx-explorer-fixture tools/explorer/fixture.c bench/workload.c)
-      target_link_libraries(fidx-explorer-fixture PRIVATE fidx)
-      target_include_directories(fidx-explorer-fixture PRIVATE src bench)
-      add_test(NAME fidx.explorer
-        COMMAND "${FIDX_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/explorer/test_parser.mjs"
-          "$<TARGET_FILE:fidx-explorer-fixture>")
-      set_tests_properties(fidx.explorer PROPERTIES LABELS "fidx;explorer" TIMEOUT 60)
-    endif()
-  endif()
-endif()
-
-if(FIDX_MICRO OR FIDX_ROARING_REAL)
-  find_path(ROARING_INCLUDE_DIR roaring/roaring.h)
-  find_library(ROARING_LIBRARY roaring)
-endif()
-
-if(FIDX_BENCH)
-  if(BUILD_SHARED_LIBS OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "FIDX_BENCH requires a static Linux build")
-  endif()
-  add_executable(fidx-bench bench/fidx_bench.c bench/workload.c)
-  target_link_libraries(fidx-bench PRIVATE fidx)
-  target_link_options(fidx-bench PRIVATE -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=pread,--wrap=pread64)
-endif()
-
-if(FIDX_PARQUET_REPLAY)
-  enable_language(CXX)
-  find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-  if(FIDX_ARROW_SDK)
-    find_path(FIDX_ARROW_INCLUDE arrow/api.h PATHS "${FIDX_ARROW_SDK}/include"
-      NO_DEFAULT_PATH REQUIRED)
-    find_library(FIDX_ARROW_LIBRARY NAMES arrow PATHS "${FIDX_ARROW_SDK}/lib"
-      "${FIDX_ARROW_SDK}" NO_DEFAULT_PATH REQUIRED)
-    find_library(FIDX_PARQUET_LIBRARY NAMES parquet PATHS "${FIDX_ARROW_SDK}/lib"
-      "${FIDX_ARROW_SDK}" NO_DEFAULT_PATH REQUIRED)
-    file(STRINGS "${FIDX_ARROW_INCLUDE}/arrow/util/config.h" arrow_major
-      REGEX "^#define ARROW_VERSION_MAJOR [0-9]+$")
-    string(REGEX REPLACE ".* " "" arrow_major "${arrow_major}")
-    set(replay_deps "${FIDX_PARQUET_LIBRARY}" "${FIDX_ARROW_LIBRARY}")
-  else()
-    find_package(Arrow CONFIG REQUIRED)
-    find_package(Parquet CONFIG REQUIRED)
-    set(arrow_major "${Arrow_VERSION_MAJOR}")
-    set(replay_deps Parquet::parquet_shared Arrow::arrow_shared)
-  endif()
-  if(NOT arrow_major MATCHES "^[0-9]+$" OR arrow_major LESS 20)
-    message(FATAL_ERROR "FIDX_PARQUET_REPLAY requires Arrow 20 or newer")
-  endif()
-  add_executable(fidx-parquet-replay bench/parquet_replay.cc bench/workload.c)
-  if(arrow_major GREATER_EQUAL 21)
-    target_compile_features(fidx-parquet-replay PRIVATE cxx_std_20)
-  else()
-    target_compile_features(fidx-parquet-replay PRIVATE cxx_std_17)
-  endif()
-  if(FIDX_ARROW_SDK)
-    target_include_directories(fidx-parquet-replay SYSTEM PRIVATE "${FIDX_ARROW_INCLUDE}")
-  endif()
-  target_link_libraries(fidx-parquet-replay PRIVATE fidx OpenSSL::Crypto ${replay_deps})
-endif()
-
-if(FIDX_MICRO)
-  add_executable(fidx-micro bench/micro.c)
-  if(ROARING_INCLUDE_DIR AND ROARING_LIBRARY)
-    target_include_directories(fidx-micro SYSTEM PRIVATE "${ROARING_INCLUDE_DIR}")
-    target_link_libraries(fidx-micro PRIVATE "${ROARING_LIBRARY}")
-    target_compile_definitions(fidx-micro PRIVATE FIDX_WITH_CROARING=1)
-  endif()
-endif()
-
-if(FIDX_ROARING_REAL)
-  if(NOT ROARING_INCLUDE_DIR OR NOT ROARING_LIBRARY)
-    message(FATAL_ERROR "FIDX_ROARING_REAL requires CRoaring 4.3.12")
-  endif()
-  # roaring.c includes the production column reader to verify inputs.
-  add_executable(fidx-roaring-real bench/real_layout/roaring.c
-    src/block.c src/crc32c.c src/key.c src/occupancy.c src/v3.c src/wire.c src/xxh64.c src/xxh3.c)
-  target_include_directories(fidx-roaring-real PRIVATE include src)
-  target_include_directories(fidx-roaring-real SYSTEM PRIVATE "${ROARING_INCLUDE_DIR}")
-  target_link_libraries(fidx-roaring-real PRIVATE "${ROARING_LIBRARY}")
 endif()

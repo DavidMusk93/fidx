@@ -1,73 +1,39 @@
 #include "internal.h"
 
+#include <cpuid.h>
+#include <nmmintrin.h>
 #include <stdatomic.h>
 
-#if FX_X86_AVX2
-#include <cpuid.h>
-static bool cpu_avx2(void)
+static bool detect_avx2(void)
 {
     unsigned a, b, c, d;
     const unsigned xsave = bit_AVX | bit_OSXSAVE;
     if (!__get_cpuid(1, &a, &b, &c, &d) || (c & xsave) != xsave ||
         !__get_cpuid_count(7, 0, &a, &b, &c, &d) || !(b & bit_AVX2)) return false;
-    /* Both the XMM and YMM state must be enabled by the operating system. */
     __asm__ volatile("xgetbv" : "=a"(a), "=d"(d) : "c"(0));
-    return (a & 6) == 6;
+    return (a & 6u) == 6u;
 }
 
-bool fx_avx2(void)
+bool fx_has_avx2(void)
 {
     static atomic_uint mode;
-    unsigned selected = atomic_load_explicit(&mode, memory_order_relaxed);
-    if (!selected) {
-        selected = cpu_avx2() ? 2u : 1u;
-        atomic_store_explicit(&mode, selected, memory_order_relaxed);
+    unsigned v = atomic_load_explicit(&mode, memory_order_relaxed);
+    if (!v) {
+        v = detect_avx2() ? 2u : 1u;
+        atomic_store_explicit(&mode, v, memory_order_relaxed);
     }
-    return selected == 2;
+    return v == 2u;
 }
-#endif
 
-#if !defined(FIDX_SCALAR_CRC) && !defined(__FILC__) && (defined(__GNUC__) || defined(__clang__))
-#if defined(__x86_64__)
-#include <nmmintrin.h>
-#if defined(__clang__) && __clang_major__ >= 16
-#define FX_CRC_TARGET __attribute__((target("sse4.2,crc32")))
-#else
-#define FX_CRC_TARGET __attribute__((target("sse4.2")))
-#endif
-#define FX_CRC_WORD(c, n) ((uint32_t)_mm_crc32_u64((c), (n)))
-#define FX_CRC_DWORD(c, n) _mm_crc32_u32((c), (n))
-#define FX_CRC_HALF(c, n) _mm_crc32_u16((c), (n))
-#define FX_CRC_BYTE(c, n) _mm_crc32_u8((c), (n))
-static bool hardware_available(void)
+static bool detect_sse42(void)
 {
     unsigned a, b, c, d;
     return __get_cpuid(1, &a, &b, &c, &d) && (c & bit_SSE4_2);
 }
-#elif defined(__aarch64__) && (defined(__linux__) || defined(__ARM_FEATURE_CRC32))
-#include <arm_acle.h>
-#if defined(__linux__)
-#include <sys/auxv.h>
-#endif
-#define FX_CRC_TARGET __attribute__((target("+crc")))
-#define FX_CRC_WORD(c, n) __crc32cd((c), (n))
-#define FX_CRC_DWORD(c, n) __crc32cw((c), (n))
-#define FX_CRC_HALF(c, n) __crc32ch((c), (n))
-#define FX_CRC_BYTE(c, n) __crc32cb((c), (n))
-static bool hardware_available(void)
-{
-#if defined(__ARM_FEATURE_CRC32)
-    return true;
-#else
-    return (getauxval(AT_HWCAP) & (1UL << 7)) != 0; /* Linux arm64 HWCAP_CRC32 */
-#endif
-}
-#endif
-#endif
 
-uint32_t fx_crc32c_scalar(uint32_t crc, const uint8_t *p, size_t n)
+static uint32_t crc32c_scalar(uint32_t crc, const uint8_t *p, size_t n)
 {
-    static const uint32_t table[16] = {
+    static const uint32_t tbl[16] = {
         0x00000000u, 0x105ec76fu, 0x20bd8edeu, 0x30e349b1u,
         0x417b1dbcu, 0x5125dad3u, 0x61c69362u, 0x7198540du,
         0x82f63b78u, 0x92a8fc17u, 0xa24bb5a6u, 0xb21572c9u,
@@ -76,18 +42,14 @@ uint32_t fx_crc32c_scalar(uint32_t crc, const uint8_t *p, size_t n)
     crc = ~crc;
     while (n--) {
         crc ^= *p++;
-        crc = (crc >> 4) ^ table[crc & 15];
-        crc = (crc >> 4) ^ table[crc & 15];
+        crc = (crc >> 4) ^ tbl[crc & 15u];
+        crc = (crc >> 4) ^ tbl[crc & 15u];
     }
     return ~crc;
 }
 
-#if defined(FX_CRC_TARGET)
 enum { FX_CRC_LANE = 1024 };
 
-/* To generate row i, column j, start with j << (4*i) and apply the
- * reflected Castagnoli update (x >> 1) ^ ((x & 1) ? 0x82f63b78 : 0)
- * 8 * FX_CRC_LANE times. This advances an uncomplemented remainder. */
 static uint32_t advance_lane(uint32_t crc)
 {
     static const uint32_t shift[8][16] = {
@@ -108,57 +70,43 @@ static uint32_t advance_lane(uint32_t crc)
         {0, 0xdf0fc3a6u, 0xbbf3f1bdu, 0x64fc321bu, 0x720b958bu, 0xad04562du, 0xc9f86436u, 0x16f7a790u,
          0xe4172b16u, 0x3b18e8b0u, 0x5fe4daabu, 0x80eb190du, 0x961cbe9du, 0x49137d3bu, 0x2def4f20u, 0xf2e08c86u},
     };
-    uint32_t result = 0;
+    uint32_t out = 0;
     for (unsigned i = 0; i < 8; ++i) {
-        result ^= shift[i][crc & 15];
+        out ^= shift[i][crc & 15u];
         crc >>= 4;
     }
-    return result;
+    return out;
 }
 
-FX_CRC_TARGET
-static uint32_t crc_hardware(uint32_t crc, const uint8_t *p, size_t n)
+__attribute__((target("sse4.2")))
+static uint32_t crc32c_hw(uint32_t crc, const uint8_t *p, size_t n)
 {
     crc = ~crc;
     while (n >= 3 * FX_CRC_LANE) {
         uint32_t b = 0, c = 0;
         for (size_t at = 0; at < FX_CRC_LANE; at += 8) {
-            crc = FX_CRC_WORD(crc, fx_u64(p + at));
-            b = FX_CRC_WORD(b, fx_u64(p + FX_CRC_LANE + at));
-            c = FX_CRC_WORD(c, fx_u64(p + 2 * FX_CRC_LANE + at));
+            crc = (uint32_t)_mm_crc32_u64(crc, fx_u64(p + at));
+            b   = (uint32_t)_mm_crc32_u64(b, fx_u64(p + FX_CRC_LANE + at));
+            c   = (uint32_t)_mm_crc32_u64(c, fx_u64(p + 2 * FX_CRC_LANE + at));
         }
         crc = advance_lane(advance_lane(crc) ^ b) ^ c;
         p += 3 * FX_CRC_LANE;
         n -= 3 * FX_CRC_LANE;
     }
-    while (n >= 8) {
-        crc = FX_CRC_WORD(crc, fx_u64(p));
-        p += 8;
-        n -= 8;
-    }
-    if (n & 4) {
-        crc = FX_CRC_DWORD(crc, fx_u32(p));
-        p += 4;
-    }
-    if (n & 2) {
-        crc = FX_CRC_HALF(crc, (uint16_t)((unsigned)p[0] | (unsigned)p[1] << 8));
-        p += 2;
-    }
-    if (n & 1) crc = FX_CRC_BYTE(crc, *p);
+    while (n >= 8) { crc = (uint32_t)_mm_crc32_u64(crc, fx_u64(p)); p += 8; n -= 8; }
+    if (n & 4u)    { crc = _mm_crc32_u32(crc, fx_u32(p)); p += 4; }
+    if (n & 2u)    { crc = _mm_crc32_u16(crc, fx_u16(p)); p += 2; }
+    if (n & 1u)    { crc = _mm_crc32_u8(crc, *p); }
     return ~crc;
 }
-#endif
 
 uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n)
 {
-#if defined(FX_CRC_TARGET)
     static atomic_uint mode;
-    unsigned selected = atomic_load_explicit(&mode, memory_order_relaxed);
-    if (!selected) {
-        selected = hardware_available() ? 2u : 1u;
-        atomic_store_explicit(&mode, selected, memory_order_relaxed);
+    unsigned v = atomic_load_explicit(&mode, memory_order_relaxed);
+    if (!v) {
+        v = detect_sse42() ? 2u : 1u;
+        atomic_store_explicit(&mode, v, memory_order_relaxed);
     }
-    if (selected == 2) return crc_hardware(crc, p, n);
-#endif
-    return fx_crc32c_scalar(crc, p, n);
+    return v == 2u ? crc32c_hw(crc, p, n) : crc32c_scalar(crc, p, n);
 }

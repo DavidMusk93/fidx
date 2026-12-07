@@ -2,110 +2,99 @@
 
 #include <limits.h>
 
-static void spaces(const char **p)
+static void skip_ws(const char **p)
 {
     while (**p == ' ' || **p == '\t') ++*p;
 }
 
-static bool token(const char **p, const char *text)
+static bool match_tok(const char **p, const char *tok)
 {
-    spaces(p);
-    while (*text) {
-        if (**p != *text) return false;
+    skip_ws(p);
+    while (*tok) {
+        if (**p != *tok) return false;
         ++*p;
-        ++text;
+        ++tok;
     }
     return true;
 }
 
-static bool number(const char **p, uint32_t max, uint32_t *out)
+static bool parse_u32(const char **p, uint32_t max, uint32_t *out)
 {
-    spaces(p);
+    skip_ws(p);
     if (**p < '0' || **p > '9') return false;
-    uint32_t value = 0;
+    uint32_t v = 0;
     do {
-        uint32_t digit = (uint32_t)(**p - '0');
-        if (value > (max - digit) / 10) return false;
-        value = value * 10 + digit;
+        uint32_t d = (uint32_t)(**p - '0');
+        if (v > (max - d) / 10u) return false;
+        v = v * 10u + d;
         ++*p;
     } while (**p >= '0' && **p <= '9');
-    *out = value;
+    *out = v;
     return true;
 }
 
-bool fx_parse(const char *text, fx_pipeline *pipeline)
+bool fx_parse_pipeline(const char *text, fx_pipeline *out)
 {
-    if (!text || !token(&text, "h") || !token(&text, "(")) return false;
-    *pipeline = (fx_pipeline){0};
-    spaces(&text);
+    if (!text || !match_tok(&text, "h") || !match_tok(&text, "(")) return false;
+    *out = (fx_pipeline){0};
+    skip_ws(&text);
     if (*text == 'r') {
         ++text;
     } else {
-        if (!token(&text, "sub") || !token(&text, "(") ||
-            !token(&text, "r") || !token(&text, ",")) return false;
-        spaces(&text);
-        bool negative = *text == '-';
-        if (negative) ++text;
-        uint32_t magnitude, length;
-        if (!number(&text, INT32_MAX, &magnitude) || (negative && !magnitude) ||
-            !token(&text, ",") || !number(&text, UINT32_MAX, &length) || !length ||
-            !token(&text, ")")) return false;
-        pipeline->sliced = true;
-        pipeline->offset = negative ? -(int32_t)magnitude : (int32_t)magnitude;
-        pipeline->length = length;
+        if (!match_tok(&text, "sub") || !match_tok(&text, "(") ||
+            !match_tok(&text, "r") || !match_tok(&text, ",")) return false;
+        skip_ws(&text);
+        bool neg = *text == '-';
+        if (neg) ++text;
+        uint32_t mag = 0, len = 0;
+        if (!parse_u32(&text, (uint32_t)INT32_MAX, &mag) || (neg && !mag) ||
+            !match_tok(&text, ",") || !parse_u32(&text, UINT32_MAX, &len) || !len ||
+            !match_tok(&text, ")")) return false;
+        out->sliced = true;
+        out->offset = neg ? -(int32_t)mag : (int32_t)mag;
+        out->length = len;
     }
-    if (!token(&text, ")")) return false;
-    spaces(&text);
+    if (!match_tok(&text, ")")) return false;
+    skip_ws(&text);
     return !*text;
 }
 
-bool fx_supports(fx_pipeline pipeline, fidx_predicate predicate, size_t size)
+bool fx_supports(fx_pipeline p, fidx_predicate pred, size_t key_size)
 {
-    return predicate == FIDX_EQ ||
-           (predicate == FIDX_PREFIX && pipeline.sliced && pipeline.offset >= 0 &&
-            size >= (uint64_t)(uint32_t)pipeline.offset + pipeline.length);
+    return pred == FIDX_EQ ||
+           (pred == FIDX_PREFIX && p.sliced && p.offset >= 0 &&
+            key_size >= (uint64_t)(uint32_t)p.offset + p.length);
 }
 
-static uint64_t avalanche(uint64_t n)
+uint64_t fx_hash(const void *key, size_t size, fx_pipeline p, uint64_t seed)
 {
-    n ^= n >> 30;
-    n *= UINT64_C(0xbf58476d1ce4e5b9);
-    n ^= n >> 27;
-    n *= UINT64_C(0x94d049bb133111eb);
-    return n ^ (n >> 31);
-}
-
-fidx_key_view fx_slice(fidx_key_view key, fx_pipeline pipeline)
-{
-    if (pipeline.sliced) {
+    const uint8_t *bytes = (const uint8_t *)key;
+    if (p.sliced) {
         size_t start;
-        if (pipeline.offset < 0) {
-            uint32_t distance = (uint32_t)-pipeline.offset;
-            start = key.size > distance ? key.size - distance : 0;
+        if (p.offset < 0) {
+            uint32_t dist = (uint32_t)-p.offset;
+            start = size > dist ? size - dist : 0;
         } else {
-            start = (uint32_t)pipeline.offset;
-            if (start > key.size) start = key.size;
+            start = (uint32_t)p.offset;
+            if (start > size) start = size;
         }
-        if (start) key.data = (const uint8_t *)key.data + start;
-        key.size -= start;
-        if (key.size > pipeline.length) key.size = pipeline.length;
+        if (start) bytes += start;
+        size -= start;
+        if (size > p.length) size = p.length;
     }
-    return key;
+    return fx_xxh3(bytes, size, seed);
 }
 
-uint64_t fx_fnv(const void *key, size_t size, uint64_t seed)
+const char *fidx_status_string(fidx_status status)
 {
-    const uint8_t *p = key;
-    uint64_t h = UINT64_C(0xcbf29ce484222325) ^ seed;
-    for (size_t i = 0; i < size; ++i)
-        h = (h ^ p[i]) * UINT64_C(0x100000001b3);
-    return avalanche(h);
-}
-
-uint64_t fx_hash(const void *key, size_t size, fx_pipeline pipeline, fidx_hash hash, uint64_t seed)
-{
-    fidx_key_view view = fx_slice((fidx_key_view){key, size}, pipeline);
-    if (hash == FIDX_HASH_XXH64) return fx_xxh64(view.data, view.size, seed);
-    if (hash == FIDX_HASH_XXH3_64) return fx_xxh3(view.data, view.size, seed);
-    return fx_fnv(view.data, view.size, seed);
+    switch (status) {
+    case FIDX_OK:          return "ok";
+    case FIDX_UNAVAILABLE: return "unavailable";
+    case FIDX_INVALID:     return "invalid argument or state";
+    case FIDX_IO:          return "I/O error";
+    case FIDX_NOMEM:       return "out of memory";
+    case FIDX_CORRUPT:     return "corrupt index";
+    case FIDX_MISMATCH:    return "source, column, or row count mismatch";
+    }
+    return "unknown status";
 }
