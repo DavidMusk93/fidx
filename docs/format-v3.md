@@ -1,4 +1,26 @@
-# FIDX column member version 3
+# FIDX tiered column members (versions 3 and 4)
+
+Version 4 keeps the tiered header and descriptor counts from version 3. The
+version byte is `4`. The version 3 rules below still apply to version 3.
+
+| Tier | Record | Full page | Group record count |
+| --- | ---: | --- | --- |
+| Filter | 32 bytes | 127 records, 28 zero bytes, CRC32C | `ceil(distinct / 24)` |
+| Directory | 96 bytes | 42 records, 60 zero bytes, CRC32C | v3 bucket count |
+
+Each full page is 4,096 bytes. A nonempty tail uses
+`round_up(record_count * record_width + 4, 64)` bytes, with zero padding
+before its final CRC32C. There is no page for an empty tail or any padding
+per record. The page offsets are relative to each group's tier extent.
+
+Extend the version-bound identity CRC with the four ASCII bytes `FILT` or
+`DIRS` for the two tiers. Then use the v3 unit CRC with that identity, the
+actual page length, group ordinal and zero-based page index. The posting
+layout and CRC rule are unchanged, with the v4 identity. Readers check only
+the pages touched by a probe and can reuse a checked directory page while
+probing neighboring buckets.
+
+## Version 3
 
 All integers are unsigned little endian. Offsets and alignment below are
 relative to the start of the column member, including when it lives inside a

@@ -47,4 +47,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | ID | Title | Priority | Area | Status |
 | --- | --- | --- | --- | --- |
 | [0001](0001-100x-performance-roadmap-v3.md) | 100x Performance Roadmap: Zero-Copy 3-Tier v3 Format, Fingerprints & Parallel Radix Build | P0 | wire-format, lookup, build, io, parquet | done |
-| [0002](0002-compact-v3-and-native-bench.md) | Compact v3 Page-CRC Layout, Single-Pass Multi-Column Build & 25GB+ Native Benchmark | P0 | wire-format, lookup, build, bench, parquet | proposed |
+| [0002](0002-compact-v3-and-native-bench.md) | Compact v3 Page-CRC Layout, Single-Pass Multi-Column Build & 25GB+ Native Benchmark | P0 | wire-format, lookup, build, bench, parquet | in_progress |

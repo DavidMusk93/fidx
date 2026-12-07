@@ -190,22 +190,26 @@ fidx_status fidx_writer_open_hash(fidx_writer **out, const char *path,
 
 fidx_status fidx_writer_set_bitmap_mode(fidx_writer *w, fidx_bitmap_mode mode)
 {
-    if (!healthy(w) || w->active || w->next || w->version == FX_V3 ||
+    if (!healthy(w) || w->active || w->next || fx_tiered(w->version) ||
         (mode != FIDX_BITMAP_AUTO && mode != FIDX_BITMAP_RAW)) return FIDX_INVALID;
     w->version = mode == FIDX_BITMAP_RAW ? FX_V1 : FX_V2;
     return FIDX_OK;
 }
 
-fidx_status fidx_writer_use_v3(fidx_writer *w)
+static fidx_status select_tiered(fidx_writer *w, uint8_t version)
 {
     if (!healthy(w) || w->active || w->next) return FIDX_INVALID;
-    if (w->version == FX_V3) return FIDX_OK;
-    w->layouts = w->groups ? calloc(w->groups, sizeof(*w->layouts)) : NULL;
-    if (w->groups && !w->layouts) return FIDX_NOMEM;
-    w->version = FX_V3;
+    if (!w->layouts && w->groups) {
+        w->layouts = calloc(w->groups, sizeof(*w->layouts));
+        if (!w->layouts) return FIDX_NOMEM;
+    }
+    w->version = version;
     w->position = fx3_header_size(w->groups, strlen(w->column), strlen(w->text));
     return FIDX_OK;
 }
+
+fidx_status fidx_writer_use_v3(fidx_writer *w) { return select_tiered(w, FX_V3); }
+fidx_status fidx_writer_use_v4(fidx_writer *w) { return select_tiered(w, FX_V4); }
 
 fidx_status fidx_writer_skip(fidx_writer *w)
 {
@@ -232,7 +236,7 @@ fidx_status fidx_writer_begin(fidx_writer *w)
         w->rows[w->next] < FIDX_MIN_ROWS) return FIDX_INVALID;
     uint32_t rows = w->rows[w->next];
     w->seen = w->pair_count = 0;
-    if (w->version == FX_V3) {
+    if (fx_tiered(w->version)) {
         w->active = true;
         return FIDX_OK;
     }
@@ -285,7 +289,7 @@ fidx_status fidx_writer_add(fidx_writer *w, const void *key, size_t size)
 {
     if (!healthy(w) || !w->active || w->seen == w->rows[w->next] || (!key && size))
         return FIDX_INVALID;
-    bool tiered = w->version == FX_V3;
+    bool tiered = fx_tiered(w->version);
     if (key) {
         if (tiered && !reserve_pairs(w, w->pair_count + 1)) return FIDX_NOMEM;
         add_hash(w, fx_hash(key, size, w->pipeline, w->hash, w->seed), tiered);
@@ -354,7 +358,7 @@ fidx_status fidx_writer_batch(fidx_writer *w, uint32_t count, const void *offset
         end + 1 > offsets_size / width ||
         (valid ? (end + 7) / 8 > validity_size : validity_size != 0)) return FIDX_INVALID;
     const uint8_t *bytes = data ? data : (const uint8_t *)"";
-    if (w->version == FX_V3) {
+    if (fx_tiered(w->version)) {
         if (!reserve_pairs(w, w->pair_count + count)) return FIDX_NOMEM;
         FX_BATCH_WIDTH(true);
     }
@@ -455,7 +459,7 @@ static fidx_status encode_v3_group(fidx_writer *w, uint32_t group,
                                    fx_buf *directory, fx_buf *pages, fx_buf *filters,
                                    fx3_layout *layout, fidx_group_stats *stats)
 {
-    uint32_t identity = fx_version_identity(w->identity, FX_V3);
+    uint32_t identity = fx_version_identity(w->identity, w->version);
     if (w->pair_count > 24 && w->pair_count > w->radix_capacity) {
         fx3_pair *p = realloc(w->radix, (size_t)w->pair_count * sizeof(*p));
         if (!p) return FIDX_NOMEM;
@@ -463,7 +467,7 @@ static fidx_status encode_v3_group(fidx_writer *w, uint32_t group,
         w->radix_capacity = w->pair_count;
     }
     fx3_sort_pairs(w->pairs, w->radix, w->pair_count);
-    return fx3_encode(w->pairs, w->pair_count, identity, group,
+    return fx3_encode(w->pairs, w->pair_count, identity, group, w->version,
                       directory, pages, filters, layout, stats) ? FIDX_OK : FIDX_NOMEM;
 }
 
@@ -501,11 +505,11 @@ fidx_status fidx_build_group(const fidx_writer *writer, uint32_t group,
 {
     if (!out) return FIDX_INVALID;
     *out = NULL;
-    if (!writer || writer->version != FX_V3 || group >= writer->groups ||
+    if (!writer || !fx_tiered(writer->version) || group >= writer->groups ||
         writer->rows[group] < FIDX_MIN_ROWS || !batches || !count) return FIDX_INVALID;
     uint32_t rows = writer->rows[group];
     fidx_writer local = {
-        .version = FX_V3, .rows = &rows, .groups = 1, .hash = writer->hash,
+        .version = writer->version, .rows = &rows, .groups = 1, .hash = writer->hash,
         .seed = writer->seed, .identity = writer->identity, .pipeline = writer->pipeline,
         .active = true
     };
@@ -537,7 +541,7 @@ fidx_status fidx_build_group(const fidx_writer *writer, uint32_t group,
 
 fidx_status fidx_writer_append_group(fidx_writer *w, const fidx_built_group *group)
 {
-    if (!healthy(w) || w->version != FX_V3 || w->active || w->next >= w->groups ||
+    if (!healthy(w) || !fx_tiered(w->version) || w->active || w->next >= w->groups ||
         !group || group->writer != w || group->index != w->next) return FIDX_INVALID;
     fidx_status status = write_v3_group(w, &group->directory, &group->pages, &group->filters);
     if (status != FIDX_OK) w->poisoned = true;
@@ -553,14 +557,14 @@ fidx_status fidx_writer_end(fidx_writer *w)
     if (!healthy(w) || !w->active || w->seen != w->rows[w->next]) return FIDX_INVALID;
     fx_buf *group = &w->group;
     fidx_status status = FIDX_OK;
-    if (w->version == FX_V3) {
+    if (fx_tiered(w->version)) {
         status = encode_v3_group(w, w->next, group, &w->posts, &w->offsets,
                                  &w->layouts[w->next], &w->stats);
         if (status == FIDX_OK) status = write_v3_group(w, group, &w->posts, &w->offsets);
     } else if (!encode_group(w, group)) status = FIDX_NOMEM;
     else if (!fx_write(w->fd, group->p, group->n, w->position)) status = FIDX_IO;
     if (status == FIDX_OK) {
-        if (w->version != FX_V3) {
+        if (!fx_tiered(w->version)) {
             w->sizes[w->next] = (uint32_t)group->n;
             w->position += group->n;
         }
@@ -600,7 +604,7 @@ static bool copy_extent(int from, uint64_t start, uint64_t size, int to, uint64_
 static fidx_status write_column_header(const fidx_writer *w, int fd, uint64_t at)
 {
     size_t column = strlen(w->column), pipe = strlen(w->text);
-    bool tiered = w->version == FX_V3;
+    bool tiered = fx_tiered(w->version);
     size_t size = tiered ? fx3_header_size(w->groups, column, pipe) :
                          fx_header_size(w->groups, column, pipe);
     uint8_t *header = calloc(1, size);
@@ -680,7 +684,7 @@ fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, siz
     const fidx_writer *first = writers[0];
     for (size_t i = 0; i < count; ++i) {
         fidx_writer *w = writers[i];
-        if (!healthy(w) || w->active || w->version != FX_V3 || w->next != w->groups ||
+        if (!healthy(w) || w->active || !fx_tiered(w->version) || w->next != w->groups ||
             w->groups != first->groups || memcmp(w->source, first->source, FIDX_SOURCE_BYTES) ||
             (w->groups && memcmp(w->rows, first->rows, (size_t)w->groups * sizeof(*w->rows))))
             return FIDX_INVALID;

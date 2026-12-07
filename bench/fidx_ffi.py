@@ -75,11 +75,9 @@ class Fidx:
             function.argtypes = arguments
             function.restype = returns
             setattr(self, name if name != "and" else "intersect", function)
-        self.writer_use_v3 = getattr(lib, "fidx_writer_use_v3", None)
-        if self.writer_use_v3:
-            self.writer_use_v3.argtypes = [P]
-            self.writer_use_v3.restype = c.c_int
         optional = {
+            "writer_use_v3": (c.c_int, [P]),
+            "writer_use_v4": (c.c_int, [P]),
             "block_open": (c.c_int, [c.POINTER(P), c.c_char_p, c.c_char_p]),
             "block_column": (c.c_int, [P, c.c_char_p, c.POINTER(P)]),
             "block_close": (None, [P]),
@@ -109,11 +107,12 @@ class Fidx:
                                          pipeline.encode(), HASHES[hash_name], seed,
                                          len(counts), (U * len(counts))(*counts)),
                    f"open writer for {column}")
-        if layout == "v3":
+        if layout != "v2":
             try:
-                if not self.writer_use_v3:
-                    raise ValueError("this library cannot write v3")
-                self.check(self.writer_use_v3(handle), "select v3")
+                select = getattr(self, f"writer_use_{layout}", None)
+                if not select:
+                    raise ValueError(f"this library cannot write {layout}")
+                self.check(select(handle), f"select {layout}")
             except Exception:
                 self.writer_close(handle)
                 raise

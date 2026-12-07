@@ -162,7 +162,7 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
     const uint32_t size = fx_u32(prefix + 8), column_len = fx_u32(prefix + 68);
     r->groups = fx_u32(prefix + 20);
     r->version = prefix[4];
-    bool tiered = r->version == FX_V3;
+    bool tiered = fx_tiered(r->version);
     size_t (*header_size)(uint32_t, size_t, size_t) = tiered ? fx3_header_size : fx_header_size;
     if (memcmp(prefix, "FIDX", 4) ||
         !((r->version == FX_V1 && prefix[25] == FX_REP_RAW) ||
@@ -225,8 +225,9 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
         for (uint32_t g = 0; g < r->groups; ++g, p += FX3_ENTRY) {
             uint32_t rows = fx_u32(p);
             fx3_layout l = {fx_u32(p + 4), fx_u32(p + 8), fx_u32(p + 12)};
-            if (rows > FIDX_MAX_ROWS || !fx3_valid_layout(l, rows)) goto done;
-            uint64_t length = (uint64_t)l.buckets * FX3_BUCKET + (uint64_t)l.pages * FX3_PAGE;
+            if (rows > FIDX_MAX_ROWS || !fx3_valid_layout(l, rows, r->version)) goto done;
+            uint64_t length = fx_tier_size(r->version, FX_DIRECTORY, l.buckets) +
+                              (uint64_t)l.pages * FX3_PAGE;
             if (length > file_size - start) goto done;
             r->directory[g] = (fx_entry){.start = r->member_start + start,
                                          .rows = rows, .tiered = l};
@@ -234,7 +235,7 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
         }
         for (uint32_t g = 0; g < r->groups; ++g) {
             fx_entry *entry = &r->directory[g];
-            uint64_t length = (uint64_t)entry->tiered.filters * FX3_FILTER;
+            uint64_t length = fx_tier_size(r->version, FX_FILTER, entry->tiered.filters);
             if (length > file_size - start) goto done;
             entry->filter = r->member_start + start;
             start += length;
@@ -460,7 +461,7 @@ static fidx_status get_frame(fidx_reader *r, uint32_t group, uint32_t ref,
     uint32_t index = ref / FX3_PAGE;
     if (index >= e->tiered.pages) return FIDX_CORRUPT;
     if (page->index != index) {
-        uint64_t start = e->start + (uint64_t)e->tiered.buckets * FX3_BUCKET;
+        uint64_t start = e->start + fx_tier_size(r->version, FX_DIRECTORY, e->tiered.buckets);
         ++r->stats.group_reads;
         fidx_status s = checked_unit(r, group, index, start, page->fallback, FX3_PAGE, &page->bytes);
         if (s != FIDX_OK) return s;
@@ -470,31 +471,45 @@ static fidx_status get_frame(fidx_reader *r, uint32_t group, uint32_t ref,
            FIDX_OK : FIDX_CORRUPT;
 }
 
+static fidx_status checked_tier(fidx_reader *r, uint32_t group, fx_tier tier,
+                                uint64_t start, fx_unit unit, uint8_t *fallback,
+                                const uint8_t **bytes)
+{
+    r->stats.bytes_read += unit.size;
+    if (!*bytes) {
+        fidx_status s = fx_access(r->storage, start + unit.offset, unit.size, fallback, bytes);
+        if (s != FIDX_OK) return s;
+    }
+    return fx_tier_crc(r->version, tier, r->identity, group, unit.index, *bytes, unit.size) ==
+           fx_u32(*bytes + unit.size - FX_CRC) ? FIDX_OK : FIDX_CORRUPT;
+}
+
 static fidx_status probe_v3(fidx_reader *r, uint32_t group, uint64_t hash,
                              const uint8_t *filter, fx_posting *post)
 {
     const fx_entry *e = &r->directory[group];
     fx3_layout l = e->tiered;
     if (!l.filters) return FIDX_OK; /* An indexed, all-null group. */
-    uint8_t fallback[FX3_BUCKET];
-    const uint8_t *bytes;
+    uint8_t fallback[FX3_PAGE];
+    const uint8_t *bytes = filter;
     uint32_t block = fx3_filter_index(hash, l.filters);
-    fidx_status s;
-    if (filter) {
-        r->stats.bytes_read += FX3_FILTER;
-        if (fx3_unit_crc(r->identity, group, block, filter, FX3_FILTER) !=
-            fx_u32(filter + FX3_FILTER - FX_CRC)) return FIDX_CORRUPT;
-        bytes = filter;
-    } else {
-        s = checked_unit(r, group, block, e->filter, fallback, FX3_FILTER, &bytes);
-        if (s != FIDX_OK) return s;
-    }
-    if (!fx3_filter_test(bytes, hash)) return FIDX_OK;
+    fx_unit unit = fx_tier_unit(r->version, FX_FILTER, l.filters, block);
+    fidx_status s = checked_tier(r, group, FX_FILTER, e->filter, unit, fallback, &bytes);
+    if (s != FIDX_OK) return s;
+    if (!fx3_filter_test(bytes + unit.record, hash)) return FIDX_OK;
     uint32_t bucket = fx3_bucket_index(hash, l.buckets), ref = 0;
+    const uint8_t *page_bytes = NULL;
+    uint32_t page_index = UINT32_MAX;
     for (uint32_t n = 0;; ++n, bucket = (bucket + 1) & (l.buckets - 1)) {
         if (n == l.buckets) return FIDX_CORRUPT;
-        s = checked_unit(r, group, bucket, e->start, fallback, FX3_BUCKET, &bytes);
-        if (s != FIDX_OK) return s;
+        unit = fx_tier_unit(r->version, FX_DIRECTORY, l.buckets, bucket);
+        if (page_index != unit.index) {
+            page_bytes = NULL;
+            s = checked_tier(r, group, FX_DIRECTORY, e->start, unit, fallback, &page_bytes);
+            if (s != FIDX_OK) return s;
+            page_index = unit.index;
+        }
+        bytes = page_bytes + unit.record;
         unsigned matches = fx3_matches(bytes, fx3_fingerprint(hash));
         bool full = true;
         for (unsigned slot = 0; slot < FX3_SLOTS; ++slot) {
@@ -534,7 +549,7 @@ static fidx_status probe_hash(fidx_reader *r, uint32_t group, uint32_t rows,
     const fx_entry *entry = &r->directory[group];
     if (entry->corrupt) return FIDX_CORRUPT;
     uint64_t hash = key->hash;
-    if (r->version == FX_V3) return probe_v3(r, group, hash, filter, post);
+    if (fx_tiered(r->version)) return probe_v3(r, group, hash, filter, post);
     uint32_t slot = fx_slot(hash, entry->map);
     unsigned bit = 1u << (slot % 8);
     if (!entry->cached && entry->miss && !(entry->miss->bits[slot / 8] & bit))
@@ -578,12 +593,14 @@ fidx_status fidx_probe_groups(fidx_reader *r, const fidx_prepared_key *key, uint
 {
     if (!r || !key || (count && (!rows || !out))) return FIDX_INVALID;
     if (key->reader != r || first > r->groups || count > r->groups - first) return FIDX_MISMATCH;
-    enum { BATCH = 32 };
-    bool tiered = r->version == FX_V3 && fx_supports(r->pipeline, key->predicate, key->size);
+    enum { BATCH = 32, PAGE_BATCH = 4 };
+    bool compact = r->version == FX_V4;
+    uint32_t limit = compact ? PAGE_BATCH : BATCH;
+    bool tiered = fx_tiered(r->version) && fx_supports(r->pipeline, key->predicate, key->size);
     for (uint32_t done = 0; done < count;) {
-        uint32_t n = count - done < BATCH ? count - done : BATCH;
+        uint32_t n = count - done < limit ? count - done : limit;
         const uint8_t *views[BATCH] = {0};
-        uint8_t blocks[BATCH][FX3_FILTER];
+        uint8_t blocks[PAGE_BATCH * FX3_PAGE];
         fidx_io_range ranges[BATCH];
         size_t pending = 0;
         if (tiered) {
@@ -591,12 +608,14 @@ fidx_status fidx_probe_groups(fidx_reader *r, const fidx_prepared_key *key, uint
                 const fx_entry *e = &r->directory[first + done + i];
                 if (e->rows != rows[done + i] || e->rows < FIDX_MIN_ROWS || !e->tiered.filters)
                     continue;
-                uint64_t at = e->filter + (uint64_t)fx3_filter_index(key->hash, e->tiered.filters) *
-                              FX3_FILTER;
-                views[i] = fx_view(r->storage, at, FX3_FILTER);
+                fx_unit unit = fx_tier_unit(r->version, FX_FILTER, e->tiered.filters,
+                                           fx3_filter_index(key->hash, e->tiered.filters));
+                uint64_t at = e->filter + unit.offset;
+                views[i] = fx_view(r->storage, at, unit.size);
                 if (!views[i]) {
-                    views[i] = blocks[i];
-                    ranges[pending++] = (fidx_io_range){at, FX3_FILTER, blocks[i]};
+                    uint8_t *dst = blocks + i * (compact ? FX3_PAGE : FX3_FILTER);
+                    views[i] = dst;
+                    ranges[pending++] = (fidx_io_range){at, unit.size, dst};
                 }
             }
             /* On a failed batch, isolate errors per group via ordinary reads. */

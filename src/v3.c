@@ -18,11 +18,12 @@ static uint32_t bucket_count(uint32_t distinct)
     return n;
 }
 
-bool fx3_valid_layout(fx3_layout l, uint32_t rows)
+bool fx3_valid_layout(fx3_layout l, uint32_t rows, uint8_t version)
 {
     if (!l.buckets || rows < FIDX_MIN_ROWS) return !l.buckets && !l.pages && !l.filters;
     return l.buckets >= FX3_MIN_BUCKETS && !(l.buckets & (l.buckets - 1)) &&
-           l.buckets <= bucket_count(rows) && l.filters && l.filters <= fx_ceil(rows, 16) &&
+           l.buckets <= bucket_count(rows) && l.filters &&
+           l.filters <= fx_ceil(rows, version == FX_V4 ? 24 : 16) &&
            l.pages <= fx_ceil(rows * 16, FX3_PAGE - 544);
 }
 
@@ -87,6 +88,40 @@ uint32_t fx3_unit_crc(uint32_t identity, uint32_t group, uint32_t index,
     fx_put32(domain + 4, group);
     fx_put32(domain + 8, index);
     return fx_crc32c(fx_crc32c(identity, domain, sizeof(domain)), p, unit - FX_CRC);
+}
+
+static size_t tail_size(uint32_t count, size_t width)
+{
+    return count ? (count * width + FX_CRC + FX3_ALIGN - 1) & ~(size_t)(FX3_ALIGN - 1) : 0;
+}
+
+size_t fx_tier_size(uint8_t version, fx_tier tier, uint32_t count)
+{
+    if (version != FX_V4) return (size_t)count * (tier == FX_FILTER ? FX3_FILTER : FX3_BUCKET);
+    uint32_t capacity = tier == FX_FILTER ? FX4_FILTERS : FX4_BUCKETS;
+    size_t width = tier == FX_FILTER ? FX4_FILTER : FX4_BUCKET;
+    return (size_t)(count / capacity) * FX3_PAGE + tail_size(count % capacity, width);
+}
+
+fx_unit fx_tier_unit(uint8_t version, fx_tier tier, uint32_t count, uint32_t record)
+{
+    if (version != FX_V4) {
+        size_t width = tier == FX_FILTER ? FX3_FILTER : FX3_BUCKET;
+        return (fx_unit){record * width, width, 0, record};
+    }
+    uint32_t capacity = tier == FX_FILTER ? FX4_FILTERS : FX4_BUCKETS;
+    size_t width = tier == FX_FILTER ? FX4_FILTER : FX4_BUCKET;
+    uint32_t page = record / capacity;
+    size_t size = page == count / capacity ? tail_size(count % capacity, width) : FX3_PAGE;
+    return (fx_unit){(size_t)page * FX3_PAGE, size, (record % capacity) * width, page};
+}
+
+uint32_t fx_tier_crc(uint8_t version, fx_tier tier, uint32_t identity, uint32_t group,
+                     uint32_t index, const uint8_t *p, size_t unit)
+{
+    if (version == FX_V4)
+        identity = fx_crc32c(identity, (const uint8_t *)(tier == FX_FILTER ? "FILT" : "DIRS"), 4);
+    return fx3_unit_crc(identity, group, index, p, unit);
 }
 
 static void radix_pairs(fx3_pair *pairs, fx3_pair *scratch, uint32_t count, unsigned shift)
@@ -237,7 +272,20 @@ static void seal(fx_buf *buf, size_t unit, uint32_t identity, uint32_t group)
     }
 }
 
+static void seal_tier(fx_buf *buf, uint8_t version, fx_tier tier, uint32_t count,
+                      uint32_t identity, uint32_t group)
+{
+    uint32_t step = version == FX_V4 ? (tier == FX_FILTER ? FX4_FILTERS : FX4_BUCKETS) : 1;
+    for (uint32_t i = 0; i < count; i += step) {
+        fx_unit u = fx_tier_unit(version, tier, count, i);
+        uint8_t *p = buf->p + u.offset;
+        fx_put32(p + u.size - FX_CRC,
+                 fx_tier_crc(version, tier, identity, group, u.index, p, u.size));
+    }
+}
+
 bool fx3_encode(const fx3_pair *pairs, uint32_t count, uint32_t identity, uint32_t group,
+                uint8_t version,
                 fx_buf *directory, fx_buf *pages, fx_buf *filters,
                 fx3_layout *layout, fidx_group_stats *stats)
 {
@@ -247,8 +295,9 @@ bool fx3_encode(const fx3_pair *pairs, uint32_t count, uint32_t identity, uint32
     if (!count) return true;
     uint32_t distinct = 0;
     for (uint32_t i = 0; i < count; i = run_end(pairs, count, i)) ++distinct;
-    uint32_t buckets = bucket_count(distinct), blocks = fx_ceil(distinct, 16);
-    size_t dir_size = (size_t)buckets * FX3_BUCKET, filter_size = (size_t)blocks * FX3_FILTER;
+    uint32_t buckets = bucket_count(distinct), blocks = fx_ceil(distinct, version == FX_V4 ? 24 : 16);
+    size_t dir_size = fx_tier_size(version, FX_DIRECTORY, buckets);
+    size_t filter_size = fx_tier_size(version, FX_FILTER, blocks);
     if (!fx_grow(directory, dir_size) || !fx_grow(filters, filter_size)) return false;
     memset(directory->p, 0, directory->n = dir_size);
     memset(filters->p, 0, filters->n = filter_size);
@@ -258,11 +307,13 @@ bool fx3_encode(const fx3_pair *pairs, uint32_t count, uint32_t identity, uint32
         else if (!list_encode(pages, pairs + i, length, &ref)) return false;
         if (length > stats->largest_slot) stats->largest_slot = length;
         uint64_t hash = pairs[i].hash;
-        filter_add(filters->p + (size_t)fx3_filter_index(hash, blocks) * FX3_FILTER, hash);
+        fx_unit filter = fx_tier_unit(version, FX_FILTER, blocks, fx3_filter_index(hash, blocks));
+        filter_add(filters->p + filter.offset + filter.record, hash);
         uint32_t bucket = fx3_bucket_index(hash, buckets);
         bool inserted = false;
         do {
-            uint8_t *p = directory->p + (size_t)bucket * FX3_BUCKET;
+            fx_unit dir = fx_tier_unit(version, FX_DIRECTORY, buckets, bucket);
+            uint8_t *p = directory->p + dir.offset + dir.record;
             for (unsigned slot = 0; slot < FX3_SLOTS; ++slot) {
                 uint8_t *value = p + 2 * FX3_SLOTS + 4 * slot;
                 if (fx_u32(value)) continue;
@@ -278,8 +329,8 @@ bool fx3_encode(const fx3_pair *pairs, uint32_t count, uint32_t identity, uint32
         i = end;
     }
     stats->occupied_slots = distinct;
-    seal(filters, FX3_FILTER, identity, group);
-    seal(directory, FX3_BUCKET, identity, group);
+    seal_tier(filters, version, FX_FILTER, blocks, identity, group);
+    seal_tier(directory, version, FX_DIRECTORY, buckets, identity, group);
     seal(pages, FX3_PAGE, identity, group);
     *layout = (fx3_layout){buckets, (uint32_t)(pages->n / FX3_PAGE), blocks};
     return true;

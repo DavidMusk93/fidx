@@ -136,6 +136,8 @@ fidx_status fidx_writer_open_hash(fidx_writer **out, const char *path,
 fidx_status fidx_writer_set_bitmap_mode(fidx_writer *writer, fidx_bitmap_mode mode);
 /* Opt in to the v3 layout before submitting any group. */
 fidx_status fidx_writer_use_v3(fidx_writer *writer);
+/* Select the compact page-CRC layout before writing the first group. */
+fidx_status fidx_writer_use_v4(fidx_writer *writer);
 fidx_status fidx_writer_skip(fidx_writer *writer);
 fidx_status fidx_writer_begin(fidx_writer *writer);
 /* A NULL key with size zero is null. Pass a non-NULL pointer for empty bytes. */
@@ -148,7 +150,7 @@ fidx_status fidx_writer_batch(fidx_writer *writer, uint32_t count, const void *o
                               const void *data, size_t data_size,
                               const uint8_t *validity, size_t validity_size, uint32_t start);
 fidx_status fidx_writer_end(fidx_writer *writer);
-/* Build one v3 group from Arrow binary batches with no writes or shared
+/* Build one v3/v4 group from Arrow binary batches with no writes or shared
  * scratch. Configure the writer once before starting workers. Build calls
  * may overlap one another and the ordered append calls, but the writer must
  * stay open and must not be reconfigured or committed until workers finish.
@@ -161,7 +163,7 @@ fidx_status fidx_build_group(const fidx_writer *writer, uint32_t group,
  * throughout and may free it immediately after append, including on error. */
 fidx_status fidx_writer_append_group(fidx_writer *writer, const fidx_built_group *group);
 void fidx_built_group_free(fidx_built_group *group);
-/* Publish an aligned FIDB from complete, uncommitted v3 column writers with
+/* Publish an aligned FIDB from complete, uncommitted v3/v4 column writers with
  * matching source and row counts. Sync the package once before rename, then
  * sync its parent directory. Writers still need to be closed by the caller. */
 fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, size_t count);
@@ -207,7 +209,7 @@ fidx_status fidx_and(uint32_t group, uint32_t group_rows, const fidx_term *terms
                      size_t term_count, fidx_rows *out);
 /* Reserve outside the query loop. Results borrow scratch memory until the
  * next use, reserve, or close. Do not pass them to fidx_rows_free. Insufficient
- * capacity returns FIDX_NOMEM. V3 queries do not allocate; legacy readers can
+ * capacity returns FIDX_NOMEM. V3/v4 queries do not allocate; legacy readers can
  * still populate their validated group cache on demand. */
 fidx_status fidx_scratch_open(fidx_scratch **out);
 fidx_status fidx_scratch_reserve(fidx_scratch *scratch, uint32_t rows, size_t terms);

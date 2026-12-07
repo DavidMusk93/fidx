@@ -593,7 +593,7 @@ def main():
         if name == "build":
             cmd.add_argument("--seed", type=lambda s: int(s, 0), default=1729)
             cmd.add_argument("--hash", choices=HASHES, default="fnv-mix")
-            cmd.add_argument("--layout", choices=("v2", "v3"), default="v2")
+            cmd.add_argument("--layout", choices=("v2", "v3", "v4"), default="v2")
             cmd.add_argument("--pipeline", action="append", default=[])
             cmd.add_argument("--bloom-fpr", type=float, default=.01)
             cmd.add_argument("--reuse-bloom-from", type=Path)
@@ -627,10 +627,10 @@ def main():
     args = parser.parse_args()
     if args.action == "build" and not 0 <= args.seed < 1 << 64:
         parser.error("--seed must fit uint64")
-    if args.action == "build" and args.layout != "v3" and (
+    if args.action == "build" and args.layout == "v2" and (
         args.workers > 1 or args.pack_block or args.hash == "xxh3"
     ):
-        parser.error("--workers > 1, --pack-block and XXH3 require --layout v3")
+        parser.error("--workers > 1, --pack-block and XXH3 require --layout v3 or v4")
     if args.action == "run" and args.fidx_cache_bytes is not None and (
         not 0 <= args.fidx_cache_bytes <= sys.maxsize
     ):

@@ -8,7 +8,7 @@ then evaluates the original predicate on the surviving rows.
 An index can contain one column or all indexed columns in one block package.
 The reader checks the expected snapshot identity and column, validates
 postings, and does not narrow a query when it cannot obtain a safe list.
-See the wire formats for [v1/v2](docs/format.md) and [v3](docs/format-v3.md).
+See the wire formats for [v1/v2](docs/format.md) and [v3/v4](docs/format-v3.md).
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
@@ -34,7 +34,7 @@ for buffer ownership and error handling.
 
 Open a packed file with `fidx_block_open` and share its mapping across
 column readers. Keep the opened inode immutable and replace it atomically
-when publishing a new index. For v3, reserve `fidx_scratch` once and use
+when publishing a new index. For v3/v4, reserve `fidx_scratch` once and use
 `fidx_lookup_into` or `fidx_and_into` to reuse the result memory. To test
 one predicate across groups, prepare its hash once with `fidx_key_prepare`
 and call `fidx_probe_groups`. Storage adapters can supply a mapped view or
@@ -43,13 +43,14 @@ batch range reads through `fidx_block_open_io`.
 New writers use v2 and choose the smaller occupancy encoding per row group:
 raw bitmap with rank checkpoints, or portable Roaring. To produce a v1 file,
 call `fidx_writer_set_bitmap_mode` with `FIDX_BITMAP_RAW` before adding any
-groups. Call `fidx_writer_use_v3` instead to write a v3 file with lazy
-filter, directory and posting page validation. Readers accept all three
-versions. `FIDX_HASH_XXH3_64` selects v3 when opening the writer. The v3
-checksum uses CPU instructions on supported x86-64 and AArch64 CPUs and
+groups. Call `fidx_writer_use_v4` to pack filters and directory buckets
+into CRC32C pages, or `fidx_writer_use_v3` for the previous tiered format.
+Readers accept all four versions. `FIDX_HASH_XXH3_64` selects v3 when opening
+the writer; call `fidx_writer_use_v4` to override it. The tiered checksum
+uses CPU instructions on supported x86-64 and AArch64 CPUs and
 produces the same bytes on the scalar path.
 
-For parallel v3 builds, give each worker a group and its Arrow binary
+For parallel v3/v4 builds, give each worker a group and its Arrow binary
 batches via `fidx_build_group`. Append the results with
 `fidx_writer_append_group` in physical group order. Call
 `fidx_block_commit` with the completed column writers to publish one

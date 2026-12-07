@@ -315,8 +315,9 @@ static void scratch_queries(fidx_reader *r, fidx_reader *second, uint32_t rows)
     fidx_scratch_close(scratch);
 }
 
-static void block_package(const char *a, const char *b, const char *out, bool aligned)
+static void block_package(const char *a, const char *b, const char *out, uint8_t version)
 {
+    bool aligned = fx_tiered(version);
     uint32_t rows = 1024, counts[] = {rows, rows};
     const char *names[] = {"a", "uri"}, *paths[] = {a, b};
     fx_buf block = {0};
@@ -331,7 +332,8 @@ static void block_package(const char *a, const char *b, const char *out, bool al
     for (unsigned i = 0; i < 2; ++i) {
         fidx_writer *w;
         CHECK(fidx_writer_open(&w, paths[i], source, names[i], "h(r)", seed, 2, counts) == FIDX_OK);
-        if (aligned) CHECK(fidx_writer_use_v3(w) == FIDX_OK);
+        if (version == FX_V4) CHECK(fidx_writer_use_v4(w) == FIDX_OK);
+        else if (aligned) CHECK(fidx_writer_use_v3(w) == FIDX_OK);
         else if (i == 0) CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_OK);
         for (uint32_t g = 0; g < 2; ++g) {
             CHECK(fidx_writer_begin(w) == FIDX_OK);
@@ -539,17 +541,19 @@ static void tiered_flip_unit(int fd, const char *path, const uint8_t *gold,
     }
 }
 
-static void tiered_wire(const char *path)
+static void tiered_wire(const char *path, uint8_t version)
 {
+    fidx_status (*select_layout)(fidx_writer *) =
+        version == FX_V4 ? fidx_writer_use_v4 : fidx_writer_use_v3;
     const uint32_t groups[] = {100, 24000, 1024, 1024};
     fidx_writer *w;
     CHECK(fidx_writer_open_hash(&w, path, source, "domain", "h(r)", FIDX_HASH_XXH64,
                                 seed, 4, groups) == FIDX_OK);
-    CHECK(fidx_writer_use_v3(w) == FIDX_OK && fidx_writer_use_v3(w) == FIDX_OK);
+    CHECK(select_layout(w) == FIDX_OK && select_layout(w) == FIDX_OK);
     CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_INVALID);
     CHECK(fidx_writer_skip(w) == FIDX_OK);
     CHECK(fidx_writer_begin(w) == FIDX_OK);
-    CHECK(fidx_writer_use_v3(w) == FIDX_INVALID);
+    CHECK(select_layout(w) == FIDX_INVALID);
     for (uint32_t i = 0; i < groups[1]; ++i) put(w, "many");
     CHECK(fidx_writer_end(w) == FIDX_OK);
     for (uint32_t g = 2; g < 4; ++g) {
@@ -583,7 +587,7 @@ static void tiered_wire(const char *path)
     const uint8_t *desc = gold + FX_HEADER + 6 + 4 + 4 + FX3_ENTRY;
     uint32_t buckets = fx_u32(desc + 4), pages = fx_u32(desc + 8);
     CHECK(pages >= 2 && fx_u32(desc + 12) == 1 && fx_u32(desc + FX3_ENTRY + 12) == 1);
-    size_t posts = h + (size_t)buckets * FX3_BUCKET;
+    size_t posts = h + fx_tier_size(version, FX_DIRECTORY, buckets);
     size_t filter = n - 2 * FX3_FILTER;
     int fd = open(path, O_RDWR);
     CHECK(fd >= 0);
@@ -591,8 +595,8 @@ static void tiered_wire(const char *path)
     tiered_flip_unit(fd, path, gold, filter, FX3_FILTER, 1, groups[1], "many");
     tiered_flip_unit(fd, path, gold, filter + FX3_FILTER, FX3_FILTER, 2, groups[2], "one");
     uint32_t b = fx3_bucket_index(fx_xxh64("many", 4, seed), buckets);
-    tiered_flip_unit(fd, path, gold, h + (size_t)b * FX3_BUCKET,
-                     FX3_BUCKET, 1, groups[1], "many");
+    fx_unit u = fx_tier_unit(version, FX_DIRECTORY, buckets, b);
+    tiered_flip_unit(fd, path, gold, h + u.offset, u.size, 1, groups[1], "many");
     tiered_flip_unit(fd, path, gold, posts, (size_t)pages * FX3_PAGE, 1, groups[1], "many");
 
     uint8_t changed = gold[posts] ^ 1;
@@ -601,6 +605,76 @@ static void tiered_wire(const char *path)
     CHECK(lookup(r, 1, groups[1], FIDX_EQ, "absent-key", &out) == FIDX_OK && !out.count);
     CHECK(fidx_reader_io_stats(r).group_reads == 0);
     fidx_reader_close(r);
+    free(gold);
+}
+
+static void compact_key(char key[32], uint32_t i)
+{
+    snprintf(key, 32, "packed-%" PRIu32, i);
+}
+
+static void compact_file(const char *path)
+{
+    const uint32_t rows = 3440;
+    fidx_writer *w;
+    CHECK(fidx_writer_open_hash(&w, path, source, "domain", "h(r)", FIDX_HASH_XXH64,
+                                seed, 1, &rows) == FIDX_OK);
+    CHECK(fidx_writer_use_v4(w) == FIDX_OK && fidx_writer_begin(w) == FIDX_OK);
+    for (uint32_t i = 0; i < rows; ++i) {
+        char key[32];
+        compact_key(key, i);
+        put(w, key);
+    }
+    CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_commit(w) == FIDX_OK);
+    fidx_writer_close(w);
+}
+
+static void compact_wire(const char *path)
+{
+    const uint32_t rows = 3440;
+    compact_file(path);
+    size_t size;
+    uint8_t *gold = entire_file(path, &size);
+    size_t h = fx_u32(gold + 8);
+    const uint8_t *desc = gold + FX_HEADER + 6 + 4 + 4;
+    uint32_t buckets = fx_u32(desc + 4), blocks = fx_u32(desc + 12);
+    CHECK(gold[4] == FX_V4 && buckets == 256 && blocks == 144 && !fx_u32(desc + 8));
+    size_t filter = h + 6 * 4096 + 448;
+    CHECK(size == filter + 4096 + 576);
+    bool seen_dir[7] = {0}, seen_filter[2] = {0};
+    int fd = open(path, O_RDWR);
+    CHECK(fd >= 0);
+    for (uint32_t i = 0; i < rows; ++i) {
+        char key[32];
+        compact_key(key, i);
+        uint64_t hash = fx_xxh64(key, strlen(key), seed);
+        uint32_t a = fx3_bucket_index(hash, buckets) / 42;
+        uint32_t b = fx3_filter_index(hash, blocks) / 127;
+        if (!seen_dir[a]) {
+            tiered_flip_unit(fd, path, gold, h + a * 4096, a == 6 ? 448 : 4096, 0, rows, key);
+            seen_dir[a] = true;
+        }
+        if (!seen_filter[b]) {
+            tiered_flip_unit(fd, path, gold, filter + b * 4096, b == 1 ? 576 : 4096, 0, rows, key);
+            seen_filter[b] = true;
+        }
+    }
+    for (size_t i = 0; i < 7; ++i) CHECK(seen_dir[i]);
+    CHECK(seen_filter[0] && seen_filter[1]);
+    /* Equal-length pages of different tiers cannot authenticate each other. */
+    CHECK(fx_write(fd, gold + h, 4096, filter));
+    fidx_reader *r;
+    CHECK(fidx_reader_open(&r, path, source, "domain") == FIDX_OK);
+    for (uint32_t i = 0; i < rows; ++i) {
+        char key[32];
+        compact_key(key, i);
+        if (fx3_filter_index(fx_xxh64(key, strlen(key), seed), blocks) >= 127) continue;
+        fidx_rows out;
+        CHECK(lookup(r, 0, rows, FIDX_EQ, key, &out) == FIDX_CORRUPT && !out.rows);
+        break;
+    }
+    fidx_reader_close(r);
+    CHECK(!close(fd));
     free(gold);
 }
 
@@ -1171,6 +1245,10 @@ int main(int argc, char **argv)
     state = seed;
     if (argc == 3) {
         stage4_files(argv[2]);
+        char path[512];
+        int n = snprintf(path, sizeof(path), "%s/compact", argv[2]);
+        CHECK(n > 0 && (size_t)n < sizeof(path));
+        compact_file(path);
         return 0;
     }
     crc_vectors();
@@ -1202,12 +1280,15 @@ int main(int argc, char **argv)
     roaring_containers();
     entropy_profile();
     legacy_wire(base, bad);
-    tiered_wire(bad);
+    tiered_wire(bad, FX_V3);
+    tiered_wire(bad, FX_V4);
+    compact_wire(bad);
     tiered_candidates(base, alt);
     adaptive(bad);
     negative_cache(bad);
-    block_package(base, alt, bad, false);
-    block_package(base, alt, bad, true);
+    block_package(base, alt, bad, FX_V2);
+    block_package(base, alt, bad, FX_V3);
+    block_package(base, alt, bad, FX_V4);
     fidx_reader_close(boundaries(base));
     sliced(alt, FIDX_HASH_FNV_MIX);
     sliced(alt, FIDX_HASH_XXH64);

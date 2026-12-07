@@ -1,7 +1,7 @@
 ---
 id: "0002"
 title: "Compact v3 Page-CRC Layout, Single-Pass Multi-Column Build & 25GB+ Native Benchmark"
-status: proposed
+status: in_progress
 priority: P0
 area: [wire-format, lookup, build, bench, parquet]
 created: 2026-12-07
@@ -148,3 +148,28 @@ AFTER (Compact Page-CRC v3/v4 + Native 25GB+ Harness):
 ## Decision & Verification Log
 
 - **2026-12-07**: Proposed following `0001` completion audit (`ff42855`).
+- **Baseline (`9a5d7de19efd9182ab85dc69d07d07454b1f280b`)**: Three local
+  Parquet files totaled 25,655,787,875 bytes, 14,132,412 rows and 49 row
+  groups. Four columns built separately with XXH64 on one core produced
+  95,953,957 bytes of v2 and 251,242,432 bytes of v3 sidecars. End-to-end
+  build took 21.30 s and 21.61 s, including 3.09 s and 3.61 s inside the C
+  ingest/encode/write calls, respectively. A 24-query index-only smoke
+  test, eight conjunctions per file, took 1,638.8 ms cold / 133.8 ms warm
+  for v2 and 308.4 ms / 9.3 ms for v3, summed across files. Candidates can
+  differ between versions; these timings are not a result-parity check.
+  CTest passed all four seeds (1.74 s), and the CRoaring microbenchmark
+  passed its comparison (3.313 ns division, 0.911 ns reciprocal).
+- **Stage 1**: Shipped as v4 so existing v3 files stay readable. GCC, Zig
+  and Fil-C passed all four DST seeds. The packed fixture exercised one
+  bit flip per byte in all full and tail filter/directory pages; the dense
+  posting fixture exercised every byte of its posting pages. The compact
+  fixture produced identical x86-64 and QEMU AArch64 bytes (SHA-256
+  `ac710d50f2dcf529e5bbef38d98714a9e9a13d0fad07f42f8946321696d60d75`).
+  With the baseline build path and hash, the same real corpus produced
+  200,389,632 bytes in v4, down 20.2% from 251,242,432 bytes in v3.
+  Build was 22.45 s (3.87 s in C) versus 21.61 s (3.61 s in C).
+  The 24-query smoke test was 321.7 ms cold / 8.6 ms warm versus
+  308.4 ms / 9.3 ms in v3. On the synthetic fixture, sidecars fell from
+  20,361,728 to 15,406,080 bytes. The original 5 MiB target is below the
+  14,411,776-byte directory-plus-posting floor for that fixture under the
+  specified layout. The build speed target was also not met.
