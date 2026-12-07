@@ -1,0 +1,23 @@
+# FIDX Format Explorer
+
+Serve the repository with `python3 -m http.server 8000` and open
+`http://localhost:8000/tools/explorer/`. All decoding and tracing happens in
+the browser. The site needs no npm install or build.
+
+One real Parquet source has one sidecar containing its actual indexed
+columns. The native benchmark uses `domain`, `url_uri`, `url_path`, and
+`client_real_ip`. A sidecar stores hashes and candidate row IDs, not the
+original column values. The inspector's column names describe index streams.
+
+The earlier 241.77 MB size-test package included two additional aliases of
+each of those four columns. Those aliases repeated the same data to test
+large-file opening. They are not a production block or additional values.
+Normal real-data examples contain four columns without `_copy` aliases.
+
+The built-in sample uses synthetic keys. Its trace examples demonstrate an
+inline match, a posting list, and a miss. Candidate rows always need the
+original Parquet predicate check.
+
+Run `node tools/explorer/test_parser.mjs` to build a temporary C fixture
+and verify native/JavaScript parity. The fixture and large-file test data
+are testing resources; the browser does not require them at startup.

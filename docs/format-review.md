@@ -1,0 +1,32 @@
+# Format review and explorer corrections
+
+This record follows the review of the explorer's delivered sample files.
+The 241,767,424-byte sample used FIDX v3 members with artificial duplicate
+column aliases. A normal first-source sidecar from the native replay has
+four v5 columns and occupies 64,209,020 bytes.
+
+| Concern | Observed cause | Resolution |
+| --- | --- | --- |
+| Copy columns | The size-test fixture repeated four streams under two additional aliases each | Replaced the delivered file with the normal four-column source and supplied one sidecar per real source |
+| FIDB envelope | A file catalog locates columns and the embedded page map | Make its file-level role explicit in the inspector |
+| Shared header | The old package embeds complete column files, repeating source identity and row counts per column | Add a shared block metadata layout while retaining old readers |
+| Bloom padding | v3 has 28 zero bytes per filter; v5 retains page-tail reservations | Store new filters contiguously as 32-byte records |
+| Bucket padding | v3 has 28 zero bytes per bucket; v5 retains page-tail reservations | Store new buckets contiguously as 96-byte records |
+| Ranks | Tiered Bloom filters test membership; direct bucket references locate postings | Explain direct addressing and expose the rank checkpoints used by legacy occupancy |
+| Row IDs | Posting deltas accumulate within a list whose IDs remain relative to its row group | Display encoded deltas, reconstructed IDs, and the row-group origin separately |
+
+The real first-source v5 sidecar contains 4,105,504 active Bloom bytes in
+4,139,968 stored bytes, and 25,964,544 active bucket bytes in 26,379,840 stored
+bytes. Its remaining filter/bucket reservations total 449,760 bytes (0.70%
+of the file). The outdated v3 size-test sample amplified both this earlier
+layout overhead and the repeated columns.
+
+Verification and the revisions for each correction are recorded below as
+their patches are completed.
+
+## Copy-column correction
+
+The replacement files are byte-identical to the three native replay sidecars
+from feedback 0003. Each contains exactly the four real indexed columns and
+its own source's page map. The original size-test fixture remains outside the
+workspace outputs for historical benchmark evidence.
