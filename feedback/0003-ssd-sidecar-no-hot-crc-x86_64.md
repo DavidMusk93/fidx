@@ -1,7 +1,7 @@
 ---
 id: "0003"
 title: "SSD-Isolated Single-File Sidecar with Embedded Page Map, Zero Hot-Path CRC & x86_64-Only SIMD"
-status: in_progress
+status: done
 priority: P0
 area: [wire-format, lookup, io, parquet, bench]
 created: 2026-12-07
@@ -232,7 +232,8 @@ STORAGE TOPOLOGY (SSD-Cached Index, Cold HDD Parquet):
   the scan. All cold and warm arms returned the same ordered rows and
   all three exact `result_digest` values recorded in `0002`.
 
-- **Stage 3**: Each sample opened a single Parquet source for one query.
+- **Stage 3 (`c2bac093a5d79937f825f3fadce9298da1445bee`)**:
+  Each sample opened a single Parquet source for one query.
   The timer includes source open, the EOF footer identity, metadata
   decoding, FIDB and column reader open, map access, lookup, and exact
   Parquet recheck. It excludes loading the workload and oracle, eviction
@@ -312,3 +313,7 @@ STORAGE TOPOLOGY (SSD-Cached Index, Cold HDD Parquet):
   | 3 | 6 | 1 | `ae9ac15f1c4aacc5c6c63d49548c2e5a3ef0689827d92f56521a4cc0fcd7a833` |
   | 3 | 12 | 10 | `8e2d939fe2fd812b5110f182aea45d966c927a83c3d3c34f45f3611bde8e4263` |
   | 3 | 13 | 1 | `72232cd3a16bc832a189fe17a15b9eb7eda28984435da45c3f48103b4db9f302` |
+
+  The four GCC DST seeds and mixed nullable fixture passed. The CLI
+  rejected invalid ordinals; GCC covered all 59 changed executable
+  benchmark lines.
