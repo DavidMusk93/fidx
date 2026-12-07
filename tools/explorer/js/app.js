@@ -1,504 +1,304 @@
-import {BlobSource, field, frameAt, openFile, openMember, readLegacy, readMap, readMapChunk, readPostingPage, readTier, verifyTrailer} from './parser.js';
-import {popcounts, range} from './decode.js';
-import {inline} from './tracer.js';
-import {HexView, copyText, el, json, offset} from './hexview.js';
-import {createTracePanel} from './trace-panel.js';
+import { FidxFileView, SECTION_META, u16, u32, decodePostingFrame } from "./core.js";
+import { DEMO_NAME, demoBytes } from "./demo.js";
 
 const $ = id => document.getElementById(id);
-const hexView = new HexView($('hex'));
-const sectionNames = {
-  envelope: 'Block catalog', header: 'Column metadata', group: 'Group descriptor',
-  filter: 'Tier 0 · Bloom', directory: 'Tier 1 · Buckets', postings: 'Tier 2 · Posting pages',
-  legacy: 'Legacy occupancy & postings', map: 'PAGE_MAP',
-};
-const number = n => n.toLocaleString('en-US');
-const byteLabel = n => n >= 1e6 ? `${(n / 1e6).toFixed(2)} MB` : n >= 1e3 ? `${(n / 1e3).toFixed(2)} KB` : `${n} B`;
-const percent = n => `${(100 * n).toFixed(n < .01 ? 3 : 1)}%`;
-let current, epoch = 0, inspection = 0, displayed, selectedToken;
-const tracePanel = createTracePanel($('trace-panel'), {
-  bloomGrid,
-  async onInspect(column, section, record, group) {
-    const state = current;
-    $('column').value = column;
-    $('group').value = group;
-    await selectColumn(column, section);
-    if (state !== current) return;
-    await choose(section, record);
-    $('inspector-title').scrollIntoView({block: 'start'});
-  },
-});
+let state = { meta: null, hexBytes: new Uint8Array(0), hexBase: 0 };
 
-function status(message, error = false) {
-  $('status').textContent = message;
-  $('status').classList.toggle('error', error);
+function fmtBytes(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
-function option(value, label) {
-  const node = el('option', label);
-  node.value = value;
-  return node;
+function renderHex(bytes, baseOff, hiStart = -1, hiEnd = -1) {
+  state.hexBytes = bytes;
+  state.hexBase = baseOff;
+  const maxShow = Math.min(bytes.length, 1024);
+  $("hex-range").textContent = `Bytes ${baseOff}..${baseOff + maxShow}${bytes.length > maxShow ? ` (showing first ${maxShow} of ${bytes.length})` : ""}`;
+  let html = "";
+  for (let i = 0; i < maxShow; i += 16) {
+    html += `<span class="hx-off">${(baseOff + i).toString(16).padStart(8, "0")}</span>`;
+    let asc = "";
+    for (let j = 0; j < 16; j++) {
+      if (i + j < maxShow) {
+        const b = bytes[i + j];
+        const hi = (i + j >= hiStart && i + j < hiEnd) ? " hi" : "";
+        html += `<span class="hx-b${hi}">${b.toString(16).padStart(2, "0")}</span> `;
+        asc += (b >= 32 && b < 127) ? String.fromCharCode(b).replace(/&/g, "&amp;").replace(/</g, "&lt;") : ".";
+      } else {
+        html += "   ";
+      }
+    }
+    html += `<span class="hx-asc">${asc}</span>\n`;
+  }
+  $("hex-view").innerHTML = html;
 }
 
-function sections(select, values) {
-  select.replaceChildren(...values.map(([key, name]) => option(key, name)));
-}
-
-const mapSlot = (map, member) => map?.names?.indexOf(member.name) ?? -1;
-const extent = fields => {
-  const start = Math.min(...fields.map(f => f.start));
-  return range(start, Math.max(...fields.map(f => f.start + f.size)) - start);
-};
-
-function syncToken(node, location) {
-  node.addEventListener('mouseenter', () => hexView.highlight(location));
-  node.addEventListener('mouseleave', () => hexView.highlight(null));
-  node.addEventListener('focus', () => hexView.highlight(location));
-  node.addEventListener('blur', () => hexView.highlight(null));
-  node.addEventListener('click', () => {
-    if (selectedToken) selectedToken.dataset.active = 'false';
-    node.dataset.active = 'true';
-    selectedToken = node;
-    hexView.highlight(location, true);
+function bindHighlights(container) {
+  container.querySelectorAll("[data-hi]").forEach(el => {
+    el.addEventListener("mouseenter", () => {
+      const [s, e] = el.dataset.hi.split(":").map(Number);
+      renderHex(state.hexBytes, state.hexBase, s, e);
+    });
+    el.addEventListener("mouseleave", () => renderHex(state.hexBytes, state.hexBase));
   });
 }
 
-function fieldRows(fields) {
-  const table = el('div');
-  for (const f of fields) {
-    const row = el('button', undefined, 'field');
-    row.type = 'button';
-    row.append(el('span', f.label), el('samp', String(f.value)), el('span', offset(f.start), 'offset'));
-    syncToken(row, f);
-    table.append(row);
-  }
-  return table;
-}
-
-export function bloomGrid(record) {
-  const body = el('div', undefined, 'visual');
-  const lanes = record.lanes.map(v => popcounts[v & 255] + popcounts[(v >>> 8) & 255] + popcounts[(v >>> 16) & 255] + popcounts[v >>> 24]);
-  const fill = lanes.reduce((a, b) => a + b, 0);
-  const fpr = lanes.reduce((product, n) => product * (n / 32), 1);
-  body.append(el('p', `${fill}/256 bits set (${percent(fill / 256)}) · estimated FPR ${percent(fpr)}`, 'subtle'));
-  body.append(el('p', 'Bloom lanes only test membership. Bucket slots store posting references directly, so lookup needs no Bloom rank or popcount.', 'subtle'));
-  const grid = el('div', undefined, 'bit-grid');
-  for (let lane = 0; lane < 8; ++lane) {
-    const line = el('div', undefined, 'bit-row');
-    line.append(el('span', `L${lane}`));
-    for (let bit = 0; bit < 32; ++bit) {
-      const on = (record.lanes[lane] >>> bit) & 1;
-      const cell = el('span', on ? '1' : '·', `bit${on ? ' on' : ''}${record.bits?.[lane] === bit ? ' probe' : ''}`);
-      cell.title = `Lane ${lane}, bit ${bit}: ${on}`;
-      line.append(cell);
-    }
-    grid.append(line);
-  }
-  body.append(grid);
-  return body;
-}
-
-function bucketGrid(record) {
-  const body = el('div', undefined, 'visual');
-  body.append(el('p', 'Each of the 16 slots stores its fingerprint and direct posting reference. A zero reference marks unused hash-table capacity.', 'subtle'));
-  const grid = el('div', undefined, 'bucket');
-  record.slots.forEach((slot, i) => {
-    const node = el('button', undefined, 'token');
-    const kind = !slot.ref ? 'EMPTY' : inline(slot.ref) ? 'INLINE K=1' : 'POSTING';
-    node.append(el('span', `${i} · ${slot.fingerprint.toString(16).padStart(4, '0')}`, 'code'),
-      el('span', kind, `badge${inline(slot.ref) ? ' inline' : ''}`));
-    syncToken(node, range(record.start + 32 + i * 4, 4));
-    if (slot.ref && !inline(slot.ref)) {
-      const link = el('button', `Page ${Math.floor(slot.ref / 4096)} ↗`, 'jump');
-      link.addEventListener('click', () => choose('postings', Math.floor(slot.ref / 4096)));
-      const wrapper = el('div');
-      wrapper.append(node, link);
-      grid.append(wrapper);
-    } else grid.append(node);
-  });
-  body.append(grid);
-  return body;
-}
-
-function frameFields(frame) {
-  const {start, size} = frame;
-  return [field('Rows remaining', frame.remaining, start, 4), field('Last RG row', frame.last, start + 4, 4),
-    field('Preceding RG row (delta base)', frame.base, start + 8, 4), field('Next reference', offset(frame.next), start + 12, 4),
-    field(frame.codec, `${frame.rows.length} rows${frame.width ? ` · ${frame.width} bits/delta` : ''}`, start + 16, size - 16)];
-}
-
-function postingVisual(frames, group) {
-  const body = el('div');
-  body.append(el('p', `Group ${group.ordinal} row IDs start at 0 and range through ${group.rows - 1}. Each posting list starts with base 0; later frames continue from the preceding matching row in this group.`, 'subtle'));
-  for (const frame of frames) {
-    const row = el('details', undefined, 'visual');
-    row.open = frames.length <= 3;
-    row.append(el('summary', `${frame.codec} · RG rows ${frame.rows[0]}–${frame.last} · ${offset(frame.start)}`),
-      fieldRows(frameFields(frame)),
-      el('p', `Encoded deltas: ${frame.deltas.join(', ')}`, 'rows'),
-      el('p', `Base ${frame.base} + first delta ${frame.deltas[0]} = RG row ${frame.rows[0]}`, 'code'),
-      el('p', `Reconstructed RG rows: ${frame.rows.join(', ')}`, 'rows'));
-    body.append(row);
-  }
-  return body;
-}
-
-function mapVisual(chunk, page) {
-  const body = el('div', undefined, 'visual');
-  body.append(el('p', `Parquet leaf ${chunk.ordinal} · ${number(chunk.rows)} rows · ${number(chunk.pages.length)} data pages`));
-  if (chunk.dictionary) body.append(el('p', `Dictionary · ${offset(chunk.dictionary.offset)} · ${byteLabel(chunk.dictionary.size)}`, 'code'));
-  if (page) body.append(el('p', `Data page ${page.index} · rows ${page.first}–${page.first + page.rows - 1} · ${page.dictionary ? 'dictionary encoded' : 'other encoding'}`, 'subtle'));
-  return body;
-}
-
-function legacyVisual(data) {
-  const body = el('div', undefined, 'visual');
-  body.append(el('p', `${data.tag ? 'Roaring' : 'Raw bitmap'} · ${number(data.occupied)} occupied / ${number(data.slots)} slots`));
-  const entries = data.containers.slice(0, 32).map(c =>
-    field(`${c.type} container ${c.high}`, `${c.cardinality} slots`, data.start + 16 + c.start, c.size));
-  if (entries.length) body.append(fieldRows(entries));
-  if (data.containers.length > entries.length) body.append(el('p', `Showing ${entries.length} of ${data.containers.length} containers`, 'subtle'));
-  body.append(el('p', `Exclusive rank checkpoints every 512 slots · ${data.rankTable ? 'stored as u32 values' : 'rebuilt from Roaring once at open'}. Lookup adds a local popcount of at most 511 bits.`, 'subtle'));
-  const ranks = Array.from(data.ranks.slice(0, 32), (value, i) => data.rankTable
-    ? field(`Rank before slot ${i * 512}`, value, data.rankTable.start + i * 4, 4)
-    : el('p', `Rank before slot ${i * 512}: ${value}`, 'code'));
-  if (data.rankTable) body.append(fieldRows(ranks));
-  else body.append(...ranks);
-  if (data.ranks.length > ranks.length) body.append(el('p', `Showing ${ranks.length} of ${data.ranks.length} rank checkpoints`, 'subtle'));
-  return body;
-}
-
-function render({title, fields = [], area, visual, extra}, source) {
-  $('view-title').textContent = title;
-  displayed = {title, fields, ...extra};
-  selectedToken = null;
-  const parts = [];
-  if (visual) parts.push(visual);
-  if (fields.length) parts.push(fieldRows(fields));
-  if (!parts.length) parts.push(el('p', 'This group has no records of this kind.', 'empty'));
-  $('decoded').replaceChildren(...parts);
-  $('decoded').scrollTop = 0;
-  return hexView.show(source, area ?? (fields.length ? extent(fields) : range(0, 0)), extra?.record?.start);
-}
-
-function setLimit(input, length) {
-  input.max = Math.max(0, length - 1);
-  input.value = Math.max(0, Math.min(Number(input.max), Math.floor(input.valueAsNumber || 0)));
-  input.disabled = length === 0;
-  return Number(input.value);
-}
-
-async function inspect() {
-  const state = current, request = ++inspection;
-  if (!state) return;
-  const {file, map} = state;
-  const column = Number($('column').value), name = $('section').value;
+async function openSource(source, name, size) {
   try {
-    const member = await openMember(file, column);
-    if (state !== current || request !== inspection) return;
-    const g = setLimit($('group'), member.groups.length), group = member.groups[g];
-    const ordinal = $('ordinal');
-    $('map-column-label').hidden = name !== 'map';
-    $('ordinal-label').hidden = !['filter', 'directory', 'postings', 'map'].includes(name);
-    $('ordinal-label').firstChild.nodeValue = name === 'map' ? 'Data page' : 'Record / page';
-    let result = {title: sectionNames[name]};
-    if (name === 'envelope') {
-      result = {...result, fields: [...file.fields, ...file.columns[column].fields], area: file.header,
-        visual: el('p', `One block catalog locates every indexed column and the optional Parquet page map. ${file.shared ?
-          'FIDX v7 shares source identity and row counts across headerless column payloads. Older FIDB v5 files use the same layout.' :
-          'Legacy FIDB blocks contain complete standalone FIDX column files.'} The catalog binds the file to one immutable source and its checksum.`)};
-    } else if (name === 'header') {
-      result = {...result, fields: member.fields, area: member.header};
-    } else if (name === 'map') {
-      const slot = Number($('map-column').value);
-      const chunk = await readMapChunk(map, g, slot, mapSlot(map, member) === slot ? group?.rows : undefined);
-      if (state !== current || request !== inspection) return;
-      const page = chunk.pages[setLimit(ordinal, chunk.pages.length)];
-      const fields = [...map.fields, ...chunk.fields];
-      if (page) {
-        const at = page.record.start;
-        fields.push(field('Data offset', page.offset, at, 8), field('Compressed bytes', page.size, at + 8, 4),
-          field('First row', page.first, at + 12, 4), field('Row count', page.rows, at + 16, 4),
-          field('Dictionary encoding', page.dictionary, at + 20, 4));
-      }
-      result = {...result, fields, area: file.map, visual: mapVisual(chunk, page), extra: {chunk: {...chunk, pages: undefined}, page}};
-    } else if (group && name === 'group') {
-      const {start} = group.descriptor;
-      const fields = [field(member.shared ? 'Parquet rows (shared)' : 'Parquet rows', group.rows, group.rowDescriptor?.start ?? start, 4)];
-      const layout = member.shared ? start : start + 4;
-      if (member.tiered) fields.push(field('Buckets', group.buckets, layout, 4),
-        field('Posting pages', group.pages, layout + 4, 4), field('Bloom blocks', group.filters, layout + 8, 4));
-      else fields.push(field('Group bytes (LEB128)', group.legacy.size, group.delta.start, group.delta.size));
-      result = {...result, fields, area: member.shared ? file.header : member.header,
-        visual: el('p', group.rows
-          ? `Group ${g} row IDs start at 0. Its row count defines the local range 0–${group.rows - 1}; posting deltas never carry over from another group.`
-          : `Group ${g} is empty and has no row IDs.`, 'subtle')};
-    } else if (group && name === 'legacy') {
-      const legacy = await readLegacy(member, group);
-      if (legacy) result = {...result, fields: legacy.fields, area: group.legacy, visual: legacyVisual(legacy),
-        extra: {ranks: Array.from(legacy.ranks), rankTable: legacy.rankTable}};
-    } else if (group && (name === 'filter' || name === 'directory')) {
-      const count = name === 'filter' ? group.filters : group.buckets;
-      const i = setLimit(ordinal, count);
-      if (count) {
-        const record = await readTier(member, group, name, i);
-        const {start} = record;
-        const fields = record.lanes ? record.lanes.map((value, j) => field(`Lane ${j}`, offset(value), start + j * 4, 4))
-          : record.slots.flatMap((slot, j) => [field(`Slot ${j} fingerprint`, `0x${slot.fingerprint.toString(16).padStart(4, '0')}`, start + j * 2, 2),
-            field(`Slot ${j} reference`, inline(slot.ref) ? `Inline row ${slot.ref & 0x7fffffff}` : offset(slot.ref), start + 32 + j * 4, 4)]);
-        const payload = record.lanes ? 32 : 96;
-        const unitEnd = record.unit.start + record.unit.size;
-        if (!record.dense) {
-          fields.push(field(member.version >= 5 ? 'Reserved trailer' : 'Unit CRC32C', '4 bytes', unitEnd - 4, 4));
-          const capacity = member.version === 3 ? 1 : name === 'filter' ? 127 : 42;
-          const records = Math.min(capacity, count - Math.floor(i / capacity) * capacity);
-          const padding = record.unit.size - 4 - records * payload;
-          if (padding) fields.push(field('Zero padding', `${padding} bytes`, unitEnd - 4 - padding, padding));
-        }
-        result = {...result, title: `${sectionNames[name]} ${i}`, fields, area: record.unit,
-          visual: record.lanes ? bloomGrid(record) : bucketGrid(record), extra: {record}};
-      }
-    } else if (group && name === 'postings') {
-      const i = setLimit(ordinal, group.pages);
-      if (group.pages) {
-        const page = await readPostingPage(member, group, i), frames = [];
-        let at = 4;
-        while (at < page.used) {
-          const frame = frameAt(page, group, at);
-          frames.push(frame);
-          at = frame.end;
-        }
-        const fields = [field('Page bytes used', page.used, page.start, 4),
-          field('Zero padding', `${4092 - page.used} bytes`, page.start + page.used, 4092 - page.used),
-          field(member.version >= 5 ? 'Reserved trailer' : 'Unit CRC32C', '4 bytes', page.start + 4092, 4)];
-        result = {...result, title: `Tier 2 · Posting page ${i}`, fields, area: range(page.start, 4096),
-          visual: postingVisual(frames, group), extra: {frames, rowSpace: {origin: 0, count: group.rows}}};
-      }
-    }
-    if (state !== current || request !== inspection) return;
-    await render(result, file.source);
-  } catch (error) {
-    if (state === current && request === inspection) render({title: 'Cannot inspect section', visual: el('p', error.message, 'empty')}, file.source);
-  }
-}
+    $("status-msg").textContent = "";
+    const view = new FidxFileView(source, name, size);
+    const meta = await view.parse();
+    state.meta = meta;
 
-function choose(name, record = 0) {
-  if (!Array.from($('section').options).some(o => o.value === name)) return;
-  $('section').value = name;
-  $('ordinal').value = record;
-  return inspect();
-}
+    $("empty-state").hidden = true;
+    $("workspace").hidden = false;
+    $("btn-verify").hidden = false;
+    $("file-title").textContent = `${meta.name} (${fmtBytes(meta.size)})`;
+    $("verify-pill").className = "pill pill-muted";
+    $("verify-pill").textContent = `Unverified · Trailer 0x${meta.expectedCrc.toString(16).padStart(8, "0")}`;
 
-async function selectColumn(index, preferred) {
-  const state = current;
-  if (!state) return;
-  const request = ++inspection;
-  const {file, map} = state;
-  try {
-    const member = await openMember(file, index);
-    if (state !== current || request !== inspection) return;
-    const list = [...(file.block ? ['envelope'] : []), 'header', 'group',
-      ...(member.tiered ? ['filter', 'directory', 'postings'] : ['legacy']), ...(map ? ['map'] : [])];
-    sections($('section'), list.map(key => [key, sectionNames[key]]));
-    const slot = mapSlot(map, member);
-    if (slot >= 0) $('map-column').value = slot;
-    return choose(list.includes(preferred) ? preferred : 'header');
-  } catch (error) {
-    if (state === current && request === inspection) render({title: 'Cannot open column', visual: el('p', error.message, 'empty')}, file.source);
-  }
-}
+    const totalRows = meta.rows.reduce((a, b) => a + b, 0);
+    const kpis = [
+      ["Format", `FIDX v${meta.version}`],
+      ["File Size", fmtBytes(meta.size)],
+      ["Columns", meta.colCount],
+      ["Row Groups", `${meta.groupCount} (${totalRows.toLocaleString()} rows)`],
+      ["Sections", meta.secCount],
+      ["Source Identity", meta.sourceId.slice(0, 16) + "…"],
+    ];
+    $("kpi-grid").innerHTML = kpis.map(([l, v]) =>
+      `<div class="kpi"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div></div>`
+    ).join("");
 
-function summary(state) {
-  const {file, map} = state;
-  const meta = [
-    ['Container', `${file.magic} v${file.version}`], ['File bytes', `${number(file.source.size)} B`],
-    ['Columns', number(file.columns.length)], ['Whole-file checksum', file.sealed ? 'CRC32C available' : 'No trailer'],
-  ];
-  $('summary').replaceChildren(...meta.map(([label, value]) => {
-    const div = el('div');
-    div.append(el('dt', label), el('dd', value));
-    return div;
-  }));
-  renderSpace(state, file.columns.map(entry => entry.member));
-}
-
-async function detailSpace(state) {
-  const {file} = state;
-  const members = [];
-  // A small batch avoids a separate browser IO round trip for every column.
-  for (let start = 0; start < file.columns.length; start += 8) {
-    members.push(...await Promise.all(file.columns.slice(start, start + 8)
-      .map((_, i) => openMember(file, start + i).catch(() => null))));
-    if (state !== current) return;
-  }
-  renderSpace(state, members);
-}
-
-function renderSpace(state, members) {
-  const {file, map} = state, sections = [];
-  if (file.header) sections.push({label: 'Envelope', bytes: file.header.size, color: 'header', key: 'envelope', index: 0});
-  for (const [index, entry] of file.columns.entries()) {
-    const member = members[index];
-    if (entry.padding?.size) sections.push({label: 'Alignment', bytes: entry.padding.size, color: 'header', key: 'envelope', index});
-    if (!member) {
-      sections.push({label: entry.name, bytes: entry.size, color: 'legacy', key: 'header', index});
-      continue;
-    }
-    for (const [color, key, type] of [['header', 'header', 'Header'], ['directory', 'directory', 'Tier 1'],
-      ['postings', 'postings', 'Tier 2'], ['filter', 'filter', 'Tier 0'], ['legacy', 'legacy', 'Legacy groups']]) {
-      if (member.totals[color]) sections.push({label: `${entry.name} · ${type}`, bytes: member.totals[color], color, key, index});
-    }
-  }
-  if (file.map) sections.push({label: map ? 'PAGE_MAP' : 'PAGE_MAP · opaque', bytes: file.map.size, color: 'map', key: map ? 'map' : 'envelope', index: 0});
-  if (file.sealed) sections.push({label: 'CRC32C trailer', bytes: 4, color: 'header', key: null, index: 0});
-  function select(segment) {
-    if (segment.key) {
-      $('column').value = segment.index;
-      selectColumn(segment.index, segment.key);
-    } else {
-      ++inspection;
-      render({title: 'CRC32C trailer', fields: [field('Stored CRC32C', '4 bytes', file.source.size - 4, 4)]}, file.source);
-    }
-  }
-  $('space').replaceChildren(...sections.map(segment => {
-    const button = el('button');
-    button.style.setProperty('--swatch', `var(--${segment.color})`);
-    button.style.flex = `${segment.bytes} 0 0px`;
-    button.title = `${segment.label} · ${number(segment.bytes)} bytes`;
-    button.setAttribute('aria-label', button.title);
-    button.onclick = () => select(segment);
-    button.tabIndex = -1;
-    return button;
-  }));
-  $('legend').replaceChildren(...sections.map(segment => {
-    const button = el('button');
-    const swatch = el('span', undefined, 'swatch');
-    swatch.style.setProperty('--swatch', `var(--${segment.color})`);
-    button.append(swatch, document.createTextNode(`${segment.label} ${byteLabel(segment.bytes)} (${percent(segment.bytes / file.source.size)})`));
-    button.onclick = () => select(segment);
-    return button;
-  }));
-  $('space').dataset.detailed = String(members.every(Boolean));
-}
-
-async function load(blob, demo = false, started = performance.now()) {
-  const own = ++epoch;
-  ++inspection;
-  current?.verification?.abort();
-  tracePanel.clear();
-  current = null;
-  $('workspace').hidden = true;
-  delete $('workspace').dataset.paintedMs;
-  status(`Opening ${blob.name}…`);
-  try {
-    const source = new BlobSource(blob);
-    const file = await openFile(source);
-    let map, note = '';
-    try { map = await readMap(file); } catch (error) { note = ` · ${error.message}`; }
-    if (own !== epoch) return;
-    const state = {file, map, demo};
-    current = state;
-    sections($('column'), file.columns.map((entry, i) => [i, entry.name]));
-    sections($('map-column'), Array.from({length: map?.columns ?? 0}, (_, i) => [i, `${i} · ${map.names?.[i] ?? 'unnamed slot'}`]));
-    $('group').value = 0;
-    $('verify').disabled = !file.sealed;
-    $('verify').textContent = 'Verify trailer CRC32C';
-    $('verification').textContent = file.sealed ? 'Whole-file checksum has not been verified.' : 'Legacy checksums are verified as their sections are read.';
-    $('workspace').hidden = false;
-    summary(state);
-    await selectColumn(0, file.block ? 'envelope' : 'header');
-    if (own !== epoch) return;
-    summary(state);
-    const elapsed = performance.now() - started;
-    $('workspace').dataset.openMs = elapsed.toFixed(2);
-    $('workspace').dataset.openBytes = String(source.bytesRead);
-    status(`${blob.name} · opened ${file.magic} v${file.version} in ${elapsed.toFixed(1)} ms · ${number(source.bytesRead)} bytes read${note}`);
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (state === current) {
-        $('workspace').dataset.paintedMs = (performance.now() - started).toFixed(2);
-        detailSpace(state);
-        tracePanel.setFile(state);
-      }
+    // Dynamic Section Map
+    const segs = [
+      { label: "HDR", color: "#6366f1", size: 64 + meta.secCount * 24, view: "header" },
+      ...meta.sections.map(s => ({
+        label: s.meta.name, color: s.meta.color, size: s.size,
+        view: s.type === 2 ? "columns" : s.type === 3 ? "filter" : s.type === 4 ? "bucket" : s.type === 5 ? "posting" : s.type === 6 ? "pagemap" : "header",
+      })),
+      { label: "CRC", color: "#64748b", size: 4, view: "header" },
+    ];
+    $("section-map").innerHTML = segs.map(s => {
+      const pct = Math.max(0.6, (s.size / meta.size) * 100);
+      return `<div class="sec-seg" style="width:${pct}%;background:${s.color}" data-jump="${s.view}" title="${s.label}: ${fmtBytes(s.size)} (${((s.size / meta.size) * 100).toFixed(1)}%)">${pct > 6 ? s.label : ""}</div>`;
+    }).join("");
+    $("section-legend").innerHTML = segs.map(s =>
+      `<span class="leg-item" data-jump="${s.view}"><span class="leg-dot" style="background:${s.color}"></span>${s.label} · ${fmtBytes(s.size)} (${((s.size / meta.size) * 100).toFixed(1)}%)</span>`
+    ).join("");
+    document.querySelectorAll("[data-jump]").forEach(el => el.addEventListener("click", () => {
+      $("nav-view").value = el.dataset.jump;
+      renderInspector();
     }));
-  } catch (error) {
-    if (own === epoch) status(error.message, true);
+
+    // Populate selectors
+    const colOpts = meta.columns.map(c => `<option value="${c.index}">${c.name} (${c.pipelineText})</option>`).join("");
+    const grpOpts = meta.rows.map((r, g) => `<option value="${g}">Group ${g} (${r.toLocaleString()} rows)</option>`).join("");
+    $("trace-col").innerHTML = colOpts;
+    $("trace-group").innerHTML = grpOpts;
+    $("nav-col").innerHTML = colOpts;
+    $("nav-group").innerHTML = grpOpts;
+
+    // Default demo trace key
+    if (meta.columns[0]?.name === "o_orderkey") {
+      $("trace-key").value = "42";
+      runTrace();
+    } else {
+      $("trace-out").innerHTML = `<div class="step-card"><div class="step-title">Ready</div><div class="step-sub">Enter a key above to trace Tier 0 → Tier 1 → Tier 2.</div></div>`;
+    }
+    $("nav-view").value = "header";
+    await renderInspector();
+  } catch (err) {
+    $("status-msg").textContent = `Error: ${err.message}`;
   }
 }
 
-$('verify').addEventListener('click', async () => {
-  const state = current;
-  if (!state?.file.sealed) return;
-  if (state.verification) return state.verification.abort();
-  const controller = new AbortController();
-  state.verification = controller;
-  $('verify').textContent = 'Cancel verification';
-  try {
-    const result = await verifyTrailer(state.file, fraction => {
-      if (state === current) $('verification').textContent = `Checking CRC32C… ${Math.floor(100 * fraction)}%`;
-    }, controller.signal);
-    if (state === current) $('verification').textContent = result.valid
-      ? `CRC32C matches (${offset(result.expected)}).`
-      : `CRC32C mismatch: expected ${offset(result.expected)}, got ${offset(result.actual)}.`;
-  } catch (error) {
-    if (state === current) $('verification').textContent = error.name === 'AbortError' ? 'Verification cancelled.' : error.message;
-  } finally {
-    if (state === current) {
-      state.verification = null;
-      $('verify').textContent = 'Verify trailer CRC32C';
+async function renderInspector() {
+  const meta = state.meta;
+  if (!meta) return;
+  const view = $("nav-view").value;
+  const needsCol = view === "filter" || view === "bucket" || view === "posting";
+  const needsOrd = view === "filter" || view === "bucket";
+  $("nav-col").hidden = !needsCol;
+  $("nav-group").hidden = !needsCol;
+  $("nav-ord").hidden = !needsOrd;
+
+  const colIdx = Number($("nav-col").value || 0);
+  const grpIdx = Number($("nav-group").value || 0);
+  const ord = Math.max(0, Number($("nav-ord").value || 0));
+  const pane = $("decoded-pane");
+
+  if (view === "header") {
+    $("inspect-heading").textContent = "Header (64B) & Dynamic Section Directory";
+    const hdrBytes = await meta.view.read(0, 64 + meta.secCount * 24);
+    renderHex(hdrBytes, 0);
+    const fields = [
+      ["Magic", meta.magic, "0:4"],
+      ["Version", meta.version, "4:8"],
+      ["Flags", meta.flags, "8:12"],
+      ["Section Count", meta.secCount, "12:16"],
+      ["Source Identity (EOF SHA-256)", meta.sourceId, "16:48"],
+      ["Body Size (excl. 4B CRC32C)", `${meta.bodySize.toLocaleString()} B`, "48:56"],
+      ["Row Groups (G)", meta.groupCount, "56:60"],
+      ["Columns (C)", meta.colCount, "60:64"],
+    ];
+    let html = `<table class="kv-table"><thead><tr><th>Header Field</th><th>Value</th></tr></thead><tbody>`;
+    for (const [k, v, hi] of fields) html += `<tr class="kv-row" data-hi="${hi}"><td>${k}</td><td class="mono">${v}</td></tr>`;
+    html += `</tbody></table><table class="kv-table"><thead><tr><th>Section</th><th>Type</th><th>Offset</th><th>Size</th></tr></thead><tbody>`;
+    for (const s of meta.sections) {
+      const sOff = 64 + s.index * 24;
+      html += `<tr class="kv-row" data-hi="${sOff}:${sOff + 24}"><td><span class="leg-dot" style="display:inline-block;background:${s.meta.color};margin-right:6px"></span>${s.meta.name}</td><td class="mono">${s.type}</td><td class="mono">0x${s.offset.toString(16)}</td><td class="mono">${fmtBytes(s.size)}</td></tr>`;
     }
+    html += `</tbody></table>`;
+    pane.innerHTML = html;
+    bindHighlights(pane);
+    return;
   }
-});
-$('copy-json').onclick = async () => {
-  try {
-    await copyText(json(displayed));
-    $('copy-json').textContent = 'Copied';
-  } catch (error) {
-    $('copy-json').textContent = error.message;
+
+  if (view === "columns") {
+    $("inspect-heading").textContent = "Columns Catalog (Section 2)";
+    const sec = meta.byType.get(2);
+    const bytes = await meta.view.read(sec.offset, Math.min(sec.size, 1024));
+    renderHex(bytes, sec.offset);
+    let html = `<table class="kv-table"><thead><tr><th>Column</th><th>Pipeline</th><th>Seed</th><th>Filters</th><th>Buckets</th><th>Postings</th></tr></thead><tbody>`;
+    for (const c of meta.columns) {
+      html += `<tr><td class="mono"><b>${c.name}</b></td><td class="mono">${c.pipelineText}</td><td class="mono">${c.seed}</td><td class="mono">${fmtBytes(c.colFilters)}</td><td class="mono">${fmtBytes(c.colBuckets)}</td><td class="mono">${fmtBytes(c.colPostBytes)}</td></tr>`;
+    }
+    html += `</tbody></table>`;
+    pane.innerHTML = html;
+    return;
   }
-  setTimeout(() => $('copy-json').textContent = 'Copy decoded JSON', 1500);
-};
-$('column').onchange = () => selectColumn(Number($('column').value), $('section').value);
-$('section').onchange = () => choose($('section').value);
-$('group').onchange = () => choose($('section').value);
-$('ordinal').onchange = inspect;
-$('map-column').onchange = () => choose('map');
-$('file').onchange = event => {
-  const file = event.target.files[0];
-  if (file) load(file);
-  event.target.value = '';
-};
-let drag = 0;
-document.addEventListener('dragenter', event => {
-  if (!event.dataTransfer.types.includes('Files')) return;
-  ++drag;
-  $('drop').classList.add('drag');
-});
-document.addEventListener('dragleave', () => {
-  if (--drag <= 0) {
-    drag = 0;
-    $('drop').classList.remove('drag');
+
+  const col = meta.columns[colIdx];
+  const gv = col.groups[grpIdx];
+
+  if (view === "filter") {
+    $("inspect-heading").textContent = `Tier 0 · Split-Block Bloom #${ord} (${col.name}, Group ${grpIdx})`;
+    if (!gv.filters) { pane.innerHTML = `<p class="muted">No Bloom blocks in this group.</p>`; renderHex(new Uint8Array(0), 0); return; }
+    const idx = Math.min(ord, gv.filters - 1);
+    $("nav-ord").max = gv.filters - 1; $("nav-ord").value = idx;
+    const off = gv.filterOff + idx * 32;
+    const bytes = await meta.view.read(off, 32);
+    renderHex(bytes, off);
+    let setBits = 0;
+    let lanesHtml = "";
+    for (let l = 0; l < 8; l++) {
+      const w = u32(bytes, l * 4);
+      let cells = "";
+      for (let b = 0; b < 32; b++) {
+        const on = ((w >>> b) & 1) === 1;
+        if (on) setBits++;
+        cells += `<div class="bit${on ? " on" : ""}"></div>`;
+      }
+      lanesHtml += `<div class="bloom-lane" data-hi="${l * 4}:${l * 4 + 4}"><div class="bloom-lane-hdr">L${l} · 0x${w.toString(16).padStart(8, "0")}</div><div class="bit-cells">${cells}</div></div>`;
+    }
+    pane.innerHTML = `<div class="muted">Block ${idx} / ${gv.filters - 1} · Fill: <b>${setBits}/256 bits (${((setBits / 256) * 100).toFixed(1)}%)</b> · 1 cache line (32 B)</div><div class="bloom-grid">${lanesHtml}</div>`;
+    bindHighlights(pane);
+    return;
   }
+
+  if (view === "bucket") {
+    $("inspect-heading").textContent = `Tier 1 · 96B AVX2 Bucket #${ord} (${col.name}, Group ${grpIdx})`;
+    if (!gv.buckets) { pane.innerHTML = `<p class="muted">No buckets in this group.</p>`; renderHex(new Uint8Array(0), 0); return; }
+    const idx = Math.min(ord, gv.buckets - 1);
+    $("nav-ord").max = gv.buckets - 1; $("nav-ord").value = idx;
+    const off = gv.bucketOff + idx * 96;
+    const bytes = await meta.view.read(off, 96);
+    renderHex(bytes, off);
+    let boxes = "", used = 0, inl = 0;
+    for (let s = 0; s < 16; s++) {
+      const fp = u16(bytes, s * 2), ref = u32(bytes, 32 + s * 4);
+      let cls = "", tag = `<span class="slot-tag tag-empty">EMPTY</span>`, val = "—";
+      if (ref === 0x7fffffff) { used++; cls = " omit"; tag = `<span class="slot-tag tag-omit">OMIT</span>`; val = ">3% rows"; }
+      else if ((ref & 0x80000000) !== 0) { used++; inl++; cls = " inline"; tag = `<span class="slot-tag tag-inline">INLINE</span>`; val = `row ${(ref & 0x7fffffff) >>> 0}`; }
+      else if (ref !== 0) { used++; cls = " posting"; tag = `<span class="slot-tag tag-post">POST</span>`; val = `off ${ref - 1}`; }
+      boxes += `<div class="slot-box${cls}" data-hi="${32 + s * 4}:${36 + s * 4}">${tag}<div>#${s} fp=0x${fp.toString(16).padStart(4, "0")}</div><div class="muted">${val}</div></div>`;
+    }
+    pane.innerHTML = `<div class="muted">Bucket ${idx} / ${gv.buckets - 1} · Occupancy: <b>${used}/16</b> (${inl} inline K=1) · Probed in 1 AVX2 VPCMPEQW</div><div class="bucket-grid">${boxes}</div>`;
+    bindHighlights(pane);
+    return;
+  }
+
+  if (view === "posting") {
+    $("inspect-heading").textContent = `Tier 2 · Postings (${col.name}, Group ${grpIdx})`;
+    if (!gv.postBytes) { pane.innerHTML = `<p class="muted">No posting bytes in this group (all unique keys are inlined K=1 in Tier 1!).</p>`; renderHex(new Uint8Array(0), 0); return; }
+    const bytes = await meta.view.read(gv.postOff, Math.min(gv.postBytes, 4096));
+    renderHex(bytes, gv.postOff);
+    let html = `<table class="kv-table"><thead><tr><th>Offset</th><th>Encoding</th><th>Rows</th><th>Row Range</th><th>Sample Rows</th></tr></thead><tbody>`;
+    let pos = 0, shown = 0;
+    while (pos + 16 <= bytes.length && shown < 24) {
+      try {
+        const fr = decodePostingFrame(bytes, pos, gv.rows);
+        html += `<tr class="kv-row" data-hi="${pos}:${pos + fr.byteLen}"><td class="mono">${pos}</td><td class="mono">${fr.encoding}${fr.width ? ` (w=${fr.width})` : ""}</td><td class="mono">${fr.take}</td><td class="mono">${fr.rows[0]}..${fr.lastRow}</td><td class="mono">${fr.rows.slice(0, 6).join(", ")}${fr.rows.length > 6 ? "…" : ""}</td></tr>`;
+        pos += fr.byteLen;
+        shown++;
+      } catch { break; }
+    }
+    html += `</tbody></table>`;
+    pane.innerHTML = html;
+    bindHighlights(pane);
+    return;
+  }
+
+  if (view === "pagemap") {
+    $("inspect-heading").textContent = "Embedded Parquet PAGE_MAP (Section 6)";
+    const sec = meta.byType.get(6);
+    if (!sec || !sec.size) { pane.innerHTML = `<p class="muted">No embedded PAGE_MAP section in this file.</p>`; renderHex(new Uint8Array(0), 0); return; }
+    const bytes = await meta.view.read(sec.offset, Math.min(sec.size, 4096));
+    renderHex(bytes, sec.offset);
+    let preview = "";
+    try { preview = new TextDecoder().decode(bytes); } catch { preview = "(binary page map)"; }
+    pane.innerHTML = `<div class="muted">Size: <b>${fmtBytes(sec.size)}</b> at offset <code>0x${sec.offset.toString(16)}</code> (zero-copy mmap open, 0 Parquet scan)</div><pre class="step-card mono" style="overflow:auto;max-height:360px">${preview.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
+  }
+}
+
+async function runTrace() {
+  const meta = state.meta;
+  if (!meta) return;
+  const res = await meta.view.traceLookup(meta, Number($("trace-col").value), Number($("trace-group").value), $("trace-key").value, $("trace-hex").checked);
+  const cards = [];
+  cards.push(`<div class="step-card"><div class="step-title">1 · Pipeline &amp; XXH3-64</div><div class="step-main">${res.hashHex}</div><div class="step-sub">fp16 = 0x${res.fp.toString(16).padStart(4, "0")} · sliced ${res.sliced.length} B</div></div>`);
+  if (res.bloom) {
+    const b = res.bloom;
+    cards.push(`<div class="step-card ${b.hit ? "hit" : "miss"}"><div class="step-title">2 · Tier 0 Bloom (32 B)</div><div class="step-main">${b.hit ? "HIT (8/8 lanes)" : "DEFINITE MISS"}</div><div class="step-sub">Block #${b.blockIdx} @ 0x${b.blockOff.toString(16)} · bits [${b.lanes.map(l => `${l.bit}${l.set ? "✓" : "✗"}`).join(" ")}]</div></div>`);
+  }
+  if (res.bucket) {
+    const bk = res.bucket;
+    cards.push(`<div class="step-card ${bk.foundRef ? "hit" : "miss"}"><div class="step-title">3 · Tier 1 Bucket (96 B)</div><div class="step-main">${res.outcome}</div><div class="step-sub">Home bucket #${bk.homeBucket} · probed ${bk.probed.length} bucket(s)</div></div>`);
+  }
+  cards.push(`<div class="step-card ${res.candidates.length ? "hit" : "miss"}"><div class="step-title">4 · Result (${res.candidates.length} rows)</div><div class="step-main">${res.candidates.length ? res.candidates.slice(0, 12).join(", ") + (res.candidates.length > 12 ? "…" : "") : "0 candidates (Parquet skipped!)"}</div><div class="step-sub">${res.outcome === "INLINE_HIT" ? "Inlined K=1 in Tier 1 — 0 posting bytes read!" : res.postings ? `Decoded ${res.postings.frames.length} posting frame(s)` : "Zero posting I/O"}</div></div>`);
+  $("trace-out").innerHTML = cards.join("");
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  const loadDemo = () => { const b = demoBytes(); openSource(b, DEMO_NAME, b.length); };
+  $("btn-demo").addEventListener("click", loadDemo);
+  $("btn-demo-hero").addEventListener("click", loadDemo);
+  $("file-input").addEventListener("change", e => {
+    const f = e.target.files?.[0];
+    if (f) openSource(f, f.name, f.size);
+  });
+  const dz = $("dropzone");
+  dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("dragover"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+  dz.addEventListener("drop", e => {
+    e.preventDefault(); dz.classList.remove("dragover");
+    const f = e.dataTransfer.files?.[0];
+    if (f) openSource(f, f.name, f.size);
+  });
+  $("btn-verify").addEventListener("click", async () => {
+    if (!state.meta) return;
+    const v = await state.meta.view.verifyCrc(state.meta);
+    $("verify-pill").className = `pill ${v.ok ? "pill-ok" : "pill-err"}`;
+    $("verify-pill").textContent = v.ok
+      ? `CRC32C Valid · 0x${v.computed.toString(16).padStart(8, "0")}`
+      : `CRC32C Mismatch (got 0x${v.computed.toString(16)})`;
+  });
+  $("btn-theme").addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
+  });
+  $("trace-form").addEventListener("submit", e => { e.preventDefault(); runTrace(); });
+  ["nav-view", "nav-col", "nav-group", "nav-ord"].forEach(id => $(id).addEventListener("change", renderInspector));
 });
-document.addEventListener('dragover', event => {
-  if (event.dataTransfer.types.includes('Files')) event.preventDefault();
-});
-document.addEventListener('drop', event => {
-  if (!event.dataTransfer.files.length) return;
-  event.preventDefault();
-  drag = 0;
-  $('drop').classList.remove('drag');
-  load(event.dataTransfer.files[0]);
-});
-$('demo').onclick = async () => {
-  const started = performance.now();
-  const before = epoch;
-  try {
-    const {demoFile} = await import('./demo.js');
-    if (before === epoch) load(demoFile(), true, started);
-  } catch (error) { status(error.message, true); }
-};
-try { $('theme').value = localStorage.getItem('fidx-theme') ?? 'auto'; } catch { /* browser may deny storage */ }
-document.documentElement.dataset.theme = $('theme').value;
-$('theme').onchange = event => {
-  document.documentElement.dataset.theme = event.target.value;
-  try { localStorage.setItem('fidx-theme', event.target.value); } catch { /* theme still applies */ }
-};

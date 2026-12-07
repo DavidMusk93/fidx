@@ -1,58 +1,112 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Inspect the FIDX sidecar format and trace an index lookup, entirely in your browser.">
-  <title>FIDX · Format Explorer</title>
+  <title>FIDX Format Explorer</title>
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./js/app.js"></script>
 </head>
 <body>
-  <header class="mast">
-    <div class="wrap mast-inner">
-      <a class="brand" href="./"><span class="mark" aria-hidden="true">▦</span> FIDX <span>FORMAT EXPLORER</span></a>
-      <nav aria-label="Resources"><a href="../../docs/format.md">Wire format</a><label for="theme" class="sr">Color theme</label><select id="theme"><option value="auto">System theme</option><option value="light">Light</option><option value="dark">Dark</option></select></nav>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">FIDX</span>
+        <span class="brand-title">Format Explorer</span>
+        <span class="brand-ver">v1 · Dynamic Struct</span>
+      </div>
+      <div class="topbar-actions">
+        <label class="btn btn-primary" for="file-input">Open .fidx</label>
+        <input id="file-input" type="file" accept=".fidx,application/octet-stream" hidden>
+        <button id="btn-demo" class="btn btn-ghost" type="button">Load TPC-H Demo</button>
+        <button id="btn-verify" class="btn btn-ghost" type="button" hidden>Verify CRC32C</button>
+        <button id="btn-theme" class="btn btn-icon" type="button" title="Toggle theme">◐</button>
+      </div>
     </div>
   </header>
-  <main class="wrap">
-    <section class="intro">
-      <p class="eyebrow">BINARY INDEX INSPECTOR <span> / </span> FIDX v1–v7</p>
-      <h1>Format Explorer<span>.</span></h1>
-      <p>Open a sidecar, see where its bytes go, and inspect what each lookup touches.</p>
-      <div class="load" id="drop">
-        <input type="file" id="file" accept=".fidx,application/octet-stream" aria-label="Open local FIDX file">
-        <label class="button primary" for="file">Open .fidx file</label>
-        <button id="demo" type="button">Load demo</button>
-        <span>or drop a file here <b>·</b> Reads stay in this browser</span>
+
+  <main class="container">
+    <section id="empty-state" class="hero">
+      <div class="hero-card" id="dropzone">
+        <div class="hero-icon">◈</div>
+        <h1>Inspect FIDX Internals</h1>
+        <p>Drop any standalone <code>.fidx</code> sidecar here to explore its dynamic section directory, 32B Split-Block Bloom filters, 96B AVX2 fingerprint buckets, BP128/StreamVByte postings, and live lookup traces. 100% client-side — reads via lazy <code>Blob.slice</code>.</p>
+        <div class="hero-cta">
+          <label class="btn btn-primary btn-lg" for="file-input">Choose .fidx File</label>
+          <button id="btn-demo-hero" class="btn btn-secondary btn-lg" type="button">Explore TPC-H Demo</button>
+        </div>
+        <div id="status-msg" class="hero-status"></div>
       </div>
-      <p id="status" role="status" class="status">Choose a file or load the built-in sample to begin.</p>
     </section>
+
     <div id="workspace" hidden>
-      <section class="panel overview" aria-labelledby="summary-title">
-        <div class="section-head"><div><p class="eyebrow">01 / FILE ANATOMY</p><h2 id="summary-title">Space map</h2></div><button id="verify" type="button">Verify trailer CRC32C</button></div>
-        <dl class="stats" id="summary"></dl>
-        <div class="space-map" id="space" aria-label="Proportional byte breakdown"></div>
-        <div class="legend" id="legend" aria-label="Space map legend"></div>
-        <p id="verification" class="subtle" role="status"></p>
-      </section>
-      <section class="panel inspector" aria-labelledby="inspector-title">
-        <div class="section-head"><div><p class="eyebrow">02 / STRUCTURE</p><h2 id="inspector-title">Inspect the bytes</h2></div><button id="copy-json" type="button">Copy decoded JSON</button></div>
-        <div class="selectors">
-          <label>Column<select id="column"></select></label>
-          <label>Row group<input id="group" type="number" min="0" value="0" step="1"></label>
-          <label>Section<select id="section"></select></label>
-          <label id="ordinal-label">Record / page<input id="ordinal" type="number" min="0" value="0" step="1"></label>
-          <label id="map-column-label" hidden>PAGE_MAP slot<select id="map-column"></select></label>
+      <!-- KPI Strip + Dynamic Section Map -->
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <span class="kicker">01 · FILE ANATOMY</span>
+            <h2 id="file-title">—</h2>
+          </div>
+          <div id="verify-pill" class="pill pill-muted">Unverified (FAST mode)</div>
         </div>
-        <div class="inspect-grid">
-          <div class="decoded"><div class="pane-title"><h3 id="view-title">Decoded fields</h3><span>Hover or select a field</span></div><div id="decoded"></div></div>
-          <div class="hex-pane" id="hex"></div>
+        <div class="kpi-grid" id="kpi-grid"></div>
+        <div class="section-map-wrap">
+          <div class="section-map" id="section-map"></div>
+          <div class="section-legend" id="section-legend"></div>
         </div>
       </section>
-      <section class="panel" id="trace-panel" hidden aria-labelledby="trace-title"></section>
+
+      <!-- Interactive Lookup Tracer -->
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <span class="kicker">02 · LIVE LOOKUP TRACER</span>
+            <h2>Trace a Key Through Tier 0 → Tier 1 → Tier 2</h2>
+          </div>
+        </div>
+        <form id="trace-form" class="trace-bar">
+          <label class="field"><span>Column</span><select id="trace-col"></select></label>
+          <label class="field"><span>Row Group</span><select id="trace-group"></select></label>
+          <label class="field field-grow"><span>Key Value</span><input id="trace-key" type="text" placeholder="e.g. 42 or Clerk#000000007"></label>
+          <label class="field field-chk"><input id="trace-hex" type="checkbox"><span>Hex</span></label>
+          <button class="btn btn-primary" type="submit">Trace Lookup</button>
+        </form>
+        <div id="trace-out" class="trace-pipeline"></div>
+      </section>
+
+      <!-- Dual-Pane Structure & Synchronized Hex Inspector -->
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <span class="kicker">03 · STRUCTURE &amp; HEX INSPECTOR</span>
+            <h2 id="inspect-heading">Header &amp; Dynamic Sections</h2>
+          </div>
+          <div class="nav-controls">
+            <select id="nav-view">
+              <option value="header">Header + Section Table</option>
+              <option value="columns">Columns Catalog</option>
+              <option value="filter">Tier 0 · Bloom Block (32B)</option>
+              <option value="bucket">Tier 1 · Bucket (96B)</option>
+              <option value="posting">Tier 2 · Posting Slice</option>
+              <option value="pagemap">Embedded PAGE_MAP</option>
+            </select>
+            <select id="nav-col" hidden></select>
+            <select id="nav-group" hidden></select>
+            <input id="nav-ord" type="number" min="0" value="0" hidden title="Record ordinal">
+          </div>
+        </div>
+        <div class="split-pane">
+          <div class="pane-left" id="decoded-pane"></div>
+          <div class="pane-right">
+            <div class="hex-head">
+              <span id="hex-range">Bytes 0..64</span>
+              <span class="muted">Hover any field to highlight bytes</span>
+            </div>
+            <pre class="hex-view" id="hex-view"></pre>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
-  <footer class="wrap">FIDX · Standalone indexes for Parquet <span>Local files are never uploaded.</span></footer>
 </body>
 </html>
