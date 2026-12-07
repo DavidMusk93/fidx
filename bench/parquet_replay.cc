@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -166,12 +167,12 @@ Footer readFooter(File &file, int64_t size) {
           2};
 }
 
-std::string resultDigest(const Hits &hits) {
+std::string resultDigest(const Hits &hits, uint32_t first_query) {
   Digest hash;
   for (uint32_t q = 0; q < hits.size(); ++q) {
     for (auto hit : hits[q]) {
       uint8_t wire[12];
-      const uint32_t fields[] = {q, hit.first, hit.second};
+      const uint32_t fields[] = {first_query + q, hit.first, hit.second};
       for (unsigned i = 0; i < 12; ++i)
         wire[i] = static_cast<uint8_t>(fields[i / 4] >> (8 * (i % 4)));
       hash.add(wire, sizeof(wire));
@@ -220,7 +221,8 @@ bool matches(std::string_view value, const bw_term &term) {
 struct Metrics {
   uint64_t bytes = 0, ranges = 0, data_pages = 0, dictionary_reads = 0;
   uint64_t dictionary_rejects = 0, sidecar_bytes = 0, index_groups = 0,
-           fallback_groups = 0;
+           fallback_groups = 0, candidates = 0;
+  double reader_open_s = 0, lookup_s = 0, map_decode_s = 0, parquet_s = 0;
 };
 
 struct Range {
@@ -783,6 +785,7 @@ size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
 Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
              const ColumnSet &used, const fidx_block *block, const PageMap &map,
              Metrics &io) {
+  auto reader_start = Clock::now();
   std::vector<Reader> readers;
   for (unsigned col = 0; col < BW_COLS; ++col) {
     fidx_reader *raw = nullptr;
@@ -790,6 +793,7 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
       check(fidx_block_column(block, bw_names[col], &raw));
     readers.emplace_back(raw, fidx_reader_close);
   }
+  io.reader_open_s = seconds(reader_start);
   fidx_scratch *raw = nullptr;
   check(fidx_scratch_open(&raw));
   std::unique_ptr<fidx_scratch, decltype(&fidx_scratch_close)> scratch(
@@ -809,10 +813,17 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
                     term.size};
       }
       fidx_rows result;
-      auto status =
-          fidx_and_into(g, work.rows[g], terms, query.count, raw, &result);
+      auto probe_start = Clock::now();
+      auto status = query.count == 1
+                        ? fidx_lookup_into(terms[0].index, g, work.rows[g],
+                                           terms[0].predicate, terms[0].key,
+                                           terms[0].key_size, raw, &result)
+                        : fidx_and_into(g, work.rows[g], terms, query.count,
+                                        raw, &result);
+      io.lookup_s += seconds(probe_start);
       if (status == FIDX_OK) {
         ++io.index_groups;
+        io.candidates += result.count;
         if (result.count)
           candidates[q].rows.assign(result.rows, result.rows + result.count);
       } else {
@@ -842,8 +853,12 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
         }
       }
       if (!probes.empty()) {
+        auto map_start = Clock::now();
         auto chunk = map.load(g, col, chunks[g][col]);
+        io.map_decode_s += seconds(map_start);
+        auto parquet_start = Clock::now();
         refine(file, chunk, probes, io);
+        io.parquet_s += seconds(parquet_start);
       }
     }
     for (uint32_t q = 0; q < work.query_count; ++q)
@@ -916,9 +931,9 @@ Hits fullScan(File &file, const Chunks &chunks, const bw_workload &work,
 } // namespace
 
 int main(int argc, char **argv) try {
-  require(argc == 6 && std::string_view(argv[4]) == "--sidecar",
+  require((argc == 6 || argc == 8) && std::string_view(argv[4]) == "--sidecar",
           "usage: fidx-parquet-replay build|both|scan|indexed PARQUET "
-          "WORKLOAD_DIR --sidecar FILE.fidx");
+          "WORKLOAD_DIR --sidecar FILE.fidx [--query ORDINAL]");
   const std::string_view kMode = argv[1];
   require(kMode == "build" || kMode == "both" || kMode == "scan" ||
               kMode == "indexed",
@@ -926,6 +941,19 @@ int main(int argc, char **argv) try {
   const char *parquet_path = argv[2], *sidecar_path = argv[5];
   const std::string kWorkloadDir = argv[3];
   Workload work(kWorkloadDir + "/workload.bin");
+  std::optional<uint32_t> selected;
+  if (argc == 8) {
+    require(kMode != "build" && std::string_view(argv[6]) == "--query",
+            "--query is only available for replay");
+    const std::string_view kOrdinal = argv[7];
+    const char *end = kOrdinal.data() + kOrdinal.size();
+    uint32_t ordinal = 0;
+    const auto kParsed = std::from_chars(kOrdinal.data(), end, ordinal);
+    require(kParsed.ec == std::errc{} && kParsed.ptr == end &&
+                ordinal < work.query_count,
+            "invalid query ordinal");
+    selected = ordinal;
+  }
   if (kMode == "build") {
     const std::string_view kSidecar(sidecar_path);
     struct stat parquet_stat {
@@ -964,11 +992,20 @@ int main(int argc, char **argv) try {
     return 0;
   }
   auto oracle = readOracle(kWorkloadDir + "/oracle.rows", work);
+  bw_workload replay = work;
+  const auto kFirstQuery = selected.value_or(0);
+  if (selected) {
+    replay.query_count = 1;
+    replay.queries += *selected;
+    auto exact = std::move(oracle[*selected]);
+    oracle.clear();
+    oracle.push_back(std::move(exact));
+  }
   ColumnSet used{};
-  for (uint32_t q = 0; q < work.query_count; ++q)
-    for (uint32_t t = 0; t < work.queries[q].count; ++t)
-      used[work.queries[q].terms[t].column] = true;
-  auto digest = resultDigest(oracle);
+  for (uint32_t q = 0; q < replay.query_count; ++q)
+    for (uint32_t t = 0; t < replay.queries[q].count; ++t)
+      used[replay.queries[q].terms[t].column] = true;
+  auto digest = resultDigest(oracle, kFirstQuery);
   size_t matches_count = 0;
   for (const auto &rows : oracle)
     matches_count += rows.size();
@@ -987,12 +1024,15 @@ int main(int argc, char **argv) try {
       auto start = Clock::now();
       auto file = unwrap(File::Open(parquet_path));
       int64_t size = unwrap(file->GetSize());
+      double parquet_open_s = seconds(start);
       auto identity_start = Clock::now();
       auto footer = readFooter(*file, size);
       auto source = use_index ? footer.identity(size) : Bytes{};
       double identity_s = seconds(identity_start);
+      auto metadata_start = Clock::now();
       auto metadata = footer.metadata();
-      auto chunks = chunksFor(*metadata, footer.start, work, used);
+      auto chunks = chunksFor(*metadata, footer.start, replay, used);
+      double metadata_s = seconds(metadata_start);
       double open_s = 0, map_s = 0;
       size_t map_bytes = 0;
       Hits hits;
@@ -1003,26 +1043,36 @@ int main(int argc, char **argv) try {
         Block block(raw, fidx_block_close);
         open_s = seconds(open_start);
         auto map_start = Clock::now();
-        PageMap map(block.get(), work.groups);
+        PageMap map(block.get(), replay.groups);
         map_s = seconds(map_start);
         map_bytes = map.size();
-        hits = indexed(*file, chunks, work, used, block.get(), map, io);
+        hits = indexed(*file, chunks, replay, used, block.get(), map, io);
       } else {
-        hits = fullScan(*file, chunks, work, io);
+        auto parquet_start = Clock::now();
+        hits = fullScan(*file, chunks, replay, io);
+        io.parquet_s = seconds(parquet_start);
       }
       double elapsed = seconds(start);
       auto kernel = readDelta(disk, storageBytes());
-      auto actual = resultDigest(hits);
+      auto actual = resultDigest(hits, kFirstQuery);
       require(hits == oracle && actual == digest,
               "result_digest disagrees with full-scan oracle");
       std::cout << "{\"phase\":\"" << (use_index ? "indexed" : "full_scan")
                 << "\",\"cache\":\"" << (cold ? "cold" : "warm")
-                << "\",\"elapsed_s\":" << elapsed
+                << "\",\"elapsed_s\":" << elapsed << ",\"query\":"
+                << (selected ? std::to_string(*selected) : "null")
+                << ",\"queries\":" << replay.query_count
+                << ",\"parquet_open_s\":" << parquet_open_s
                 << ",\"footer_s\":" << identity_s
                 << ",\"footer_bytes\":" << footer.bytes
                 << ",\"footer_ranges\":" << footer.reads
-                << ",\"sidecar_open_s\":" << open_s << ",\"map_s\":" << map_s
+                << ",\"sidecar_open_s\":" << open_s
+                << ",\"reader_open_s\":" << io.reader_open_s
+                << ",\"metadata_s\":" << metadata_s << ",\"map_s\":" << map_s
                 << ",\"map_bytes\":" << map_bytes
+                << ",\"map_decode_s\":" << io.map_decode_s
+                << ",\"lookup_s\":" << io.lookup_s
+                << ",\"parquet_s\":" << io.parquet_s
                 << ",\"parquet_bytes\":" << io.bytes
                 << ",\"kernel_bytes\":" << kernel << ",\"ranges\":" << io.ranges
                 << ",\"data_pages\":" << io.data_pages
@@ -1031,6 +1081,7 @@ int main(int argc, char **argv) try {
                 << ",\"sidecar_bytes\":" << io.sidecar_bytes
                 << ",\"indexed_groups\":" << io.index_groups
                 << ",\"fallback_groups\":" << io.fallback_groups
+                << ",\"candidates\":" << io.candidates
                 << ",\"matches\":" << matches_count << ",\"result_digest\":\""
                 << actual << "\"}\n"
                 << std::flush;

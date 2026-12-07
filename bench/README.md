@@ -97,3 +97,23 @@ report compressed data requests. `kernel_bytes` measures storage I/O
 via Linux `/proc/self/io` where available. Cold batches advise eviction
 before timing; warm batches reopen the same files with the OS cache left
 intact.
+
+To measure one query, add its zero-based workload ordinal:
+
+```sh
+build-replay/fidx-parquet-replay both data.parquet input \
+  --sidecar /path/to/index-cache/data.fidx --query 6
+```
+
+This scans or probes only that query, independently for each arm and cache
+mode. The digest uses its original workload ordinal. The timer starts before
+opening Parquet and stops after the last value has been checked; loading the
+workload and oracle, eviction advice, and digest verification are outside
+the timer. The JSON lines report footer, metadata, reader open, page-map
+access and decoding, lookup, and Parquet times separately.
+
+Use the same queries for each storage placement. Put a byte-identical copy
+of `.fidx` on the SSD and run `indexed` against that path; the scan control
+only needs to run once per trial. If testing with tmpfs, report it as a
+memory-resident index rather than as SSD performance. Use `kernel_bytes`
+to check that cold samples caused storage reads.

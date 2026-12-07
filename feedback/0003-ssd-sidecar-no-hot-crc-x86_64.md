@@ -192,7 +192,8 @@ STORAGE TOPOLOGY (SSD-Cached Index, Cold HDD Parquet):
   2.38 GB/s). Standalone v5 adds only the four-byte trailer per file:
   200,389,632 versus 200,389,680 bytes across the twelve columns.
 
-- **Stage 2**: The native build read 2,882,209,999 compressed bytes
+- **Stage 2 (`fac14a2708e47391215e685d78a4e9880116adb9`)**:
+  The native build read 2,882,209,999 compressed bytes
   once in 196 indexed column chunks. It recorded 4,212 data pages
   during value decoding and published one verified FIDB per source.
   Build took 20.25 s across the corpus. The three files total
@@ -212,6 +213,9 @@ STORAGE TOPOLOGY (SSD-Cached Index, Cold HDD Parquet):
   The indexed arm only decodes map entries for chunks it needs to
   refine. A separate nullable V2 fixture with mixed encodings and
   prefixes matched 942 oracle rows and exercised dictionary rejection.
+  All four x86_64 DST seeds passed under GCC and FIL-C, including
+  map checksum and extent corruption. A large-footer fixture also
+  confirmed the second read and the identity formula independently.
   EOF identity assumes an immutable source; it cannot detect a change
   that preserves the size and every footer byte.
 
@@ -227,3 +231,84 @@ STORAGE TOPOLOGY (SSD-Cached Index, Cold HDD Parquet):
   1.742 GB of compressed Parquet data in each pass, versus 2.882 GB for
   the scan. All cold and warm arms returned the same ordered rows and
   all three exact `result_digest` values recorded in `0002`.
+
+- **Stage 3**: Each sample opened a single Parquet source for one query.
+  The timer includes source open, the EOF footer identity, metadata
+  decoding, FIDB and column reader open, map access, lookup, and exact
+  Parquet recheck. It excludes loading the workload and oracle, eviction
+  advice, and computing the result digest. The scan arm reads all rows of
+  only the columns that query references. The three sparse local Parquet
+  files have 25.66 GB of logical extent and 2.883 GB of allocated blocks.
+  The four indexed columns account for 2.882 GB of compressed input.
+  Point queries use
+  `fidx_lookup_into`; AND uses `fidx_and_into`. The initial trial sent
+  points through `fidx_and_into`, whose selectivity cutoff forced a scan
+  in 12 groups of the first source's 10-hit case. The point lookup
+  reduced the query's compressed Parquet requests from 725.749 MB to
+  213.560 MB and eliminated those fallbacks.
+
+  For each source we chose the first workload ordinal with 0, 1 or 10
+  hits and one term, and the first nonempty AND. Each case has three
+  serial trials per cache mode. All runs used GCC 8.3 Release, Arrow 20,
+  and one x86_64 Xeon Platinum 8457C CPU (CPU 62, NUMA node 1, no memory
+  binding or guest frequency control). The disk arm put `.fidx` in a
+  separate directory on the disk that held Parquet. The tmpfs arm used
+  a byte-identical standalone copy. Cold trials advised file eviction;
+  warm trials reopened the same files after the cold run. The host
+  exposed only rotational virtual disks, so tmpfs is a memory-resident
+  cache proxy. No physical SSD latency was measured.
+
+  Latencies are medians in milliseconds over three trials per cell.
+  Compressed Parquet data requests exclude the 64 KiB EOF read.
+  None of the twelve indexed cases fell back to a scan.
+
+  | Source | Case / ordinal | Scan cold / warm (ms) | Disk cold / warm (ms) | tmpfs cold / warm (ms) | Candidates | Parquet scan → indexed (MB) |
+  | --- | --- | ---: | ---: | ---: | ---: | ---: |
+  | 1 | 0-hit / 0 | 4913.180 / 4317.700 | 6.013 / 0.215 | 1.090 / 0.155 | 0 | 863.251 → 0 |
+  | 1 | 1-hit / 6 | 4960.700 / 4318.250 | 17.151 / 6.355 | 12.846 / 6.332 | 12 | 863.251 → 1.358 |
+  | 1 | 10-hit / 12 | 4861.240 / 4309.940 | 1446.840 / 991.458 | 1464.320 / 1043.750 | 90,678 | 863.251 → 213.560 |
+  | 1 | AND / 15 | 5065.080 / 4376.680 | 315.444 / 204.729 | 304.206 / 205.842 | 417 | 867.281 → 35.005 |
+  | 2 | 0-hit / 0 | 4989.230 / 4639.230 | 6.542 / 0.235 | 0.991 / 0.109 | 0 | 866.507 → 0 |
+  | 2 | 1-hit / 6 | 4949.660 / 4556.920 | 744.735 / 520.139 | 756.420 / 527.866 | 320 | 866.507 → 104.360 |
+  | 2 | 10-hit / 12 | 5006.890 / 4388.470 | 395.797 / 250.729 | 384.523 / 246.665 | 559 | 866.507 → 56.609 |
+  | 2 | AND / 14 | 5219.010 / 4563.020 | 42.263 / 20.643 | 29.544 / 20.595 | 2 | 870.331 → 1.690 |
+  | 3 | 0-hit / 0 | 4718.560 / 4401.930 | 8.480 / 0.233 | 1.121 / 0.171 | 0 | 830.520 → 0 |
+  | 3 | 1-hit / 6 | 4651.390 / 4098.310 | 24.654 / 11.153 | 19.330 / 8.891 | 4 | 830.520 → 1.740 |
+  | 3 | 10-hit / 12 | 4783.810 / 4336.250 | 409.053 / 261.206 | 417.503 / 313.858 | 850 | 830.520 → 55.212 |
+  | 3 | AND / 13 | 4885.300 / 4454.930 | 20.411 / 9.391 | 17.523 / 10.505 | 1 | 834.996 → 0.693 |
+
+  Pooled cold medians use nine samples per case and placement.
+  Speedup is the scan median divided by the indexed median.
+
+  | Case | Scan (ms) | Disk (ms / speedup) | tmpfs (ms / speedup) | Median storage bytes: scan / disk / tmpfs |
+  | --- | ---: | ---: | ---: | ---: |
+  | 0-hit | 4913.180 | 6.545 / 751× | 1.072 / 4585× | 883,032,064 / 86,016 / 12,288 |
+  | 1-hit | 4924.540 | 24.655 / 200× | 19.330 / 255× | 883,032,064 / 1,863,680 / 1,765,376 |
+  | 10-hit | 4861.240 | 409.915 / 11.9× | 417.503 / 11.6× | 883,032,064 / 66,101,248 / 65,904,640 |
+  | AND | 5035.110 | 42.263 / 119× | 29.544 / 170× | 887,119,872 / 1,835,008 / 1,691,648 |
+
+  All warm samples reported zero kernel storage reads. For indexed cold
+  samples, median footer identity was 583 µs on disk and 647 µs with
+  tmpfs. Median package open was 437 / 28 µs, map access 370 / 7 µs,
+  and lookup 8787 / 91 µs. The cold misses read no Parquet data pages.
+  The 10-hit class stayed below the 100× target: scattered candidates
+  caused 55–214 MB of compressed page reads per query, so faster index
+  placement made little difference.
+
+  Each of the 216 samples agreed with the exact rows independently
+  obtained from the original full-scan workload. The digests below
+  hash ordered `(original_query_ordinal, group, row)` tuples of three
+  little-endian `u32`s. Query 0 for all sources returned no rows and
+  hashed to `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`.
+
+  | Source | Ordinal | Rows | `result_digest` in all arms and cache modes |
+  | --- | ---: | ---: | --- |
+  | 1 | 6 | 1 | `5696507e8a666e22b7d36f747d113e1ffe83860f57d5bf05131f0e7413f827b8` |
+  | 1 | 12 | 10 | `45cbedc87f169f8db2aaad27d3f7d8ad804765fd867915e44f0b2ab2e59a228b` |
+  | 1 | 15 | 1 | `4ef549f6914db1bedddfcc42c2c811dcbc84f9286122261e9927a56985f7a84e` |
+  | 2 | 6 | 1 | `766c7d8060dcec8c60510c743b002ca3ce002be3df78a354c640df2c2e85d887` |
+  | 2 | 12 | 10 | `01f3d51eadf2c8dba64fa8fda50b1cb6005094ca3f822c515a825aec51a4c6ee` |
+  | 2 | 14 | 1 | `d9b6a7ec8f389d96acf797a1d53f962680fc2d2815bab44e16aa5511998c6e94` |
+  | 3 | 6 | 1 | `ae9ac15f1c4aacc5c6c63d49548c2e5a3ef0689827d92f56521a4cc0fcd7a833` |
+  | 3 | 12 | 10 | `8e2d939fe2fd812b5110f182aea45d966c927a83c3d3c34f45f3611bde8e4263` |
+  | 3 | 13 | 1 | `72232cd3a16bc832a189fe17a15b9eb7eda28984435da45c3f48103b4db9f302` |
