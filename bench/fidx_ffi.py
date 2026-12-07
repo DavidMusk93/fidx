@@ -59,6 +59,21 @@ class Fidx:
         if self.writer_use_v3:
             self.writer_use_v3.argtypes = [P]
             self.writer_use_v3.restype = c.c_int
+        optional = {
+            "block_open": (c.c_int, [c.POINTER(P), c.c_char_p, c.c_char_p]),
+            "block_column": (c.c_int, [P, c.c_char_p, c.POINTER(P)]),
+            "block_close": (None, [P]),
+            "scratch_open": (c.c_int, [c.POINTER(P)]),
+            "scratch_reserve": (c.c_int, [P, U, Z]),
+            "scratch_close": (None, [P]),
+            "and_into": (c.c_int, [U, U, c.POINTER(Term), Z, P, c.POINTER(Rows)]),
+        }
+        for name, (returns, arguments) in optional.items():
+            function = getattr(lib, f"fidx_{name}", None)
+            if function:
+                function.argtypes = arguments
+                function.restype = returns
+            setattr(self, name, function)
 
     def check(self, status, operation):
         if status != OK:
@@ -86,6 +101,23 @@ class Fidx:
                    f"open reader for {column}")
         return handle
 
+    def block(self, path, source):
+        handle = P()
+        self.check(self.block_open(c.byref(handle), os.fsencode(path), source), "open block")
+        return handle
+
+    def member(self, block, column):
+        handle = P()
+        self.check(self.block_column(block, column.encode(), c.byref(handle)), f"open {column}")
+        return handle
+
+    def scratch(self, stack, rows, terms):
+        handle = P()
+        self.check(self.scratch_open(c.byref(handle)), "create query scratch")
+        stack.callback(self.scratch_close, handle)
+        self.check(self.scratch_reserve(handle, rows, terms), "reserve query scratch")
+        return handle
+
     def add_array(self, writer, array):
         if pa.types.is_string(array.type) or pa.types.is_binary(array.type):
             width = 4
@@ -100,14 +132,17 @@ class Fidx:
                                      validity.size if validity else 0, array.offset),
                    "ingest Arrow binary array")
 
-    def candidates(self, group, row_count, terms):
-        terms = (Term * len(terms))(*terms)
+    def candidates(self, group, row_count, terms, scratch=None):
+        if not isinstance(terms, c.Array):
+            terms = (Term * len(terms))(*terms)
         out = Rows()
-        status = self.intersect(group, row_count, terms, len(terms), c.byref(out))
+        status = (self.and_into(group, row_count, terms, len(terms), scratch, c.byref(out)) if scratch
+                  else self.intersect(group, row_count, terms, len(terms), c.byref(out)))
         try:
             if status == UNAVAILABLE:
                 return None
             self.check(status, "intersect")
             return out.rows[:out.count] if out.count else []
         finally:
-            self.rows_free(c.byref(out))
+            if not scratch:
+                self.rows_free(c.byref(out))

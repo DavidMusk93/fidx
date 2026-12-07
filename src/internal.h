@@ -14,9 +14,22 @@ enum {
 /* A block package carries complete column members. */
 enum { FX_BLOCK_PREFIX = 48, FX_BLOCK_ENTRY = 20, FX_BLOCK_COLUMNS = 1024,
        FX_BLOCK_HEADER_MAX = 8 * 1024 * 1024 };
-fidx_status fx_block_member(int fd, uint64_t file_size, const uint8_t *prefix,
-                            const uint8_t source[FIDX_SOURCE_BYTES], const char *column,
-                            uint64_t *start, uint64_t *size, uint64_t *bytes_read);
+typedef struct fx_storage fx_storage;
+fidx_status fx_storage_open(fx_storage **out, const char *path);
+void fx_storage_retain(fx_storage *storage);
+void fx_storage_release(fx_storage *storage);
+uint64_t fx_storage_size(const fx_storage *storage);
+const uint8_t *fx_view(const fx_storage *storage, uint64_t at, size_t n);
+fidx_status fx_access(const fx_storage *storage, uint64_t at, size_t n,
+                      uint8_t *fallback, const uint8_t **view);
+fidx_status fx_copy(const fx_storage *storage, uint64_t at, size_t n, void *to);
+fidx_status fx_read_ranges(const fx_storage *storage, const fidx_io_range *ranges, size_t count);
+fidx_status fx_block_open(fidx_block **out, fx_storage *storage, const uint8_t *source,
+                          uint64_t *bytes);
+fidx_status fx_reader_open(fidx_reader **out, fx_storage *storage, uint64_t at, uint64_t size,
+                           const uint8_t *source, const char *column, uint64_t bytes);
+fidx_status fx_block_column(const fidx_block *block, const char *column, fidx_reader **out,
+                            uint64_t bytes);
 
 typedef struct {
     bool sliced;

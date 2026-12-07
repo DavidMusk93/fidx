@@ -251,14 +251,78 @@ static uint8_t *entire_file(const char *path, size_t *n)
     return bytes;
 }
 
-static void block_package(const char *a, const char *b, const char *out)
+typedef struct {
+    const fx_buf *image;
+    unsigned header_reads, max_batch, releases;
+    bool fail_batch;
+} test_storage;
+
+static fidx_status test_read_ranges(void *context, const fidx_io_range *ranges, size_t count)
 {
-    uint32_t rows = 1024;
+    test_storage *s = context;
+    if (count > s->max_batch) s->max_batch = (unsigned)count;
+    if (s->fail_batch && count > 1) return FIDX_IO;
+    for (size_t i = 0; i < count; ++i) {
+        size_t at = (size_t)ranges[i].offset, n = ranges[i].size;
+        CHECK(at <= s->image->n && n <= s->image->n - at);
+        if (!at) ++s->header_reads;
+        memcpy(ranges[i].destination, s->image->p + at, n);
+    }
+    return FIDX_OK;
+}
+
+static void test_storage_release(void *context)
+{
+    ++((test_storage *)context)->releases;
+}
+
+#ifdef FIDX_VERIFY_QUERY_COST
+void begin_query_count(void);
+void end_query_count(void);
+#endif
+
+static void scratch_queries(fidx_reader *r, fidx_reader *second, uint32_t rows)
+{
+    fidx_rows hit;
+    fidx_scratch *scratch;
+    CHECK(fidx_scratch_open(&scratch) == FIDX_OK);
+    CHECK(fidx_lookup_into(r, 0, rows, FIDX_EQ, "key", 3, scratch, &hit) == FIDX_NOMEM && !hit.rows);
+    fidx_term terms[12];
+    for (size_t i = 0; i < 12; ++i) terms[i] = (fidx_term){r, FIDX_EQ, "key", 3};
+    CHECK(fidx_and_into(0, rows, terms, 12, scratch, &hit) == FIDX_NOMEM && !hit.rows);
+    CHECK(fidx_scratch_reserve(scratch, rows, 12) == FIDX_OK);
+    fidx_prepared_key prepared;
+    CHECK(fidx_key_prepare(r, FIDX_EQ, "key", 3, &prepared) == FIDX_OK);
+    fidx_group_probe probes[2];
+    const uint32_t counts[] = {rows, rows};
+    CHECK(fidx_probe_groups(second, &prepared, 0, 2, counts, probes) == FIDX_MISMATCH);
+#ifdef FIDX_VERIFY_QUERY_COST
+    begin_query_count();
+#endif
+    for (unsigned i = 0; i < 100; ++i) {
+        CHECK(fidx_probe_groups(r, &prepared, 0, 2, counts, probes) == FIDX_OK);
+        CHECK(probes[0].status == FIDX_OK && probes[0].count == 1);
+        CHECK(probes[1].status == FIDX_OK && probes[1].count == 1);
+        CHECK(fidx_lookup_into(r, 1, rows, FIDX_EQ, "multi", 5, scratch, &hit) == FIDX_OK &&
+              hit.count == 2 && hit.rows[0] == 8 && hit.rows[1] == 9);
+        CHECK(fidx_lookup_into(r, 1, rows, FIDX_EQ, "absent", 6, scratch, &hit) == FIDX_OK && !hit.count);
+        CHECK(fidx_and_into(0, rows, terms, 12, scratch, &hit) == FIDX_OK && hit.count == 1 &&
+              hit.rows[0] == 0);
+    }
+#ifdef FIDX_VERIFY_QUERY_COST
+    end_query_count();
+#endif
+    fidx_scratch_close(scratch);
+}
+
+static void block_package(const char *a, const char *b, const char *out, bool aligned)
+{
+    uint32_t rows = 1024, counts[] = {rows, rows};
     const char *names[] = {"a", "uri"}, *paths[] = {a, b};
     fx_buf block = {0};
     uint8_t header[FX_BLOCK_PREFIX + 2 * FX_BLOCK_ENTRY + 4 + FX_CRC] = {0};
     memcpy(header, "FIDB", 4);
-    fx_put32(header + 4, 1);
+    fx_put32(header + 4, aligned ? 2 : 1);
     fx_put32(header + 8, sizeof(header));
     fx_put32(header + 12, 2);
     memcpy(header + 16, source, FIDX_SOURCE_BYTES);
@@ -266,14 +330,23 @@ static void block_package(const char *a, const char *b, const char *out)
     size_t entry = FX_BLOCK_PREFIX;
     for (unsigned i = 0; i < 2; ++i) {
         fidx_writer *w;
-        CHECK(fidx_writer_open(&w, paths[i], source, names[i], "h(r)", seed, 1, &rows) == FIDX_OK);
-        if (i == 0) CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_OK);
-        CHECK(fidx_writer_begin(w) == FIDX_OK);
-        for (uint32_t row = 0; row < rows; ++row) put(w, row == i ? "key" : NULL);
-        CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_commit(w) == FIDX_OK);
+        CHECK(fidx_writer_open(&w, paths[i], source, names[i], "h(r)", seed, 2, counts) == FIDX_OK);
+        if (aligned) CHECK(fidx_writer_use_v3(w) == FIDX_OK);
+        else if (i == 0) CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_OK);
+        for (uint32_t g = 0; g < 2; ++g) {
+            CHECK(fidx_writer_begin(w) == FIDX_OK);
+            for (uint32_t row = 0; row < rows; ++row)
+                put(w, row == i + g ? "key" : aligned && row >= 8 && row < 10 ? "multi" : NULL);
+            CHECK(fidx_writer_end(w) == FIDX_OK);
+        }
+        CHECK(fidx_writer_commit(w) == FIDX_OK);
         fidx_writer_close(w);
         size_t n, name_len = strlen(names[i]);
         uint8_t *bytes = entire_file(paths[i], &n);
+        if (aligned) {
+            const uint8_t zeros[64] = {0};
+            CHECK(fx_append(&block, zeros, (64 - block.n % 64) % 64));
+        }
         fx_put64(block.p + entry, block.n);
         fx_put64(block.p + entry + 8, n);
         fx_put32(block.p + entry + 16, (uint32_t)name_len);
@@ -296,6 +369,39 @@ static void block_package(const char *a, const char *b, const char *out)
               hit.count == 1 && hit.rows[0] == i);
         fidx_rows_free(&hit);
         fidx_reader_close(r);
+    }
+    if (aligned) {
+        fidx_block *shared;
+        fidx_reader *second;
+        CHECK(fidx_block_open(&shared, out, source) == FIDX_OK);
+        CHECK(fidx_block_column(shared, names[0], &r) == FIDX_OK);
+        CHECK(fidx_block_column(shared, names[1], &second) == FIDX_OK);
+        fidx_block_close(shared);
+        scratch_queries(r, second, rows);
+        fidx_reader_close(r);
+        fidx_reader_close(second);
+
+        test_storage provider = {.image = &block};
+        const fidx_io io = {NULL, test_read_ranges, test_storage_release};
+        CHECK(fidx_block_open_io(&shared, block.n, &io, &provider, source) == FIDX_OK);
+        CHECK(fidx_block_column(shared, names[0], &r) == FIDX_OK);
+        CHECK(fidx_block_column(shared, names[1], &second) == FIDX_OK && provider.header_reads == 2);
+        fidx_block_close(shared);
+        CHECK(!provider.releases);
+        scratch_queries(r, second, rows);
+        CHECK(provider.max_batch == 2);
+        provider.fail_batch = true;
+        scratch_queries(r, second, rows);
+        fidx_reader_close(r);
+        CHECK(!provider.releases);
+        fidx_reader_close(second);
+        CHECK(provider.releases == 1);
+
+        uint8_t invalid_pad = 1;
+        CHECK(fx_write(fd, &invalid_pad, 1, sizeof(header)));
+        CHECK(fidx_block_open(&shared, out, source) == FIDX_CORRUPT && !shared);
+        invalid_pad = 0;
+        CHECK(fx_write(fd, &invalid_pad, 1, sizeof(header)));
     }
     /* Overlapping ranges are rejected even with a recomputed directory CRC. */
     fx_put64(block.p + FX_BLOCK_PREFIX + FX_BLOCK_ENTRY + 1, sizeof(header));
@@ -925,7 +1031,8 @@ int main(int argc, char **argv)
     tiered_candidates(base, alt);
     adaptive(bad);
     negative_cache(bad);
-    block_package(base, alt, bad);
+    block_package(base, alt, bad, false);
+    block_package(base, alt, bad, true);
     fidx_reader_close(boundaries(base));
     sliced(alt, FIDX_HASH_FNV_MIX);
     sliced(alt, FIDX_HASH_XXH64);

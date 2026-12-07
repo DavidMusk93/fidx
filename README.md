@@ -32,6 +32,14 @@ empty result rules out the group. On an unavailable result or a failed
 open, use the normal Parquet read path. See [the public API](include/fidx.h)
 for buffer ownership and error handling.
 
+Open a packed file with `fidx_block_open` and share its mapping across
+column readers. Keep the opened inode immutable and replace it atomically
+when publishing a new index. For v3, reserve `fidx_scratch` once and use
+`fidx_lookup_into` or `fidx_and_into` to reuse the result memory. To test
+one predicate across groups, prepare its hash once with `fidx_key_prepare`
+and call `fidx_probe_groups`. Storage adapters can supply a mapped view or
+batch range reads through `fidx_block_open_io`.
+
 New writers use v2 and choose the smaller occupancy encoding per row group:
 raw bitmap with rank checkpoints, or portable Roaring. To produce a v1 file,
 call `fidx_writer_set_bitmap_mode` with `FIDX_BITMAP_RAW` before adding any

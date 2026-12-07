@@ -10,7 +10,7 @@ five bytes, with only four payload bits permitted at byte five. Zero is
 ## Block package
 
 Put multiple column indexes for the same immutable Parquet block in a single
-file with the `FIDB` envelope. The prefix is `FIDB`, `u32` version `1`, `u32`
+file with the `FIDB` envelope. The prefix is `FIDB`, `u32` version (`1` or `2`), `u32`
 header size, `u32` column count (1–1024), and the 32-byte block identity. The
 directory has one record per column: `u64` byte offset, `u64` member length,
 `u32` name length, and the nonempty column name bytes. Names have no NUL
@@ -19,13 +19,16 @@ ends the header. The header is at most 8 MiB.
 
 Every member is a complete `FIDX` file with member-relative offsets. One
 package can contain different member versions, including [v3](format-v3.md).
-The first
-member starts immediately after the envelope header; all members are contiguous
-and the last ends at EOF. The packer requires identical source identities and
+In envelope version 1, the first member starts immediately after the header
+and all members are contiguous. Version 2 rounds the first member's offset
+and each following member's offset up to a multiple of 64, filling each gap
+with zero bytes. The last member ends at EOF in either version. The packer
+requires identical source identities and
 row-group counts from all inputs. The reader checks the envelope identity and
 CRC, then separately verifies the addressed member's source, column, lengths,
 and checksums. It never needs to read other columns' postings. Readers that
-only understand `FIDX` must treat `FIDB` as unsupported.
+only understand `FIDX` must treat `FIDB` as unsupported. An older reader that
+supports only envelope version 1 cannot open version 2.
 
 ## Keys and predicates
 

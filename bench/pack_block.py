@@ -73,9 +73,10 @@ def pack(output: Path, inputs: list[Path], source: bytes):
             row_counts = counts
             members[name] = file, size, stamp
         header_size = 52 + sum(20 + len(name) for name in members)
-        header = bytearray(struct.pack("<4sIII32s", b"FIDB", 1, header_size, len(members), source))
+        header = bytearray(struct.pack("<4sIII32s", b"FIDB", 2, header_size, len(members), source))
         offset = header_size
         for name, (_, size, _) in sorted(members.items()):
+            offset = (offset + 63) & ~63
             header += struct.pack("<QQI", offset, size, len(name)) + name
             offset += size
         header += struct.pack("<I", zlib.crc32(header))
@@ -88,6 +89,7 @@ def pack(output: Path, inputs: list[Path], source: bytes):
             try:
                 temp.write(header)
                 for _, (file, size, stamp) in sorted(members.items()):
+                    temp.write(bytes((-temp.tell()) % 64))
                     before = temp.tell()
                     shutil.copyfileobj(file, temp, 1024 * 1024)
                     if temp.tell() - before != size or file_stamp(file.fileno()) != stamp:

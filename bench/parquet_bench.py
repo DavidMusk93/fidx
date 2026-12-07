@@ -279,14 +279,20 @@ def replay(args, strategy, manifest, queries):
         else:
             api = Fidx(args.library)
             readers = []
+            source = bytes.fromhex(manifest["parquet_sha256"])
+            block = None
+            if args.fidx_block_index and api.block_open:
+                block = api.block(args.fidx_block_index, source)
+                stack.callback(api.block_close, block)
             for column in QUERY_COLUMNS:
                 index = args.fidx_block_index or args.sidecar_dir / f"{column}.fidx"
-                r = api.reader(index,
-                               bytes.fromhex(manifest["parquet_sha256"]), column)
+                r = api.member(block, column) if block else api.reader(index, source, column)
                 stack.callback(api.reader_close, r)
                 if args.fidx_cache_bytes is not None:
                     api.reader_set_cache_bytes(r, args.fidx_cache_bytes)
                 readers.append(r)
+            scratch = (api.scratch(stack, max(manifest["group_rows"], default=0), len(QUERY_COLUMNS))
+                       if api.and_into else None)
         setup_wall = perf_counter_ns() - start_wall
         for query in queries:
             t = perf_counter_ns()
@@ -297,13 +303,14 @@ def replay(args, strategy, manifest, queries):
                          Term(readers[1], PREFIX if prefix else EQ, uri_key, len(uri_key))]
                 if args.fidx_uri_first and not prefix:
                     terms.reverse()
+                terms = (Term * len(terms))(*terms)
             else:
                 domain_hash = hash64(domain_key)
                 uri_hash = None if prefix else hash64(uri_key)
             for group, row_count in enumerate(manifest["group_rows"]):
                 candidates = None
                 if strategy == "fidx":
-                    candidates = api.candidates(group, row_count, terms)
+                    candidates = api.candidates(group, row_count, terms, scratch)
                 elif not blooms[group]["domain"].may_contain_hash(domain_hash) or (
                     uri_hash is not None and not blooms[group]["url_uri"].may_contain_hash(uri_hash)
                 ):

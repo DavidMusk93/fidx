@@ -241,3 +241,14 @@ TARGET (v3 Final-Stage) — Zero-Copy, 3-Tier, Fingerprint-Gated, Page-Framed:
   outlier. Five cold/warm FIDX replay repeats measured 1,295 → 1,094 ms
   and 903 → 871 ms respectively. Sidecar bytes, data pages and ordered
   full-scan digest were identical. These gains do not establish 3–5×.
+- **Stage 2 (`b75f2bb343089e8b080b7ca1d67fa6a0a2fd480f`)**: Passed the
+  v3 corruption and Parquet parity gates. All four DST seeds passed under
+  Zig and Fil-C. The v3 fixture flips a bit at every byte of its header,
+  each filter and posting page, and its touched directory bucket. Packed,
+  cold and warm replay matched the same full-scan digest as the baseline.
+  On the baseline fixture, median cold/warm replay improved from
+  1,094/871 to 484/319 ms; data pages fell from 6,046 to 5,712 and sidecar
+  logical bytes from 1,463,060 to 643,216. Summed column build wall time
+  rose from 199 ms (Stage 1 paired median) to 624 ms (one v3 build);
+  index size grew from 3,503,967 to 20,361,728 bytes. These measurements
+  do not establish the roadmap's target multipliers.

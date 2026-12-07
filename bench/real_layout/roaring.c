@@ -326,10 +326,8 @@ int main(int argc, char **argv)
     fidx_reader *reader;
     require_status(fidx_reader_open(&reader, active_path, source, argv[2]), "column header");
     require(reader->hash == FIDX_HASH_XXH64, "expected XXH64");
-    struct stat st;
-    require(!fstat(reader->fd, &st), "fstat");
-    printf("file\t%s\t%s\t%s\t%jd\t%" PRIu32 "\n",
-           argv[1], argv[2], argv[3], (intmax_t)st.st_size, reader->groups);
+    printf("file\t%s\t%s\t%s\t%" PRIu64 "\t%" PRIu32 "\n",
+           argv[1], argv[2], argv[3], fx_storage_size(reader->storage), reader->groups);
     for (active_group = 0; active_group < reader->groups; ++active_group) {
         const fx_entry *entry = &reader->directory[active_group];
         if (!entry->size) continue;

@@ -29,6 +29,34 @@ typedef enum { FIDX_HASH_FNV_MIX = 1, FIDX_HASH_XXH64 = 2 } fidx_hash;
 typedef enum { FIDX_BITMAP_AUTO = 0, FIDX_BITMAP_RAW = 1 } fidx_bitmap_mode;
 typedef struct fidx_writer fidx_writer;
 typedef struct fidx_reader fidx_reader;
+typedef struct fidx_block fidx_block;
+typedef struct fidx_scratch fidx_scratch;
+
+/* A view is optional; return NULL when a range cannot be mapped. A returned
+ * view stays valid until release. read_ranges fills every destination in
+ * order (or returns an error) and may combine overlapping or nearby ranges.
+ * The provider owns synchronizing its callbacks across concurrent readers. */
+typedef struct {
+    uint64_t offset;
+    size_t size;
+    void *destination;
+} fidx_io_range;
+
+typedef struct {
+    const uint8_t *(*mmap_view)(void *context, uint64_t offset, size_t size);
+    fidx_status (*read_ranges)(void *context, const fidx_io_range *ranges, size_t count);
+    void (*release)(void *context);
+} fidx_io;
+
+/* Initialize only with fidx_key_prepare, and use while reader is live. */
+typedef struct {
+    const fidx_reader *reader;
+    uint64_t hash;
+    size_t size;
+    fidx_predicate predicate;
+} fidx_prepared_key;
+
+typedef struct { fidx_status status; uint32_t count; } fidx_group_probe;
 
 typedef struct {
     uint32_t *rows;
@@ -120,6 +148,17 @@ void fidx_writer_close(fidx_writer *writer);
 fidx_status fidx_reader_open(fidx_reader **out, const char *path,
                             const uint8_t source[FIDX_SOURCE_BYTES], const char *column);
 void fidx_reader_close(fidx_reader *reader);
+/* A block checks its envelope once. Column readers retain the immutable
+ * snapshot independently and may outlive the block handle. */
+fidx_status fidx_block_open(fidx_block **out, const char *path,
+                           const uint8_t source[FIDX_SOURCE_BYTES]);
+/* Copies callbacks; takes ownership of context when out, io and source are
+ * valid, including on open failure. release may be NULL. */
+fidx_status fidx_block_open_io(fidx_block **out, uint64_t file_size,
+                              const fidx_io *io, void *context,
+                              const uint8_t source[FIDX_SOURCE_BYTES]);
+fidx_status fidx_block_column(const fidx_block *block, const char *column, fidx_reader **out);
+void fidx_block_close(fidx_block *block);
 /* Per-handle budget shared by validated groups and retained miss bitmaps.
  * At most one eighth of it is spent on bitmaps. A group larger than the
  * budget can still be the sole cached group. Zero retains just one group. */
@@ -136,6 +175,24 @@ fidx_status fidx_lookup(fidx_reader *reader, uint32_t group, uint32_t group_rows
  * the original terms to the final candidates (or normal Parquet read). */
 fidx_status fidx_and(uint32_t group, uint32_t group_rows, const fidx_term *terms,
                      size_t term_count, fidx_rows *out);
+/* Reserve outside the query loop. Results borrow scratch memory until the
+ * next use, reserve, or close. Do not pass them to fidx_rows_free. Insufficient
+ * capacity returns FIDX_NOMEM. V3 queries do not allocate; legacy readers can
+ * still populate their validated group cache on demand. */
+fidx_status fidx_scratch_open(fidx_scratch **out);
+fidx_status fidx_scratch_reserve(fidx_scratch *scratch, uint32_t rows, size_t terms);
+void fidx_scratch_close(fidx_scratch *scratch);
+fidx_status fidx_lookup_into(fidx_reader *reader, uint32_t group, uint32_t group_rows,
+                             fidx_predicate predicate, const void *key, size_t key_size,
+                             fidx_scratch *scratch, fidx_rows *out);
+fidx_status fidx_and_into(uint32_t group, uint32_t group_rows, const fidx_term *terms,
+                          size_t term_count, fidx_scratch *scratch, fidx_rows *out);
+/* Hash once, then probe consecutive groups without decoding postings. Each
+ * result has its own status; a non-OK result cannot narrow the scan. */
+fidx_status fidx_key_prepare(const fidx_reader *reader, fidx_predicate predicate,
+                             const void *key, size_t key_size, fidx_prepared_key *out);
+fidx_status fidx_probe_groups(fidx_reader *reader, const fidx_prepared_key *key, uint32_t first,
+                              uint32_t count, const uint32_t *group_rows, fidx_group_probe *out);
 void fidx_rows_free(fidx_rows *rows);
 const char *fidx_status_string(fidx_status status);
 

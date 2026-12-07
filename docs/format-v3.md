@@ -11,6 +11,10 @@ header (multiple of 64)
   -> contiguous filter blocks for all groups in ordinal order
 ```
 
+All three tiers begin at multiples of 64 relative to the column start. A
+[version 2 block envelope](format.md#block-package) preserves that alignment
+relative to the file. Earlier envelopes can contain unaligned columns.
+
 The first 72 bytes and following name and pipeline fields use the legacy
 column layout, except the version and representation bytes are both `3`.
 The pipeline is followed by one 16-byte descriptor per group: row count,
