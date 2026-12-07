@@ -34,6 +34,7 @@ bool fx_supports(fx_pipeline pipeline, fidx_predicate predicate, size_t size);
 fidx_key_view fx_slice(fidx_key_view key, fx_pipeline pipeline);
 uint64_t fx_hash(const void *key, size_t size, fx_pipeline pipeline, fidx_hash hash, uint64_t seed);
 uint64_t fx_xxh64(const void *key, size_t size, uint64_t seed);
+uint64_t fx_fnv(const void *key, size_t size, uint64_t seed);
 
 static inline bool fx_valid_hash(unsigned id)
 {
@@ -43,6 +44,35 @@ static inline bool fx_valid_hash(unsigned id)
 static inline uint32_t fx_slots(uint32_t rows)
 {
     return (uint32_t)((((uint64_t)rows * 11 / 10) + 7) & ~UINT64_C(7));
+}
+
+typedef struct { uint64_t reciprocal; uint32_t slots; } fx_slot_map;
+
+static inline fx_slot_map fx_slot_map_for(uint32_t rows)
+{
+    uint32_t slots = fx_slots(rows);
+    return (fx_slot_map){slots ? UINT64_MAX / slots + (UINT64_MAX % slots == slots - 1) : 0,
+                         slots};
+}
+
+static inline uint64_t fx_mulhi(uint64_t x, uint64_t y)
+{
+#if defined(__SIZEOF_INT128__) && !defined(FIDX_PORTABLE_MULHI)
+    __extension__ typedef unsigned __int128 fx_uint128;
+    return (uint64_t)(((fx_uint128)x * y) >> 64);
+#else
+    const uint64_t xl = (uint32_t)x, xh = x >> 32, yl = (uint32_t)y, yh = y >> 32;
+    const uint64_t a = xl * yl, b = xh * yl + (a >> 32);
+    const uint64_t c = xl * yh + (uint32_t)b;
+    return xh * yh + (b >> 32) + (c >> 32);
+#endif
+}
+
+/* With a floor reciprocal the estimated quotient is exact or one too low. */
+static inline uint32_t fx_slot(uint64_t hash, fx_slot_map map)
+{
+    uint64_t remaining = hash - fx_mulhi(hash, map.reciprocal) * map.slots;
+    return (uint32_t)(remaining >= map.slots ? remaining - map.slots : remaining);
 }
 
 static inline bool fx_omit(uint32_t count, uint32_t rows)

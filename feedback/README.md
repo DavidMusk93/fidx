@@ -46,4 +46,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 
 | ID | Title | Priority | Area | Status |
 | --- | --- | --- | --- | --- |
-| [0001](0001-100x-performance-roadmap-v3.md) | 100x Performance Roadmap: Zero-Copy 3-Tier v3 Format, Fingerprints & Parallel Radix Build | P0 | wire-format, lookup, build, io, parquet | proposed |
+| [0001](0001-100x-performance-roadmap-v3.md) | 100x Performance Roadmap: Zero-Copy 3-Tier v3 Format, Fingerprints & Parallel Radix Build | P0 | wire-format, lookup, build, io, parquet | in_progress |

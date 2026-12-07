@@ -372,6 +372,47 @@ static void write_file(const char *path, const uint8_t *bytes, size_t n)
     CHECK(fd >= 0 && fx_write(fd, bytes, n, 0) && !close(fd));
 }
 
+static void legacy_bit_flips(const char *path, const char *bad)
+{
+    size_t n;
+    uint8_t *bytes = entire_file(path, &n);
+    size_t h = fx_u32(bytes + 8);
+    CHECK(h < n);
+    for (size_t at = 0; at < n; ++at) {
+        bytes[at] ^= 1;
+        write_file(bad, bytes, n);
+        fidx_reader *r;
+        fidx_status rc = fidx_reader_open(&r, bad, source, "domain");
+        if (at < h) {
+            CHECK(rc == FIDX_CORRUPT && !r);
+        } else {
+            CHECK(rc == FIDX_OK);
+            fidx_rows out;
+            CHECK(lookup(r, 0, 1024, FIDX_EQ, "bit-flips", &out) == FIDX_CORRUPT && !out.rows);
+            fidx_reader_close(r);
+        }
+        bytes[at] ^= 1;
+    }
+    free(bytes);
+}
+
+static void legacy_wire(const char *path, const char *bad)
+{
+    const uint32_t rows = 1024;
+    for (unsigned mode = FIDX_BITMAP_AUTO; mode <= FIDX_BITMAP_RAW; ++mode) {
+        fidx_writer *w;
+        CHECK(fidx_writer_open_hash(&w, path, source, "domain", "h(r)", FIDX_HASH_XXH64,
+                                    seed, 1, &rows) == FIDX_OK);
+        CHECK(fidx_writer_set_bitmap_mode(w, (fidx_bitmap_mode)mode) == FIDX_OK);
+        CHECK(fidx_writer_begin(w) == FIDX_OK);
+        put(w, "bit-flips");
+        for (uint32_t i = 1; i < rows; ++i) put(w, NULL);
+        CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_commit(w) == FIDX_OK);
+        fidx_writer_close(w);
+        legacy_bit_flips(path, bad);
+    }
+}
+
 static void adaptive(const char *path)
 {
     const uint32_t n = 1024, rows[] = {n, n, n};
@@ -695,6 +736,18 @@ static void crc_vectors(void)
     }
 }
 
+static void slot_vectors(void)
+{
+    for (uint32_t i = 1; i <= 4096; ++i) {
+        uint32_t rows = i <= 1024 ? i : 1 + (uint32_t)(random64() % FIDX_MAX_ROWS);
+        fx_slot_map map = fx_slot_map_for(rows);
+        const uint64_t hashes[] = {0, map.slots - 1, map.slots, map.slots + 1,
+                                   UINT64_MAX, UINT64_MAX - map.slots, random64()};
+        for (size_t j = 0; j < sizeof(hashes) / sizeof(*hashes); ++j)
+            CHECK(fx_slot(hashes[j], map) == hashes[j] % map.slots);
+    }
+}
+
 int main(int argc, char **argv)
 {
     char *end;
@@ -704,6 +757,7 @@ int main(int argc, char **argv)
     CHECK(*argv[1] && !*end && !errno);
     state = seed;
     crc_vectors();
+    slot_vectors();
     state = seed; /* Keep the established row and corruption sequences. */
     CHECK(fx_xxh64("", 0, 0) == UINT64_C(0xef46db3751d8e999));
     CHECK(fx_xxh64("abc", 3, 0) == UINT64_C(0x44bc2cf5ad770999));
@@ -727,6 +781,7 @@ int main(int argc, char **argv)
     snprintf(bad, sizeof(bad), "%s/bad", dir);
     roaring_containers();
     entropy_profile();
+    legacy_wire(base, bad);
     adaptive(bad);
     negative_cache(bad);
     block_package(base, alt, bad);

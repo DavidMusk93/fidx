@@ -7,6 +7,7 @@
 #include "internal.h"
 
 #include <limits.h>
+#include <string.h>
 
 #if CHAR_BIT != 8
 #error "fx_xxh64 requires 8-bit bytes"
@@ -20,14 +21,34 @@ static const uint64_t fx_xxh64_p5 = UINT64_C(0x27d4eb2f165667c5);
 
 static inline uint32_t fx_xxh64_load32(const unsigned char *p)
 {
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ || __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+    uint32_t value;
+    memcpy(&value, p, sizeof(value));
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return __builtin_bswap32(value);
+#else
+    return value;
+#endif
+#else
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+#endif
 }
 
 static inline uint64_t fx_xxh64_load64(const unsigned char *p)
 {
+#if defined(__BYTE_ORDER__) && (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ || __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+    uint64_t value;
+    memcpy(&value, p, sizeof(value));
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return __builtin_bswap64(value);
+#else
+    return value;
+#endif
+#else
     return (uint64_t)fx_xxh64_load32(p) |
            ((uint64_t)fx_xxh64_load32(p + 4) << 32);
+#endif
 }
 
 /* All callers use a fixed rotation strictly between 0 and 64. */

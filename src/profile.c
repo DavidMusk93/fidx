@@ -23,7 +23,7 @@ static int compare_slots(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-static double group_keys(fx_sample *samples, uint32_t n, uint32_t slots,
+static double group_keys(fx_sample *samples, uint32_t n, fx_slot_map map,
                          fidx_hash hash, uint64_t seed, fidx_pipeline_stats *stats,
                          uint64_t *square_sum)
 {
@@ -41,7 +41,7 @@ static double group_keys(fx_sample *samples, uint32_t n, uint32_t slots,
             bytes += (double)key.size * count;
             squares += (uint64_t)count * count;
             uint64_t h = fx_hash(key.data, key.size, (fx_pipeline){0}, hash, seed);
-            samples[distinct++] = (fx_sample){.slot = (uint32_t)(h % slots), .count = count};
+            samples[distinct++] = (fx_sample){.slot = fx_slot(h, map), .count = count};
         }
         i = j;
     }
@@ -105,7 +105,8 @@ fidx_status fidx_profile_pipelines(const fidx_key_view *keys, uint32_t count,
     fx_sample *samples = malloc((size_t)n * sizeof(*samples));
     if (!samples) return FIDX_NOMEM;
     slice_keys(samples, keys, count, (fx_pipeline){0});
-    double original = group_keys(samples, n, 0, hash, seed, NULL, NULL);
+    double original = group_keys(samples, n, (fx_slot_map){0}, hash, seed, NULL, NULL);
+    fx_slot_map map = fx_slot_map_for(rows);
     uint64_t best_squares = UINT64_MAX;
     double best_bytes = 0;
     for (size_t i = 0; i < candidates; ++i) {
@@ -115,7 +116,7 @@ fidx_status fidx_profile_pipelines(const fidx_key_view *keys, uint32_t count,
         fidx_pipeline_stats *s = &stats[i];
         s->nonnull = n;
         uint64_t squares;
-        s->entropy_bits = group_keys(samples, n, fx_slots(rows), hash, seed, s, &squares);
+        s->entropy_bits = group_keys(samples, n, map, hash, seed, s, &squares);
         s->conditional_bits = original > s->entropy_bits ? original - s->entropy_bits : 0;
         group_slots(samples, rows, s);
         if (squares < best_squares || (squares == best_squares && s->mean_bytes < best_bytes)) {

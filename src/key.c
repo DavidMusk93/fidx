@@ -93,14 +93,18 @@ fidx_key_view fx_slice(fidx_key_view key, fx_pipeline pipeline)
     return key;
 }
 
-uint64_t fx_hash(const void *key, size_t size, fx_pipeline pipeline, fidx_hash hash, uint64_t seed)
+uint64_t fx_fnv(const void *key, size_t size, uint64_t seed)
 {
-    fidx_key_view view = fx_slice((fidx_key_view){key, size}, pipeline);
-    const uint8_t *p = view.data;
-    size = view.size;
-    if (hash == FIDX_HASH_XXH64) return fx_xxh64(p, size, seed);
+    const uint8_t *p = key;
     uint64_t h = UINT64_C(0xcbf29ce484222325) ^ seed;
     for (size_t i = 0; i < size; ++i)
         h = (h ^ p[i]) * UINT64_C(0x100000001b3);
     return avalanche(h);
+}
+
+uint64_t fx_hash(const void *key, size_t size, fx_pipeline pipeline, fidx_hash hash, uint64_t seed)
+{
+    fidx_key_view view = fx_slice((fidx_key_view){key, size}, pipeline);
+    return hash == FIDX_HASH_XXH64 ? fx_xxh64(view.data, view.size, seed)
+                                   : fx_fnv(view.data, view.size, seed);
 }

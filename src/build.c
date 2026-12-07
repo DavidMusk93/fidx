@@ -20,7 +20,10 @@ struct fidx_writer {
     uint64_t seed, position;
     uint32_t groups, next, seen, identity;
     uint32_t *rows, *sizes;
-    uint32_t *counts, *row_slots;
+    fx_slot_map map;
+    uint32_t *counts, *row_slots, *cursor, *ids;
+    size_t counts_cap, row_cap, cursor_cap, ids_cap;
+    fx_buf group, offsets, posts, checkpoints;
     fidx_group_stats stats;
     bool active, poisoned, published;
 };
@@ -86,6 +89,12 @@ void fidx_writer_close(fidx_writer *w)
     free(w->sizes);
     free(w->counts);
     free(w->row_slots);
+    free(w->cursor);
+    free(w->ids);
+    free(w->group.p);
+    free(w->offsets.p);
+    free(w->posts.p);
+    free(w->checkpoints.p);
     free(w);
 }
 
@@ -167,49 +176,87 @@ fidx_status fidx_writer_skip(fidx_writer *w)
     return FIDX_OK;
 }
 
+static bool reserve_rows(uint32_t **data, size_t *capacity, uint32_t count)
+{
+    if (count <= *capacity) return true;
+    uint32_t *next = realloc(*data, (size_t)count * sizeof(*next));
+    if (!next) return false;
+    *data = next;
+    *capacity = count;
+    return true;
+}
+
 fidx_status fidx_writer_begin(fidx_writer *w)
 {
     if (!healthy(w) || w->active || w->next == w->groups ||
         w->rows[w->next] < FIDX_MIN_ROWS) return FIDX_INVALID;
     uint32_t rows = w->rows[w->next];
-    w->counts = calloc(fx_slots(rows), sizeof(*w->counts));
-    w->row_slots = malloc((size_t)rows * sizeof(*w->row_slots));
-    if (!w->counts || !w->row_slots) {
+    w->map = fx_slot_map_for(rows);
+    if (!reserve_rows(&w->counts, &w->counts_cap, w->map.slots) ||
+        !reserve_rows(&w->row_slots, &w->row_cap, rows)) {
         w->poisoned = true;
         return FIDX_NOMEM;
     }
+    memset(w->counts, 0, (size_t)w->map.slots * sizeof(*w->counts));
     w->seen = 0;
     w->active = true;
     return FIDX_OK;
 }
 
-static void add(fidx_writer *w, const void *key, size_t size, uint32_t slots)
+static inline void add_hash(fidx_writer *w, uint64_t hash)
 {
-    uint32_t slot = key ? (uint32_t)(fx_hash(key, size, w->pipeline, w->hash, w->seed) % slots)
-                        : UINT32_MAX;
+    uint32_t slot = fx_slot(hash, w->map);
     w->row_slots[w->seen++] = slot;
-    if (key) ++w->counts[slot];
+    ++w->counts[slot];
 }
 
 fidx_status fidx_writer_add(fidx_writer *w, const void *key, size_t size)
 {
     if (!healthy(w) || !w->active || w->seen == w->rows[w->next] || (!key && size))
         return FIDX_INVALID;
-    add(w, key, size, fx_slots(w->rows[w->next]));
+    if (key) add_hash(w, fx_hash(key, size, w->pipeline, w->hash, w->seed));
+    else w->row_slots[w->seen++] = UINT32_MAX;
     return FIDX_OK;
 }
 
-static int64_t get_offset(const uint8_t *offsets, size_t i, unsigned width)
-{
-    if (width == 4) {
-        int32_t value;
-        memcpy(&value, offsets + i * width, sizeof(value));
-        return value;
-    }
-    int64_t value;
-    memcpy(&value, offsets + i * width, sizeof(value));
-    return value;
-}
+/* Dispatched once per Arrow batch. Keep signed native-endian loads and check
+ * every offset, including null entries. Never hash before checking its range. */
+#define FX_BATCH_LOOP(TYPE, NULLABLE, SLICED, HASH) do {                       \
+    const uint8_t *position = offsets;                                         \
+    position += (size_t)start * sizeof(TYPE);                                  \
+    TYPE previous;                                                            \
+    memcpy(&previous, position, sizeof(previous));                            \
+    if (previous < 0 || (uint64_t)previous > size) return FIDX_INVALID;         \
+    for (size_t i = start; i < (size_t)end; ++i) {                             \
+        TYPE next;                                                            \
+        position += sizeof(next);                                             \
+        memcpy(&next, position, sizeof(next));                                 \
+        if (next < previous || (uint64_t)next > size) {                        \
+            w->poisoned = true;                                               \
+            return FIDX_INVALID;                                              \
+        }                                                                     \
+        if (!(NULLABLE) || (valid[i / 8] & (1u << (i % 8)))) {                 \
+            fidx_key_view key = {bytes + (size_t)previous,                    \
+                                 (size_t)(next - previous)};                 \
+            if (SLICED) key = fx_slice(key, w->pipeline);                     \
+            add_hash(w, HASH(key.data, key.size, w->seed));                   \
+        } else {                                                              \
+            w->row_slots[w->seen++] = UINT32_MAX;                              \
+        }                                                                     \
+        previous = next;                                                      \
+    }                                                                         \
+    return FIDX_OK;                                                           \
+} while (0)
+
+#define FX_BATCH_HASH(TYPE, NULLABLE, SLICED) do {                             \
+    if (w->hash == FIDX_HASH_XXH64) FX_BATCH_LOOP(TYPE, NULLABLE, SLICED, fx_xxh64); \
+    FX_BATCH_LOOP(TYPE, NULLABLE, SLICED, fx_fnv);                              \
+} while (0)
+
+#define FX_BATCH_SLICE(TYPE, NULLABLE) do {                                   \
+    if (w->pipeline.sliced) FX_BATCH_HASH(TYPE, NULLABLE, true);               \
+    FX_BATCH_HASH(TYPE, NULLABLE, false);                                     \
+} while (0)
 
 fidx_status fidx_writer_batch(fidx_writer *w, uint32_t count, const void *offsets,
                               size_t offsets_size, unsigned width, const void *data, size_t size,
@@ -221,32 +268,28 @@ fidx_status fidx_writer_batch(fidx_writer *w, uint32_t count, const void *offset
         end + 1 > offsets_size / width ||
         (valid ? (end + 7) / 8 > validity_size : validity_size != 0)) return FIDX_INVALID;
     const uint8_t *bytes = data ? data : (const uint8_t *)"";
-    uint32_t slots = fx_slots(w->rows[w->next]);
-    int64_t previous = get_offset(offsets, start, width);
-    if (previous < 0 || (uint64_t)previous > size) return FIDX_INVALID;
-    for (size_t i = start; i < (size_t)end; ++i) {
-        int64_t next = get_offset(offsets, i + 1, width);
-        if (next < previous || (uint64_t)next > size) {
-            w->poisoned = true;
-            return FIDX_INVALID;
-        }
-        bool is_valid = !valid || (valid[i / 8] & (1u << (i % 8)));
-        add(w, is_valid ? bytes + (size_t)previous : NULL, (size_t)(next - previous), slots);
-        previous = next;
+    if (width == 4) {
+        if (valid) FX_BATCH_SLICE(int32_t, true);
+        FX_BATCH_SLICE(int32_t, false);
     }
-    return FIDX_OK;
+    if (valid) FX_BATCH_SLICE(int64_t, true);
+    FX_BATCH_SLICE(int64_t, false);
 }
+
+#undef FX_BATCH_SLICE
+#undef FX_BATCH_HASH
+#undef FX_BATCH_LOOP
 
 /* Counted buckets turn row-order input into contiguous sorted postings.
  * Do not give omitted buckets storage in the row-ID array. */
 static bool encode_group(fidx_writer *w, fx_buf *out)
 {
-    uint32_t rows = w->rows[w->next], slots = fx_slots(rows), retained = 0, occupied = 0;
-    uint32_t *cursor = malloc((size_t)slots * sizeof(*cursor));
-    uint32_t *ids = NULL;
-    fx_buf offsets = {0}, posts = {0}, checkpoints = {0};
-    bool ok = false;
-    if (!cursor) goto done;
+    uint32_t rows = w->rows[w->next], slots = w->map.slots, retained = 0, occupied = 0;
+    uint32_t omit_above = rows * 3 / 100;
+    if (!reserve_rows(&w->cursor, &w->cursor_cap, slots)) return false;
+    uint32_t *cursor = w->cursor;
+    fx_buf *offsets = &w->offsets, *posts = &w->posts, *checkpoints = &w->checkpoints;
+    offsets->n = posts->n = checkpoints->n = out->n = 0;
     fidx_group_stats stats = {0};
     uint32_t cards[FX_ROAR_MAX] = {0};
     for (uint32_t s = 0; s < slots; ++s) {
@@ -255,26 +298,26 @@ static bool encode_group(fidx_writer *w, fx_buf *out)
         occupied += count != 0;
         cards[s >> FX_ROAR_SHIFT] += count != 0;
         if (count > stats.largest_slot) stats.largest_slot = count;
-        if (fx_omit(count, rows)) {
+        if (count > omit_above) {
             ++stats.omitted_slots;
             stats.omitted_rows += count;
         } else {
             retained += count;
         }
     }
+    if (!reserve_rows(&w->ids, &w->ids_cap, retained)) return false;
+    uint32_t *ids = w->ids;
     if (retained) {
-        ids = malloc((size_t)retained * sizeof(*ids));
-        if (!ids) goto done;
         for (uint32_t r = 0; r < rows; ++r) {
             uint32_t slot = w->row_slots[r];
-            if (slot != UINT32_MAX && !fx_omit(w->counts[slot], rows)) ids[cursor[slot]++] = r;
+            if (slot != UINT32_MAX && w->counts[slot] <= omit_above) ids[cursor[slot]++] = r;
         }
     }
     uint32_t blocks = fx_ceil(slots, FX_ROAR_SPAN);
     size_t raw_size = fx_bitmap_bytes(slots), roar_size = fx_roar_size(cards, blocks);
     bool roaring = w->version == FX_V2 && roar_size < raw_size;
     size_t fixed = FX_GROUP_HEADER + (roaring ? roar_size : raw_size);
-    if (!fx_grow(out, fixed)) goto done;
+    if (!fx_grow(out, fixed)) return false;
     out->n = fixed;
     uint8_t *bits = out->p + FX_GROUP_HEADER, *rank = NULL;
     if (roaring) {
@@ -289,65 +332,52 @@ static bool encode_group(fidx_writer *w, fx_buf *out)
         uint32_t count = w->counts[s];
         if (!count) continue;
         if (rank) bits[s / 8] |= (uint8_t)(1u << (s % 8));
-        uint32_t offset = (uint32_t)posts.n;
-        if (!fx_var(&offsets, offset - previous_offset)) goto done;
+        uint32_t offset = (uint32_t)posts->n;
+        if (!fx_var(offsets, offset - previous_offset)) return false;
         if (ordinal % FX_STRIDE == 0) {
             uint8_t entry[8];
-            fx_put32(entry, (uint32_t)offsets.n);
+            fx_put32(entry, (uint32_t)offsets->n);
             fx_put32(entry + 4, offset);
-            if (!fx_append(&checkpoints, entry, sizeof(entry))) goto done;
+            if (!fx_append(checkpoints, entry, sizeof(entry))) return false;
         }
         ++ordinal;
         previous_offset = offset;
-        if (!fx_var(&posts, count)) goto done;
-        if (fx_omit(count, rows)) continue;
+        if (!fx_var(posts, count)) return false;
+        if (count > omit_above) continue;
         uint32_t previous_row = 0;
         for (uint32_t i = cursor[s] - count; i < cursor[s]; ++i) {
-            if (!fx_var(&posts, ids[i] - previous_row)) goto done;
+            if (!fx_var(posts, ids[i] - previous_row)) return false;
             previous_row = ids[i];
         }
     }
     fx_put32(out->p, occupied);
-    fx_put32(out->p + 4, (uint32_t)offsets.n);
-    fx_put32(out->p + 8, (uint32_t)posts.n);
+    fx_put32(out->p + 4, (uint32_t)offsets->n);
+    fx_put32(out->p + 8, (uint32_t)posts->n);
     fx_put32(out->p + 12, w->next | (roaring ? (uint32_t)FX_GROUP_ROARING << FX_GROUP_TAG_SHIFT : 0));
-    if (!fx_append(out, offsets.p, offsets.n) ||
-        !fx_append(out, checkpoints.p, checkpoints.n) ||
-        !fx_append(out, posts.p, posts.n)) goto done;
+    if (!fx_append(out, offsets->p, offsets->n) ||
+        !fx_append(out, checkpoints->p, checkpoints->n) ||
+        !fx_append(out, posts->p, posts->n)) return false;
     uint8_t crc[FX_CRC];
     fx_put32(crc, fx_crc_extend(fx_version_identity(w->identity, w->version), out->p, out->n));
-    ok = fx_append(out, crc, sizeof(crc));
-    if (ok) {
-        stats.occupied_slots = occupied;
-        w->stats = stats;
-    }
-done:
-    free(cursor);
-    free(ids);
-    free(offsets.p);
-    free(posts.p);
-    free(checkpoints.p);
-    return ok;
+    if (!fx_append(out, crc, sizeof(crc))) return false;
+    stats.occupied_slots = occupied;
+    w->stats = stats;
+    return true;
 }
 
 fidx_status fidx_writer_end(fidx_writer *w)
 {
     if (!healthy(w) || !w->active || w->seen != w->rows[w->next]) return FIDX_INVALID;
-    fx_buf group = {0};
+    fx_buf *group = &w->group;
     fidx_status status = FIDX_OK;
-    if (!encode_group(w, &group)) status = FIDX_NOMEM;
-    else if (!fx_write(w->fd, group.p, group.n, w->position)) status = FIDX_IO;
+    if (!encode_group(w, group)) status = FIDX_NOMEM;
+    else if (!fx_write(w->fd, group->p, group->n, w->position)) status = FIDX_IO;
     if (status == FIDX_OK) {
-        w->sizes[w->next++] = (uint32_t)group.n;
-        w->position += group.n;
+        w->sizes[w->next++] = (uint32_t)group->n;
+        w->position += group->n;
     } else {
         w->poisoned = true;
     }
-    free(group.p);
-    free(w->counts);
-    free(w->row_slots);
-    w->counts = NULL;
-    w->row_slots = NULL;
     w->active = false;
     return status;
 }

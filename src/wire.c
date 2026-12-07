@@ -119,14 +119,13 @@ bool fx_append(fx_buf *buf, const void *p, size_t n)
 
 bool fx_var(fx_buf *buf, uint32_t n)
 {
-    uint8_t bytes[5];
-    size_t size = 0;
-    do {
-        uint8_t b = (uint8_t)(n & 127);
+    if (buf->capacity - buf->n < 5 && !fx_grow(buf, 5)) return false;
+    while (n >= 128) {
+        buf->p[buf->n++] = (uint8_t)((n & 127) | 128);
         n >>= 7;
-        bytes[size++] = n ? (uint8_t)(b | 128) : b;
-    } while (n);
-    return fx_append(buf, bytes, size);
+    }
+    buf->p[buf->n++] = (uint8_t)n;
+    return true;
 }
 
 fidx_status fx_read(int fd, void *p, size_t n, uint64_t at)

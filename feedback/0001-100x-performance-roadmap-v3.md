@@ -1,7 +1,7 @@
 ---
 id: "0001"
 title: "100x Performance Roadmap: Zero-Copy 3-Tier v3 Format, Fingerprints & Parallel Radix Build"
-status: proposed
+status: in_progress
 priority: P0
 area: [wire-format, lookup, build, io, parquet]
 created: 2026-12-07
@@ -218,3 +218,14 @@ TARGET (v3 Final-Stage) — Zero-Copy, 3-Tier, Fingerprint-Gated, Page-Framed:
 ## Decision & Verification Log
 
 - **2026-12-07**: Proposed from full codebase audit of commit `b72919a`.
+- **Baseline (`667f7ccac4f84d26b107891a73f72679d5472e8b`)**: Zig 0.17.0 release
+  and Fil-C passed all four DST seeds with `-Werror` (Zig CTest: 0.31 s).
+  `fidx-micro bench` with CRoaring 4.3.12 passed equality; median modulo
+  took 3.344 ns/probe using division and 0.833 ns using a corrected reciprocal.
+  The reproducible Parquet fixture used seed 1729, 8 × 65,536 rows, 26,579,776
+  input bytes and 49 queries. On CPU 62, XXH64 build used 2,231 ms summed
+  column wall time (2,110 ms in C) and wrote 3,503,967 index bytes, excluding
+  Bloom. Five repeats per cache mode gave median FIDX cold/warm replay
+  of 1,295/903 ms and Bloom of 855/643 ms. FIDX read 6,046 data pages versus
+  Bloom's 29,568. Both returned 42,840 exact rows with digest
+  `7e6f8f476b277c4361d3c7eeedf1315e01679aaaf8fd9d87a43192b5f37b9772`.
