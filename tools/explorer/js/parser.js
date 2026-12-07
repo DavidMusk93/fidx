@@ -33,13 +33,13 @@ export class BlobSource {
 }
 
 export async function openFile(source) {
-  const prefix = await source.read(0, Math.min(source.size, 64));
+  const prefix = await source.read(0, Math.min(source.size, 512));
   const d = dv(prefix), magic = text.decode(prefix.subarray(0, 4));
   check(magic === 'FIDB' || magic === 'FIDX', 'Expected FIDX or FIDB magic');
   if (magic === 'FIDX') {
     const sealed = prefix[4] === 5;
     const entry = {start: 0, size: source.size - (sealed ? 4 : 0)};
-    entry.member = await readMember(source, entry, sealed);
+    entry.member = await readMember(source, entry, sealed, undefined, prefix);
     entry.name = entry.member.name;
     return {magic, version: entry.member.version, source, columns: [entry], sealed, fields: entry.member.fields};
   }
@@ -49,7 +49,8 @@ export async function openFile(source) {
   const payloadEnd = source.size - (sealed ? 4 : 0);
   check(version >= 1 && version <= 4 && count >= 1 && count <= 1024 && size >= start + 4 + count * 21 &&
     size <= Math.min(payloadEnd, 8 * 1024 * 1024), 'Invalid FIDB envelope');
-  const header = await source.read(0, size), h = dv(header);
+  const header = size <= prefix.length ? prefix.subarray(0, size) : await source.read(0, size);
+  const h = dv(header);
   const identity = header.subarray(16, 48), stored = u32(h, size - 4);
   check(stored === (sealed ? 0 : crc32(header.subarray(0, -4))), 'FIDB header checksum mismatch');
   const fields = [field('Magic', magic, 0, 4), field('FIDB version', version, 4, 4),
@@ -65,7 +66,8 @@ export async function openFile(source) {
     const nameBytes = header.subarray(at + 20, at + 20 + nameLength);
     check(!nameBytes.includes(0) && (!previous || compareBytes(previous, nameBytes) < 0), 'Invalid FIDB name order');
     const name = text.decode(nameBytes);
-    columns.push({name, nameBytes, start: offset, size: length, padding: range(next, offset - next), fields: [
+    const prefetch = next < prefix.length ? prefix.subarray(next, Math.min(prefix.length, offset + length)) : undefined;
+    columns.push({name, nameBytes, prefetch, start: offset, size: length, padding: range(next, offset - next), fields: [
       field('Member offset', offset, at, 8), field('Member bytes', length, at + 8, 8),
       field('Name length', nameLength, at + 16, 4), field('Column name', name, at + 20, nameLength),
     ]});
@@ -89,11 +91,11 @@ export async function openFile(source) {
 export async function openMember(file, index) {
   const entry = file.columns[index];
   check(entry, 'Column outside envelope');
-  if (!entry.member) {
-    if (entry.padding.size) check(zero(await file.source.read(entry.padding.start, entry.padding.size)), 'Nonzero member alignment bytes');
-    entry.member = await readMember(file.source, entry, file.sealed, file.identity);
-  }
-  return entry.member;
+  if (entry.member) return entry.member;
+  entry.pending ??= readMember(file.source, entry, file.sealed, file.identity, entry.prefetch)
+    .then(member => entry.member = member)
+    .finally(() => { delete entry.pending; });
+  return entry.pending;
 }
 
 function tierBytes(version, tier, count) {
@@ -105,10 +107,14 @@ function tierBytes(version, tier, count) {
 const slotsFor = rows => align(Math.floor(rows * 11 / 10), 8);
 const rawSize = slots => slots / 8 + Math.ceil(slots / 512) * 4;
 
-async function readMember(source, entry, sealed, expected) {
+async function readMember(source, entry, sealed, expected, prefetched) {
   const start = entry.start;
   check(entry.size >= 72, 'Truncated FIDX member');
-  const prefix = await source.read(start, 72), d = dv(prefix);
+  const padding = entry.padding?.size ?? 0;
+  const window = prefetched?.length >= padding + 72 ? prefetched
+    : await source.read(start - padding, padding + Math.min(512, entry.size));
+  check(zero(window.subarray(0, padding)), 'Nonzero member alignment bytes');
+  const prefix = window.subarray(padding), d = dv(prefix);
   const version = prefix[4], size = u32(d, 8), groups = u32(d, 20);
   const hash = prefix[24], seed = u64(d, 28), nameLength = u32(d, 68);
   const tiered = version >= 3;
@@ -118,7 +124,8 @@ async function readMember(source, entry, sealed, expected) {
     hash >= 1 && hash <= (tiered ? 3 : 2) && groups <= MAX_GROUPS && nameLength >= 1 && nameLength <= 4096 &&
     u64(d, 12) === BigInt(entry.size) && size >= headerSize(1) && size <= Math.min(entry.size, headerSize(64)),
   'Invalid FIDX header');
-  const header = await source.read(start, size), h = dv(header);
+  const header = size <= prefix.length ? prefix.subarray(0, size) : await source.read(start, size);
+  const h = dv(header);
   const identity = header.subarray(36, 68), nameBytes = header.subarray(72, 72 + nameLength);
   const name = text.decode(nameBytes), pipeLength = u32(h, 72 + nameLength);
   const pipeStart = 76 + nameLength, pipeBytes = header.subarray(pipeStart, pipeStart + pipeLength);

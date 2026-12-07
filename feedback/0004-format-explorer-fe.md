@@ -114,10 +114,22 @@ Browser (100% Client-Side, File/Blob slice -> DataView, handles 200 MB+ files la
 
 - **2026-12-07**: Proposed following `0003` completion (`b75003e`).
 
-- **Stage 1:** Node and the C fixture agreed on 704 lookups across 11 files
+- **Stage 1 (`943d578a058f6dfd867bcde5cb0bf97006678eb6`):** Node and the C fixture agreed on 704 lookups across 11 files
   (FIDX v1–v5 and FIDB v1–v4) and on 873 vectors for all three hashes and
   both checksum algorithms. Tests cover legacy bitmap and Roaring containers,
   prefix eligibility, Bloom rejection, inline hits, BP128 and StreamVByte
   frames, PAGE_MAP ranges, and checksum corruption. All five CTest tests
   passed. Opening and tracing a miss in each of the three real FIDB packages
   from `0003` read 984–1,048 bytes per file in the Node range reader.
+
+- **Stage 2:** Chromium verified the proportional map, offset-synchronized
+  hex and ASCII, Bloom lanes, inline slots, both frame codecs, page-map
+  fields, CRC verification, themes, and a 390 px viewport without page
+  overflow. The built-in demo is a 5,244-byte C-generated FIDB v4 with a
+  v5 member and synthetic PAGE_MAP. The first view of a 241,767,424-byte
+  package containing 12 C-generated real corpus members rendered in
+  51–71 ms across five opens, reading 1,283 bytes before the first view.
+  The package includes two sets of aliases of the same four indexed real
+  columns to exercise a single file over 200 MB. Tier totals refine the
+  envelope's proportional map after the first render; no index payload
+  is loaded to calculate them. CTest remained 5/5.
