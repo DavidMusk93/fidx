@@ -1,7 +1,7 @@
 ---
 id: "0001"
 title: "100x Performance Roadmap: Zero-Copy 3-Tier v3 Format, Fingerprints & Parallel Radix Build"
-status: in_progress
+status: done
 priority: P0
 area: [wire-format, lookup, build, io, parquet]
 created: 2026-12-07
@@ -266,7 +266,8 @@ TARGET (v3 Final-Stage) — Zero-Copy, 3-Tier, Fingerprint-Gated, Page-Framed:
   Summed build wall time was 624 → 643 ms with unchanged member bytes.
   `fidx-micro` with CRoaring 4.3.12 passed equality (3.328 ns division,
   0.818 ns reciprocal). This fixture does not show the target latency gain.
-- **Stage 4**: The writer builds independent groups, appends them in ordinal
+- **Stage 4 (`7b93eeb5b82f2114d13dbc3282fe94bcabb0db55`)**: The writer builds
+  independent groups, appends them in ordinal
   order, and can publish a FIDB with one file sync plus a parent directory
   sync. Stable high-digit histogram and scatter preserve the earlier
   ascending `(hash, row)` order; only large buckets refine another digit.
@@ -285,7 +286,8 @@ TARGET (v3 Final-Stage) — Zero-Copy, 3-Tier, Fingerprint-Gated, Page-Framed:
   default. Four workers with XXH3 took 181 ms unpacked and 191 ms packed
   (0.147 and 0.139 GB/s respectively). Packed and unpacked replay both
   returned the same 42,840 rows and full-scan digest as the baseline,
-  with 5,712 pages read. Packed cold/warm replay measured 502/330 ms.
+  with 5,712 pages read. Packed cold/warm replay measured 502/330 ms with
+  XXH3. Unpacked XXH64 measured 622/302 ms.
   The four required acceptance gates passed; the speedup targets were
   not reached on this fixture. Native Roaring postings, galloping/SIMD
   intersections, accelerated legacy IEEE CRC, and the native Parquet
