@@ -1,7 +1,7 @@
 ---
 id: "0002"
 title: "Compact v3 Page-CRC Layout, Single-Pass Multi-Column Build & 25GB+ Native Benchmark"
-status: in_progress
+status: done
 priority: P0
 area: [wire-format, lookup, build, bench, parquet]
 created: 2026-12-07
@@ -174,7 +174,8 @@ AFTER (Compact Page-CRC v3/v4 + Native 25GB+ Harness):
   20,361,728 to 15,406,080 bytes. The original 5 MiB target is below the
   14,411,776-byte directory-plus-posting floor for that fixture under the
   specified layout. The build speed target was also not met.
-- **Stage 2**: Legacy v4 build, one-pass v4 on one core, and one-pass v4
+- **Stage 2 (`6fa4f73b6237807daf7fd49ce91bd82be6c66929`)**: Legacy v4
+  build, one-pass v4 on one core, and one-pass v4
   with two workers emitted identical 200,389,632-byte sidecars. Wall/CPU
   times were 22.45/22.26 s, 22.58/22.40 s, and 22.31/23.33 s,
   respectively. Time summed inside writer calls was 3.87, 3.86, and
@@ -248,3 +249,91 @@ AFTER (Compact Page-CRC v3/v4 + Native 25GB+ Harness):
   | v2 warm | 61.84 / 60.70 | 9,733 | 7.584 | 27.60 | 0.494 |
   | v4 cold | 60.10 / 58.38 | 9,322 | 7.291 | 6.85 | 2.962 |
   | v4 warm | 55.35 / 55.18 | 9,322 | 7.291 | 6.85 | 0.185 |
+- **Stage 3 (`3e51789019e970afb8640dd59adf9227b908d612`)**: The
+  checked frame header still skips compressed bodies whose last row
+  precedes the next candidate. The merge gallops when the posting
+  counts differ by at least 16×, uses AVX2 or NEON for balanced
+  postings, and falls back to scalar. The wire format did not change.
+  All four DST seeds passed with GCC, Zig, Fil-C, and QEMU AArch64.
+  The DST checks ordered matches, empty intersections, tails, and
+  corruption in a later posting page traversed by a skewed merge.
+  GCC exercised 65/65 changed executable library lines.
+
+  `fidx-bench merge` timed 96 warm iterations per pair on one core.
+  The same benchmark linked against the Stage 2 and Stage 3 libraries
+  used the same real v4 sidecars. Candidate counts, checksums and
+  fallback status matched. Times are p50 / p95 / p99 of per-pair
+  means in µs. The final column is the median of paired speedups.
+
+  | Pair class | Cases | Stage 2 | Stage 3 | Speedup |
+  | --- | ---: | ---: | ---: | ---: |
+  | Skewed (median size ratio 52.9×) | 230 | 5.602 / 10.631 / 15.461 | 4.074 / 6.709 / 9.936 | 1.34× |
+  | Balanced (median ratio 1.30×) | 786 | 5.524 / 51.158 / 100.978 | 4.300 / 30.984 / 53.591 | 1.24× |
+
+  Whole-file v4 lookup used the Stage 2 workload and measurement
+  procedure. The stage preserved candidate counts, logical bytes,
+  fallback counts, zero allocations and zero `pread` calls. Both
+  stages measured 61,523,712 logical bytes per cache mode and
+  95,514,624 / 0 kernel bytes cold / warm, over 288 samples per mode.
+  Times are p50 / p95 / p99 in µs.
+  The skewed merge did not meet the 5× target.
+
+  | Cache | Case | Samples | Stage 2 | Stage 3 |
+  | --- | --- | ---: | ---: | ---: |
+  | Cold | Miss | 54 | 6488 / 10151 / 16357 | 6160 / 9568 / 10950 |
+  | Cold | 1-hit | 54 | 13613 / 29313 / 37059 | 13644 / 26420 / 39710 |
+  | Cold | 10-hit | 18 | 23141 / 29552 / 29552 | 24005 / 27417 / 27417 |
+  | Cold | AND 2 | 54 | 18481 / 46222 / 53569 | 19004 / 46016 / 48168 |
+  | Cold | AND 3 | 54 | 28853 / 72576 / 77400 | 28500 / 71168 / 73085 |
+  | Cold | AND 4 | 54 | 32848 / 111013 / 140275 | 34363 / 111178 / 112445 |
+  | Warm | Miss | 54 | 5.78 / 10.96 / 23.55 | 6.75 / 11.91 / 13.99 |
+  | Warm | 1-hit | 54 | 20.04 / 57.33 / 68.19 | 18.90 / 53.93 / 60.60 |
+  | Warm | 10-hit | 18 | 31.36 / 186.58 / 186.58 | 35.75 / 238.53 / 238.53 |
+  | Warm | AND 2 | 54 | 33.92 / 683.63 / 756.30 | 32.05 / 604.36 / 666.88 |
+  | Warm | AND 3 | 54 | 55.46 / 1267.76 / 1388.52 | 57.24 / 1052.28 / 1081.42 |
+  | Warm | AND 4 | 54 | 44.64 / 150.97 / 196.92 | 44.40 / 130.31 / 180.03 |
+
+  Native Arrow 20 replay and an independent batched native full scan
+  returned all 369 oracle rows for 96 equality and conjunction queries
+  over the 25.66 GB corpus. Both modes agreed cold and warm. The native
+  scan reads all rows of the four referenced columns once per batch.
+  Replay evaluates dictionary-only chunks first, rechecks each term
+  against Parquet, and shares selected pages across queries in the same
+  row group. In the first experiment, replaying queries separately took
+  24.74 s cold / 20.98 s warm, requested 4.966 GB in 3,211 ranges, and
+  decoded 6,928 data pages. Sharing the reads removed that regression.
+
+  | Source | Queries / exact rows | Native full scan cold / warm (s) | Indexed cold / warm (s) | Page-map setup (s) |
+  | --- | ---: | ---: | ---: | ---: |
+  | 1 | 33 / 135 | 5.72 / 5.42 | 5.00 / 4.08 | 4.23 |
+  | 2 | 32 / 123 | 5.93 / 5.21 | 3.19 / 2.31 | 4.22 |
+  | 3 | 31 / 111 | 5.88 / 5.07 | 3.65 / 2.80 | 4.12 |
+  | Total | 96 / 369 | 17.52 / 15.69 | 11.84 / 9.19 | 12.57 |
+
+  | Scope | Compressed Parquet (GB) | Ranges | Data pages | Sidecar (MB) | Kernel cold / warm (GB) |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Full scan | 2.882 | 196 | 4,212 | 0 | 2.883 / 0 |
+  | Indexed replay | 1.742 | 564 | 2,358 | 20.21 | 1.946 / 0 |
+
+  Native replay was 1.48× faster cold and 1.71× faster warm after
+  setup. It used FIDX candidates in 1,475 query/group pairs and fell
+  back to Parquet in 90. It requested dictionaries 44 times per pass;
+  the real queries had no dictionary-only rejection. A separate
+  nullable V2-page fixture with prefix queries and mixed encodings
+  matched its scan and exercised two dictionary rejections.
+
+  The corpus had no Parquet offset indexes. Page-map setup read
+  2.882 GB in 196 compressed chunks; 87 chunks were mapped
+  without decompressing their data pages. Setup took 12.57 s versus
+  13.76 s in the initial experiment that decompressed all chunks.
+  Charging setup to the measured cold replay gives 24.41 s, so a
+  one-off gain was not demonstrated. Source SHA-256 took another
+  29.11 s and was shared by both benchmark arms.
+
+  The exact `result_digest` values, by source:
+
+  ```text
+  1cd32af53184314d115ba18f7534a322735d0c9098ade36c6b663798e7115c56
+  6f2c151bdc4baec30c37a140793670441471df137d24ba6f9b8811e72c9d984e
+  d8a7e037be346c37c26cf4fbe5c495147f5fc06f192f4d4518bab6e4bdfb6c1a
+  ```
