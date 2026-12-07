@@ -284,7 +284,7 @@ static fidx_status check_shared(const fidx_block *b, const uint8_t *prefix, uint
         uint64_t length = fx_u64(p + 8), extent = FX_SHARED_COLUMN + name_len + pipe_len +
                           (uint64_t)groups * FX_SHARED_LAYOUT;
         if (!name_len || name_len > FX_COLUMN_MAX || !pipe_len || pipe_len > FX_PIPE_MAX ||
-            !fx_valid_hash(p[27]) || (flags & ~FX_DENSE_FILTER) || p[30] || p[31] ||
+            !fx_valid_hash(p[27]) || (flags & ~FX_LAYOUT_FLAGS) || p[30] || p[31] ||
             extent > (size_t)(end - p) || fx_u64(p) != next ||
             length > size - next) return FIDX_CORRUPT;
         const uint8_t *name = p + FX_SHARED_COLUMN, *pipe = name + name_len;

@@ -10,7 +10,7 @@
 static const uint8_t kSource[FIDX_SOURCE_BYTES] = {0x46, 0x49, 0x44, 0x58};
 static const uint64_t kSeed = UINT64_C(0xfedcba9876543210);
 static const uint32_t kRows[] = {2048, 12, 1024, 180000};
-static const char *const kQueries[] = {"solo", "common", "absent", "a/range", "a", "", "abc/solo", "abc/common"};
+static const char *const kQueries[] = {"solo", "common", "absent", "a/range", "a", "", "abc/solo", "abc/common", "dense-8999"};
 
 static void require(bool ok)
 {
@@ -249,7 +249,7 @@ int main(int argc, char **argv)
     oracle(output, "shared.fidx", "key");
     fidx_writer_close(shared[0]);
     fidx_writer_close(shared[1]);
-    for (uint16_t flags = 0; flags <= 1; ++flags) {
+    for (uint16_t flags = 0; flags <= 3; ++flags) {
         char name[] = "v6-flags0.fidx";
         name[8] = (char)('0' + flags);
         path(output, argv[1], name);

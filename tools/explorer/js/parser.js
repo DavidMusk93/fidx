@@ -116,7 +116,7 @@ async function readSharedBlock(source, prefix, size, count) {
     const nameLength = u16(h, at + 24), pipeLength = header[at + 26], hash = header[at + 27], flags = u16(h, at + 28);
     const recordSize = 32 + nameLength + pipeLength + groups * 12;
     check(nameLength >= 1 && nameLength <= 4096 && pipeLength >= 1 && pipeLength <= 64 &&
-      hash >= 1 && hash <= 3 && !(flags & ~1) && u16(h, at + 30) === 0 && recordSize <= size - at &&
+      hash >= 1 && hash <= 3 && !(flags & ~3) && u16(h, at + 30) === 0 && recordSize <= size - at &&
       offset === next && length <= payloadEnd - next, 'Invalid shared column metadata or extent');
     const nameBytes = header.subarray(at + 32, at + 32 + nameLength);
     const pipeBytes = header.subarray(at + 32 + nameLength, at + 32 + nameLength + pipeLength);
@@ -175,7 +175,7 @@ export async function openMember(file, index) {
 
 function tierBytes(version, tier, count, flags = 0) {
   const filter = tier === 'filter';
-  if (version === 6 && filter && (flags & 1)) return count * 32;
+  if (version === 6 && (flags & (filter ? 1 : 2))) return count * (filter ? 32 : 96);
   if (version === 3) return count * (filter ? 64 : 128);
   const capacity = filter ? 127 : 42, width = filter ? 32 : 96, tail = count % capacity;
   return Math.floor(count / capacity) * PAGE + (tail ? align(tail * width + 4, 64) : 0);
@@ -203,7 +203,7 @@ async function readMember(source, entry, sealed, expected, prefetched) {
   const tiered = version >= 3;
   const headerSize = length => tiered ? align(80 + nameLength + length + 16 * groups, 64) : 80 + nameLength + length + 9 * groups;
   check(text.decode(prefix.subarray(0, 4)) === 'FIDX' && version >= 1 && version <= 6 && sealed === (version >= 5) &&
-    prefix[5] === 0 && (version === 6 ? !(flags & ~1) : flags === 0) &&
+    prefix[5] === 0 && (version === 6 ? !(flags & ~3) : flags === 0) &&
     prefix[25] === Math.min(version, 3) && zero(prefix.subarray(26, 28)) &&
     hash >= 1 && hash <= (tiered ? 3 : 2) && groups <= MAX_GROUPS && nameLength >= 1 && nameLength <= 4096 &&
     u64(d, 12) === BigInt(entry.size) && size >= headerSize(1) && size <= Math.min(entry.size, headerSize(64)),
@@ -304,7 +304,7 @@ export async function readTier(member, group, tier, index) {
   const filter = tier === 'filter', count = filter ? group.filters : group.buckets;
   check(index >= 0 && Number.isInteger(index) && index < count, 'Tier record outside group');
   const width = filter ? 32 : 96, extent = group[tier];
-  const dense = member.version === 6 && filter && Boolean(member.flags & 1);
+  const dense = member.version === 6 && Boolean(member.flags & (filter ? 1 : 2));
   const capacity = dense || member.version === 3 ? 1 : filter ? 127 : 42;
   const unit = Math.floor(index / capacity);
   const offset = dense ? index * width : member.version === 3 ? index * (width + 32) : unit * PAGE;

@@ -64,3 +64,17 @@ C/JavaScript parity passes on 16 files and 1,024 fixture lookups, including
 passes 1,035 term/group comparisons and independent page plans. CTest is
 5/5. Chromium checks the shared catalog, exact row-count byte highlights,
 dense Bloom inspection, inline/list/miss traces and 390-pixel layout.
+
+## Dense bucket records
+
+V6 flag bit 1 stores each bucket in exactly 96 bytes, with no tier padding.
+On the first real source this removes 415,296 bytes. Its bucket storage
+equals active payload at 25,964,544 bytes. Both dense tiers together remove
+449,760 bytes; shared metadata removes another 659 bytes. The final first
+source sidecar occupies 63,758,601 bytes.
+
+All four v6 flag combinations pass C/JavaScript parity, including 1024-bucket
+groups crossing the old 42-record page boundaries. The 18-file fixture suite
+covers 1,296 lookups. All 1,035 real first-source term/group results are
+byte-identical to the original v5 sidecar's native oracle. CTest 5/5 and
+browser inspection of both tiers pass.

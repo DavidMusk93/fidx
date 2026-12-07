@@ -216,14 +216,14 @@ fidx_status fidx_writer_use_v5(fidx_writer *w) { return select_tiered(w, FX_V5);
 fidx_status fidx_writer_use_v6(fidx_writer *w)
 {
     fidx_status status = select_tiered(w, FX_V6);
-    if (status == FIDX_OK) w->flags = FX_DENSE_FILTER;
+    if (status == FIDX_OK) w->flags = FX_LAYOUT_FLAGS;
     return status;
 }
 
 fidx_status fidx_writer_set_layout_flags(fidx_writer *w, uint16_t flags)
 {
     if (!healthy(w) || w->version != FX_V6 || w->active || w->next ||
-        (flags & ~FX_DENSE_FILTER)) return FIDX_INVALID;
+        (flags & ~FX_LAYOUT_FLAGS)) return FIDX_INVALID;
     w->flags = flags;
     return FIDX_OK;
 }

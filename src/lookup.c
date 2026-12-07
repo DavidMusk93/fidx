@@ -173,7 +173,7 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
         !((r->version == FX_V1 && prefix[25] == FX_REP_RAW) ||
           (r->version == FX_V2 && prefix[25] == FX_REP_TAGGED) ||
           (tiered && prefix[25] == FX_REP_TIERED)) ||
-        prefix[5] || (r->version == FX_V6 ? (r->flags & ~FX_DENSE_FILTER) : r->flags) ||
+        prefix[5] || (r->version == FX_V6 ? (r->flags & ~FX_LAYOUT_FLAGS) : r->flags) ||
         !fx_valid_hash(prefix[24]) ||
         (!tiered && prefix[24] == FIDX_HASH_XXH3_64) ||
         prefix[26] || prefix[27] ||
