@@ -17,6 +17,9 @@ relative to the file. Earlier envelopes can contain unaligned columns.
 
 The first 72 bytes and following name and pipeline fields use the legacy
 column layout, except the version and representation bytes are both `3`.
+Hash ID `3` is seeded [XXH3-64](https://github.com/Cyan4973/xxHash/blob/v0.8.3/doc/xxhash_spec.md)
+with the standard secret and the header seed (`XXH3_64bits_withSeed`).
+IDs `1` and `2` retain their original meaning; ID `3` is valid only in v3.
 The pipeline is followed by one 16-byte descriptor per group: row count,
 directory bucket count, posting page count, and filter block count, as four
 `u32`s. Zero padding precedes the final `u32` IEEE CRC-32 of the preceding

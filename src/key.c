@@ -105,6 +105,7 @@ uint64_t fx_fnv(const void *key, size_t size, uint64_t seed)
 uint64_t fx_hash(const void *key, size_t size, fx_pipeline pipeline, fidx_hash hash, uint64_t seed)
 {
     fidx_key_view view = fx_slice((fidx_key_view){key, size}, pipeline);
-    return hash == FIDX_HASH_XXH64 ? fx_xxh64(view.data, view.size, seed)
-                                   : fx_fnv(view.data, view.size, seed);
+    if (hash == FIDX_HASH_XXH64) return fx_xxh64(view.data, view.size, seed);
+    if (hash == FIDX_HASH_XXH3_64) return fx_xxh3(view.data, view.size, seed);
+    return fx_fnv(view.data, view.size, seed);
 }

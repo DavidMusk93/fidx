@@ -16,8 +16,8 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(-Wall -Wextra -Wconversion -Wshadow -Wpedantic)
 endif()
 
-add_library(fidx src/block.c src/build.c src/key.c src/lookup.c src/occupancy.c
-  src/profile.c src/v3.c src/wire.c src/xxh64.c)
+add_library(fidx src/block.c src/build.c src/crc32c.c src/key.c src/lookup.c src/occupancy.c
+  src/profile.c src/v3.c src/wire.c src/xxh64.c src/xxh3.c)
 target_link_libraries(fidx PRIVATE m)
 target_include_directories(fidx PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
@@ -25,6 +25,7 @@ target_include_directories(fidx PUBLIC
 install(TARGETS fidx ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
   LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES include/fidx.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES docs/xxhash-license.txt DESTINATION "${CMAKE_INSTALL_DATADIR}/fidx")
 
 if(BUILD_TESTING)
   add_executable(fidx-dst tests/dst.c)
@@ -64,7 +65,7 @@ if(FIDX_ROARING_REAL)
   endif()
   # roaring.c includes the production column reader to verify inputs.
   add_executable(fidx-roaring-real bench/real_layout/roaring.c
-    src/block.c src/key.c src/occupancy.c src/v3.c src/wire.c src/xxh64.c)
+    src/block.c src/crc32c.c src/key.c src/occupancy.c src/v3.c src/wire.c src/xxh64.c src/xxh3.c)
   target_include_directories(fidx-roaring-real PRIVATE include src)
   target_include_directories(fidx-roaring-real SYSTEM PRIVATE "${ROARING_INCLUDE_DIR}")
   target_link_libraries(fidx-roaring-real PRIVATE "${ROARING_LIBRARY}")

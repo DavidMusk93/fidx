@@ -89,11 +89,51 @@ uint32_t fx3_unit_crc(uint32_t identity, uint32_t group, uint32_t index,
     return fx_crc32c(fx_crc32c(identity, domain, sizeof(domain)), p, unit - FX_CRC);
 }
 
-int fx3_compare_pair(const void *a, const void *b)
+static void radix_pairs(fx3_pair *pairs, fx3_pair *scratch, uint32_t count, unsigned shift)
 {
-    const fx3_pair *x = a, *y = b;
-    if (x->hash != y->hash) return (x->hash > y->hash) - (x->hash < y->hash);
-    return (x->row > y->row) - (x->row < y->row);
+    if (count <= 24) {
+        for (uint32_t i = 1; i < count; ++i) {
+            fx3_pair pair = pairs[i];
+            uint32_t j = i;
+            while (j && pairs[j - 1].hash > pair.hash) {
+                pairs[j] = pairs[j - 1];
+                --j;
+            }
+            pairs[j] = pair;
+        }
+        return;
+    }
+    /* Histogram, then stable scatter on one high digit. Refine only
+     * oversized buckets; common duplicate keys need no scatter at all. */
+    uint32_t end[256] = {0}, cursor[256], total = 0;
+    uint64_t different = 0, first = pairs[0].hash;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint64_t h = pairs[i].hash;
+        different |= h ^ first;
+        ++end[(h >> shift) & 255];
+    }
+    if (!different) return;
+    if (end[(first >> shift) & 255] == count) {
+        radix_pairs(pairs, scratch, count, shift - 8);
+        return;
+    }
+    for (unsigned i = 0; i < 256; ++i) {
+        cursor[i] = total;
+        total += end[i];
+        end[i] = total;
+    }
+    for (uint32_t i = 0; i < count; ++i)
+        scratch[cursor[(pairs[i].hash >> shift) & 255]++] = pairs[i];
+    memcpy(pairs, scratch, (size_t)count * sizeof(*pairs));
+    if (shift)
+        for (uint32_t begin = 0, i = 0; i < 256; begin = end[i++])
+            if (end[i] - begin > 1)
+                radix_pairs(pairs + begin, scratch + begin, end[i] - begin, shift - 8);
+}
+
+void fx3_sort_pairs(fx3_pair *pairs, fx3_pair *scratch, uint32_t count)
+{
+    radix_pairs(pairs, scratch, count, 56);
 }
 
 static uint32_t run_end(const fx3_pair *pairs, uint32_t end, uint32_t first)

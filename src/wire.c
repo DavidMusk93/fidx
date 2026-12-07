@@ -8,17 +8,6 @@
 
 #include "crc_table.inc"
 
-uint32_t fx_u32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
-           (uint32_t)p[3] << 24;
-}
-
-uint64_t fx_u64(const uint8_t *p)
-{
-    return (uint64_t)fx_u32(p) | (uint64_t)fx_u32(p + 4) << 32;
-}
-
 void fx_put32(uint8_t *p, uint32_t n)
 {
     for (unsigned i = 0; i < 4; ++i) p[i] = (uint8_t)(n >> (8 * i));
@@ -69,23 +58,6 @@ uint32_t fx_crc_extend(uint32_t crc, const uint8_t *p, size_t n)
 uint32_t fx_crc(const uint8_t *p, size_t n)
 {
     return fx_crc_extend(0, p, n);
-}
-
-uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n)
-{
-    static const uint32_t table[16] = {
-        0x00000000u, 0x105ec76fu, 0x20bd8edeu, 0x30e349b1u,
-        0x417b1dbcu, 0x5125dad3u, 0x61c69362u, 0x7198540du,
-        0x82f63b78u, 0x92a8fc17u, 0xa24bb5a6u, 0xb21572c9u,
-        0xc38d26c4u, 0xd3d3e1abu, 0xe330a81au, 0xf36e6f75u
-    };
-    crc = ~crc;
-    while (n--) {
-        crc ^= *p++;
-        crc = (crc >> 4) ^ table[crc & 15];
-        crc = (crc >> 4) ^ table[crc & 15];
-    }
-    return ~crc;
 }
 
 uint32_t fx_identity(const uint8_t source[FIDX_SOURCE_BYTES], const char *column,

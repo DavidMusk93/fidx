@@ -26,10 +26,20 @@ struct fidx_writer {
     fx_buf group, offsets, posts, checkpoints;
     fx3_layout *layouts;
     fx3_pair *pairs;
+    fx3_pair *radix;
+    uint32_t radix_capacity;
     uint32_t pair_count, pair_capacity;
     uint64_t filter_bytes;
     fidx_group_stats stats;
     bool active, poisoned, published;
+};
+
+struct fidx_built_group {
+    const fidx_writer *writer;
+    uint32_t index;
+    fx3_layout layout;
+    fidx_group_stats stats;
+    fx_buf directory, pages, filters;
 };
 
 static bool healthy(const fidx_writer *w)
@@ -105,6 +115,7 @@ void fidx_writer_close(fidx_writer *w)
     free(w->checkpoints.p);
     free(w->layouts);
     free(w->pairs);
+    free(w->radix);
     free(w);
 }
 
@@ -165,6 +176,13 @@ fidx_status fidx_writer_open_hash(fidx_writer **out, const char *path,
     if (w->fd < 0) {
         fidx_writer_close(w);
         return FIDX_IO;
+    }
+    if (hash == FIDX_HASH_XXH3_64) {
+        fidx_status status = fidx_writer_use_v3(w);
+        if (status != FIDX_OK) {
+            fidx_writer_close(w);
+            return status;
+        }
     }
     *out = w;
     return FIDX_OK;
@@ -307,6 +325,8 @@ fidx_status fidx_writer_add(fidx_writer *w, const void *key, size_t size)
 #define FX_BATCH_HASH(TYPE, NULLABLE, SLICED, TIERED) do {                     \
     if (w->hash == FIDX_HASH_XXH64)                                            \
         FX_BATCH_LOOP(TYPE, NULLABLE, SLICED, fx_xxh64, TIERED);                \
+    if ((TIERED) && w->hash == FIDX_HASH_XXH3_64)                               \
+        FX_BATCH_LOOP(TYPE, NULLABLE, SLICED, fx_xxh3, TIERED);                 \
     FX_BATCH_LOOP(TYPE, NULLABLE, SLICED, fx_fnv, TIERED);                      \
 } while (0)
 
@@ -431,15 +451,25 @@ static bool encode_group(fidx_writer *w, fx_buf *out)
     return true;
 }
 
-static fidx_status write_v3_group(fidx_writer *w)
+static fidx_status encode_v3_group(fidx_writer *w, uint32_t group,
+                                   fx_buf *directory, fx_buf *pages, fx_buf *filters,
+                                   fx3_layout *layout, fidx_group_stats *stats)
 {
     uint32_t identity = fx_version_identity(w->identity, FX_V3);
-    if (w->pair_count > 1)
-        qsort(w->pairs, w->pair_count, sizeof(*w->pairs), fx3_compare_pair);
-    fx_buf *directory = &w->group, *pages = &w->posts, *filters = &w->offsets;
-    if (!fx3_encode(w->pairs, w->pair_count, identity, w->next,
-                    directory, pages, filters, &w->layouts[w->next], &w->stats))
-        return FIDX_NOMEM;
+    if (w->pair_count > 24 && w->pair_count > w->radix_capacity) {
+        fx3_pair *p = realloc(w->radix, (size_t)w->pair_count * sizeof(*p));
+        if (!p) return FIDX_NOMEM;
+        w->radix = p;
+        w->radix_capacity = w->pair_count;
+    }
+    fx3_sort_pairs(w->pairs, w->radix, w->pair_count);
+    return fx3_encode(w->pairs, w->pair_count, identity, group,
+                      directory, pages, filters, layout, stats) ? FIDX_OK : FIDX_NOMEM;
+}
+
+static fidx_status write_v3_group(fidx_writer *w, const fx_buf *directory,
+                                  const fx_buf *pages, const fx_buf *filters)
+{
     if (filters->n && w->filter_fd < 0) {
         int fd = create_temp(w->parent, w->filter_temp);
         if (fd < 0) return FIDX_IO;
@@ -456,13 +486,78 @@ static fidx_status write_v3_group(fidx_writer *w)
     return FIDX_OK;
 }
 
+void fidx_built_group_free(fidx_built_group *group)
+{
+    if (!group) return;
+    free(group->directory.p);
+    free(group->pages.p);
+    free(group->filters.p);
+    free(group);
+}
+
+fidx_status fidx_build_group(const fidx_writer *writer, uint32_t group,
+                             const fidx_binary_batch *batches, size_t count,
+                             fidx_built_group **out)
+{
+    if (!out) return FIDX_INVALID;
+    *out = NULL;
+    if (!writer || writer->version != FX_V3 || group >= writer->groups ||
+        writer->rows[group] < FIDX_MIN_ROWS || !batches || !count) return FIDX_INVALID;
+    uint32_t rows = writer->rows[group];
+    fidx_writer local = {
+        .version = FX_V3, .rows = &rows, .groups = 1, .hash = writer->hash,
+        .seed = writer->seed, .identity = writer->identity, .pipeline = writer->pipeline,
+        .active = true
+    };
+    fidx_built_group *built = calloc(1, sizeof(*built));
+    if (!built) return FIDX_NOMEM;
+    fidx_status status = FIDX_OK;
+    for (size_t i = 0; i < count && status == FIDX_OK; ++i) {
+        const fidx_binary_batch *b = &batches[i];
+        status = fidx_writer_batch(&local, b->count, b->offsets, b->offsets_size,
+                                   b->offset_width, b->data, b->data_size,
+                                   b->validity, b->validity_size, b->start);
+    }
+    if (status == FIDX_OK) {
+        if (local.seen != rows) status = FIDX_INVALID;
+        else status = encode_v3_group(&local, group, &built->directory, &built->pages,
+                                      &built->filters, &built->layout, &built->stats);
+    }
+    free(local.pairs);
+    free(local.radix);
+    if (status != FIDX_OK) {
+        fidx_built_group_free(built);
+        return status;
+    }
+    built->writer = writer;
+    built->index = group;
+    *out = built;
+    return FIDX_OK;
+}
+
+fidx_status fidx_writer_append_group(fidx_writer *w, const fidx_built_group *group)
+{
+    if (!healthy(w) || w->version != FX_V3 || w->active || w->next >= w->groups ||
+        !group || group->writer != w || group->index != w->next) return FIDX_INVALID;
+    fidx_status status = write_v3_group(w, &group->directory, &group->pages, &group->filters);
+    if (status != FIDX_OK) w->poisoned = true;
+    else {
+        w->stats = group->stats;
+        w->layouts[w->next++] = group->layout;
+    }
+    return status;
+}
+
 fidx_status fidx_writer_end(fidx_writer *w)
 {
     if (!healthy(w) || !w->active || w->seen != w->rows[w->next]) return FIDX_INVALID;
     fx_buf *group = &w->group;
     fidx_status status = FIDX_OK;
-    if (w->version == FX_V3) status = write_v3_group(w);
-    else if (!encode_group(w, group)) status = FIDX_NOMEM;
+    if (w->version == FX_V3) {
+        status = encode_v3_group(w, w->next, group, &w->posts, &w->offsets,
+                                 &w->layouts[w->next], &w->stats);
+        if (status == FIDX_OK) status = write_v3_group(w, group, &w->posts, &w->offsets);
+    } else if (!encode_group(w, group)) status = FIDX_NOMEM;
     else if (!fx_write(w->fd, group->p, group->n, w->position)) status = FIDX_IO;
     if (status == FIDX_OK) {
         if (w->version != FX_V3) {
@@ -489,22 +584,21 @@ static bool sync_fd(int fd)
     return result == 0;
 }
 
-static bool append_filters(fidx_writer *w)
+static bool copy_extent(int from, uint64_t start, uint64_t size, int to, uint64_t at)
 {
     uint8_t bytes[64 * 1024];
-    for (uint64_t offset = 0; offset < w->filter_bytes;) {
-        uint64_t left = w->filter_bytes - offset;
+    for (uint64_t offset = 0; offset < size;) {
+        uint64_t left = size - offset;
         size_t n = left < sizeof(bytes) ? (size_t)left : sizeof(bytes);
-        if (fx_read(w->filter_fd, bytes, n, offset) != FIDX_OK ||
-            !fx_write(w->fd, bytes, n, w->position + offset)) return false;
+        if (fx_read(from, bytes, n, start + offset) != FIDX_OK ||
+            !fx_write(to, bytes, n, at + offset)) return false;
         offset += n;
     }
     return true;
 }
 
-fidx_status fidx_writer_commit(fidx_writer *w)
+static fidx_status write_column_header(const fidx_writer *w, int fd, uint64_t at)
 {
-    if (!healthy(w) || w->active || w->next != w->groups) return FIDX_INVALID;
     size_t column = strlen(w->column), pipe = strlen(w->text);
     bool tiered = w->version == FX_V3;
     size_t size = tiered ? fx3_header_size(w->groups, column, pipe) :
@@ -545,10 +639,103 @@ fidx_status fidx_writer_commit(fidx_writer *w)
         }
     }
     fx_put32(header + size - FX_CRC, fx_crc(header, size - FX_CRC));
-    bool written = fx_write(w->fd, header, size, 0) && (!tiered || append_filters(w)) &&
-                   sync_fd(w->fd);
+    bool written = fx_write(fd, header, size, at);
     free(header);
-    if (!written) return FIDX_IO;
+    return written ? FIDX_OK : FIDX_IO;
+}
+
+fidx_status fidx_writer_commit(fidx_writer *w)
+{
+    if (!healthy(w) || w->active || w->next != w->groups) return FIDX_INVALID;
+    fidx_status status = write_column_header(w, w->fd, 0);
+    if (status != FIDX_OK) return status;
+    if (!copy_extent(w->filter_fd, 0, w->filter_bytes, w->fd, w->position)) return FIDX_IO;
+    if (!sync_fd(w->fd)) return FIDX_IO;
     if (renameat(w->parent, w->temp, w->parent, w->name) == 0) w->published = true;
     return w->published && sync_fd(w->parent) ? FIDX_OK : FIDX_IO;
+}
+
+static int compare_columns(const void *a, const void *b)
+{
+    fidx_writer *const *left = a, *const *right = b;
+    return strcmp((*left)->column, (*right)->column);
+}
+
+static fidx_status assemble_column(const fidx_writer *w, int fd, uint64_t at)
+{
+    fidx_status status = write_column_header(w, fd, at);
+    if (status != FIDX_OK) return status;
+    uint64_t start = fx3_header_size(w->groups, strlen(w->column), strlen(w->text));
+    return copy_extent(w->fd, start, w->position - start, fd, at + start) &&
+           copy_extent(w->filter_fd, 0, w->filter_bytes, fd, at + w->position) ? FIDX_OK : FIDX_IO;
+}
+
+fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, size_t count)
+{
+    if (!path || !*path || !writers || !count || count > FX_BLOCK_COLUMNS) return FIDX_INVALID;
+    const char *slash = strrchr(path, '/'), *name = slash ? slash + 1 : path;
+    if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) return FIDX_INVALID;
+    fidx_writer *columns[FX_BLOCK_COLUMNS];
+    uint32_t size = FX_BLOCK_PREFIX + FX_CRC;
+    const fidx_writer *first = writers[0];
+    for (size_t i = 0; i < count; ++i) {
+        fidx_writer *w = writers[i];
+        if (!healthy(w) || w->active || w->version != FX_V3 || w->next != w->groups ||
+            w->groups != first->groups || memcmp(w->source, first->source, FIDX_SOURCE_BYTES) ||
+            (w->groups && memcmp(w->rows, first->rows, (size_t)w->groups * sizeof(*w->rows))))
+            return FIDX_INVALID;
+        columns[i] = w;
+        size += FX_BLOCK_ENTRY + (uint32_t)strlen(w->column);
+    }
+    qsort(columns, count, sizeof(*columns), compare_columns);
+    uint64_t next = size;
+    for (size_t i = 0; i < count; ++i) {
+        if (i && !strcmp(columns[i - 1]->column, columns[i]->column)) return FIDX_INVALID;
+        uint64_t at = (next + 63) & ~UINT64_C(63);
+        uint64_t bytes = columns[i]->position + columns[i]->filter_bytes;
+        if (at > INT64_MAX || bytes > INT64_MAX - at) return FIDX_INVALID;
+        next = at + bytes;
+    }
+    uint8_t *header = malloc(size);
+    if (!header) return FIDX_NOMEM;
+    memcpy(header, "FIDB", 4);
+    fx_put32(header + 4, 2);
+    fx_put32(header + 8, size);
+    fx_put32(header + 12, (uint32_t)count);
+    memcpy(header + 16, first->source, FIDX_SOURCE_BYTES);
+    uint8_t *entry = header + FX_BLOCK_PREFIX;
+    next = size;
+    for (size_t i = 0; i < count; ++i) {
+        fidx_writer *w = columns[i];
+        uint32_t n = (uint32_t)strlen(w->column);
+        uint64_t at = (next + 63) & ~UINT64_C(63), bytes = w->position + w->filter_bytes;
+        fx_put64(entry, at);
+        fx_put64(entry + 8, bytes);
+        fx_put32(entry + 16, n);
+        memcpy(entry + FX_BLOCK_ENTRY, w->column, n);
+        entry += FX_BLOCK_ENTRY + n;
+        next = at + bytes;
+    }
+    fx_put32(entry, fx_crc(header, size - FX_CRC));
+    char temp[FX_TEMP_BYTES];
+    int parent = open_parent(path, slash);
+    int fd = parent < 0 ? -1 : create_temp(parent, temp);
+    fidx_status status = fd < 0 || !fx_write(fd, header, size, 0) ? FIDX_IO : FIDX_OK;
+    entry = header + FX_BLOCK_PREFIX;
+    for (size_t i = 0; i < count && status == FIDX_OK; ++i) {
+        status = assemble_column(columns[i], fd, fx_u64(entry));
+        entry += FX_BLOCK_ENTRY + fx_u32(entry + 16);
+    }
+    if (fd >= 0) {
+        if (status == FIDX_OK && sync_fd(fd) && renameat(parent, temp, parent, name) == 0) {
+            if (!sync_fd(parent)) status = FIDX_IO;
+        } else {
+            if (status == FIDX_OK) status = FIDX_IO;
+            unlinkat(parent, temp, 0);
+        }
+        close(fd);
+    }
+    if (parent >= 0) close(parent);
+    free(header);
+    return status;
 }

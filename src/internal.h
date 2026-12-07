@@ -4,6 +4,7 @@
 #include "fidx.h"
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 enum {
     FX_V1 = 1, FX_V2 = 2, FX_V3 = 3, FX_REP_RAW = 1, FX_REP_TAGGED = 2, FX_REP_TIERED = 3,
@@ -47,11 +48,12 @@ bool fx_supports(fx_pipeline pipeline, fidx_predicate predicate, size_t size);
 fidx_key_view fx_slice(fidx_key_view key, fx_pipeline pipeline);
 uint64_t fx_hash(const void *key, size_t size, fx_pipeline pipeline, fidx_hash hash, uint64_t seed);
 uint64_t fx_xxh64(const void *key, size_t size, uint64_t seed);
+uint64_t fx_xxh3(const void *key, size_t size, uint64_t seed);
 uint64_t fx_fnv(const void *key, size_t size, uint64_t seed);
 
 static inline bool fx_valid_hash(unsigned id)
 {
-    return id == FIDX_HASH_FNV_MIX || id == FIDX_HASH_XXH64;
+    return id == FIDX_HASH_FNV_MIX || id == FIDX_HASH_XXH64 || id == FIDX_HASH_XXH3_64;
 }
 
 static inline uint32_t fx_slots(uint32_t rows)
@@ -117,14 +119,35 @@ void fx_roar_encode(uint8_t *out, const uint32_t *counts, uint32_t slots,
 bool fx_roar_decode(const uint8_t *p, size_t size, uint32_t slots,
                     uint32_t occupied, uint8_t *bitmap);
 
-uint32_t fx_u32(const uint8_t *p);
-uint64_t fx_u64(const uint8_t *p);
+static inline uint32_t fx_u32(const uint8_t *p)
+{
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    uint32_t n;
+    memcpy(&n, p, sizeof(n));
+    return n;
+#else
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+           (uint32_t)p[3] << 24;
+#endif
+}
+
+static inline uint64_t fx_u64(const uint8_t *p)
+{
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    uint64_t n;
+    memcpy(&n, p, sizeof(n));
+    return n;
+#else
+    return (uint64_t)fx_u32(p) | (uint64_t)fx_u32(p + 4) << 32;
+#endif
+}
 void fx_put32(uint8_t *p, uint32_t n);
 void fx_put64(uint8_t *p, uint64_t n);
 bool fx_getvar(const uint8_t **p, const uint8_t *end, uint32_t *n);
 uint32_t fx_crc(const uint8_t *p, size_t n);
 uint32_t fx_crc_extend(uint32_t crc, const uint8_t *p, size_t n);
 uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n);
+uint32_t fx_crc32c_scalar(uint32_t crc, const uint8_t *p, size_t n);
 uint32_t fx_identity(const uint8_t source[FIDX_SOURCE_BYTES], const char *column,
                      const char *pipeline, fidx_hash hash, uint64_t seed);
 static inline uint32_t fx_version_identity(uint32_t crc, uint8_t version)

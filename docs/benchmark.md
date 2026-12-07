@@ -24,6 +24,26 @@ logical bytes separately from OS storage reads. Cold runs give the OS a
 file eviction hint; warm runs prime the OS cache before opening fresh
 reader handles. These are local benchmark protocols.
 
+For a parallel v3 build, add `--layout v3 --hash xxh3 --workers 4 --pack-block`.
+The `run` command opens the resulting FIDB automatically. Omit
+`--pack-block` for individual column files. `fidx_build_parquet_gb_s` uses
+the input Parquet file size and wall time from reading the indexed columns
+through publishing the index. It excludes snapshot hashing, Bloom build and
+artifact hashing. Use `--reuse-bloom-from` with a prior build on the same
+snapshot when comparing index builders.
+
+Measure worker counts on the same machine with the same input and hash, one
+build at a time. Use one core for the serial control and put all worker cores
+in the process's CPU affinity. Compare `columns.*.cpu_ns` as well as throughput:
+the worker queue, extra buffers and scheduling can cost more on small inputs.
+The default is one worker.
+
+For a byte comparison on two architectures, use the same seed and an empty
+output directory with `fidx-dst 1592594996 OUT_DIR` on each. Compare the
+`arch-*` column files and `arch.fidb` with `cmp` or SHA-256. Build again with
+`-DCMAKE_C_FLAGS=-DFIDX_SCALAR_CRC` to check the scalar checksum path even
+on CPUs with checksum instructions.
+
 Use `--pipeline 'url_uri=h(r)' --pipeline 'url_path=h(r)'
 --pipeline 'client_real_ip=h(r)'` on the build command to compare full
 hashing with the example slices. The `profile` command reports distinctness

@@ -25,12 +25,25 @@ typedef enum {
 } fidx_status;
 
 typedef enum { FIDX_EQ = 1, FIDX_PREFIX = 2 } fidx_predicate;
-typedef enum { FIDX_HASH_FNV_MIX = 1, FIDX_HASH_XXH64 = 2 } fidx_hash;
+typedef enum { FIDX_HASH_FNV_MIX = 1, FIDX_HASH_XXH64 = 2, FIDX_HASH_XXH3_64 = 3 } fidx_hash;
 typedef enum { FIDX_BITMAP_AUTO = 0, FIDX_BITMAP_RAW = 1 } fidx_bitmap_mode;
 typedef struct fidx_writer fidx_writer;
 typedef struct fidx_reader fidx_reader;
 typedef struct fidx_block fidx_block;
 typedef struct fidx_scratch fidx_scratch;
+typedef struct fidx_built_group fidx_built_group;
+
+typedef struct {
+    uint32_t count;
+    const void *offsets;
+    size_t offsets_size;
+    unsigned offset_width;
+    const void *data;
+    size_t data_size;
+    const uint8_t *validity;
+    size_t validity_size;
+    uint32_t start;
+} fidx_binary_batch;
 
 /* A view is optional; return NULL when a range cannot be mapped. A returned
  * view stays valid until release. read_ranges fills every destination in
@@ -113,7 +126,7 @@ fidx_status fidx_writer_open(fidx_writer **out, const char *path,
                             const char *column, const char *pipeline, uint64_t seed,
                             uint32_t group_count, const uint32_t *group_rows);
 /* The legacy entry point writes FIDX_HASH_FNV_MIX. Readers obtain the hash
- * identifier from the checked header. */
+ * identifier from the checked header. Selecting XXH3-64 selects v3. */
 fidx_status fidx_writer_open_hash(fidx_writer **out, const char *path,
                                  const uint8_t source[FIDX_SOURCE_BYTES],
                                  const char *column, const char *pipeline, fidx_hash hash,
@@ -135,6 +148,23 @@ fidx_status fidx_writer_batch(fidx_writer *writer, uint32_t count, const void *o
                               const void *data, size_t data_size,
                               const uint8_t *validity, size_t validity_size, uint32_t start);
 fidx_status fidx_writer_end(fidx_writer *writer);
+/* Build one v3 group from Arrow binary batches with no writes or shared
+ * scratch. Configure the writer once before starting workers. Build calls
+ * may overlap one another and the ordered append calls, but the writer must
+ * stay open and must not be reconfigured or committed until workers finish.
+ * The batches are borrowed only for the duration of the call. Short groups
+ * use fidx_writer_skip instead. On failure, *out is NULL. */
+fidx_status fidx_build_group(const fidx_writer *writer, uint32_t group,
+                             const fidx_binary_batch *batches, size_t count,
+                             fidx_built_group **out);
+/* Append the next group built for this writer. The caller owns the result
+ * throughout and may free it immediately after append, including on error. */
+fidx_status fidx_writer_append_group(fidx_writer *writer, const fidx_built_group *group);
+void fidx_built_group_free(fidx_built_group *group);
+/* Publish an aligned FIDB from complete, uncommitted v3 column writers with
+ * matching source and row counts. Sync the package once before rename, then
+ * sync its parent directory. Writers still need to be closed by the caller. */
+fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, size_t count);
 /* Statistics for the most recently completed or skipped group. */
 fidx_group_stats fidx_writer_group_stats(const fidx_writer *writer);
 /* Publish by atomic replacement. Call close even after commit or any error. */

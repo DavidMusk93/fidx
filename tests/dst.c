@@ -888,7 +888,7 @@ static void changed_hash(const char *good, const char *bad)
     uint8_t *bytes = entire_file(good, &n);
     uint32_t header = fx_u32(bytes + 8);
     CHECK(bytes[24] == FIDX_HASH_XXH64);
-    bytes[24] = 3; /* An unsupported hash ID cannot select a default. */
+    bytes[24] = FIDX_HASH_XXH3_64; /* This identifier is valid only in v3. */
     fx_put32(bytes + header - FX_CRC, fx_crc(bytes, header - FX_CRC));
     write_file(bad, bytes, n);
     fidx_reader *r;
@@ -978,6 +978,174 @@ static void crc_vectors(void)
         uint32_t expected = crc_reference(0, p, 4097);
         for (size_t split = 0; split < 16; ++split)
             CHECK(fx_crc_extend(fx_crc(p, split), p + split, 4097 - split) == expected);
+        for (size_t n = 3069; n <= 3075; ++n) {
+            uint32_t prefix = (uint32_t)random64();
+            uint32_t castagnoli = fx_crc32c_scalar(prefix, p, n);
+            CHECK(fx_crc32c(prefix, p, n) == castagnoli);
+            CHECK(fx_crc32c(fx_crc32c(prefix, p, 7), p + 7, n - 7) == castagnoli);
+        }
+        CHECK(fx_crc32c(97, p, 4097) == fx_crc32c_scalar(97, p, 4097));
+    }
+}
+
+static void xxh3_vectors(void)
+{
+    /* xxHash 0.8.4 XXH3_64bits_withSeed, exercised across all length paths. */
+    static const struct { size_t size; uint64_t plain, seeded; } vectors[] = {
+        {0, UINT64_C(0x2d06800538d394c2), UINT64_C(0xe2bda2b8c0a330da)},
+        {1, UINT64_C(0xdd9adf665c968614), UINT64_C(0x993ab95ee95655db)},
+        {3, UINT64_C(0xd48ea69323cfdba9), UINT64_C(0x33cc17db649b8e6a)},
+        {4, UINT64_C(0x2c710c573fbdedc1), UINT64_C(0xc686c993b64c3b65)},
+        {8, UINT64_C(0xe6b2003e900d4525), UINT64_C(0xf4ec87da1381182e)},
+        {9, UINT64_C(0x76681a81bdd0456a), UINT64_C(0x4f72a73259fd49ad)},
+        {16, UINT64_C(0x7c008721b0609ba4), UINT64_C(0x8df5e070a2dff73f)},
+        {17, UINT64_C(0x2dc4c278c95de62f), UINT64_C(0x3a26a0fa333895ba)},
+        {32, UINT64_C(0xf0ce15765848e6d9), UINT64_C(0xb7287aa8935b664b)},
+        {33, UINT64_C(0x5fc46474239c3a2d), UINT64_C(0x2e7cc62016d15d65)},
+        {64, UINT64_C(0x0c743fd8c94a17fe), UINT64_C(0x519b300ef0f9dc36)},
+        {65, UINT64_C(0x2ee45e3847d26555), UINT64_C(0x5ab7b10e87dc508c)},
+        {96, UINT64_C(0xd205a86cd0337fcb), UINT64_C(0x90ea820c75c6112e)},
+        {97, UINT64_C(0x180fd791653c4569), UINT64_C(0x5dee44f9e4a01b10)},
+        {128, UINT64_C(0xfa6b35a0fef6a014), UINT64_C(0xfdc79cfddad6fcee)},
+        {129, UINT64_C(0xae0ec6636ca32f5f), UINT64_C(0x1f382fdb93146226)},
+        {240, UINT64_C(0x054e2a5ed1b56b21), UINT64_C(0xc6865614d3dcb9b3)},
+        {241, UINT64_C(0x7e7c388d96166831), UINT64_C(0x96f1f1b41f207ba7)},
+        {1024, UINT64_C(0x64d971e55b0d00ed), UINT64_C(0xb3f97143b81527c3)},
+        {1025, UINT64_C(0x221050ef82381dc5), UINT64_C(0x2163fd5c9ffe8fea)},
+        {4097, UINT64_C(0x4c1f46ef28856de8), UINT64_C(0x709dc3a367bb78db)},
+    };
+    uint8_t storage[4098], *p = storage + 1;
+    for (size_t i = 0; i < sizeof(storage) - 1; ++i) p[i] = (uint8_t)(i * 73 + 19);
+    for (size_t i = 0; i < sizeof(vectors) / sizeof(*vectors); ++i) {
+        CHECK(fx_xxh3(p, vectors[i].size, 0) == vectors[i].plain);
+        CHECK(fx_xxh3(p, vectors[i].size, UINT64_C(0xfedcba9876543210)) == vectors[i].seeded);
+    }
+}
+
+static void radix_vectors(void)
+{
+    enum { N = 2048 };
+    fx3_pair a[N], scratch[N];
+    for (unsigned pattern = 0; pattern < 4; ++pattern) {
+        for (uint32_t i = 0; i < N; ++i) {
+            uint64_t h = random64();
+            if (pattern == 1) h &= 0xff;
+            if (pattern == 2) h = 42;
+            if (pattern == 3) h &= UINT64_C(0xffff000000000000);
+            a[i] = (fx3_pair){h, i};
+        }
+        fx3_sort_pairs(a, scratch, N);
+        bool seen[N] = {false};
+        for (uint32_t i = 0; i < N; ++i) {
+            CHECK(a[i].row < N && !seen[a[i].row]);
+            seen[a[i].row] = true;
+            if (i) CHECK(a[i - 1].hash < a[i].hash ||
+                         (a[i - 1].hash == a[i].hash && a[i - 1].row < a[i].row));
+        }
+    }
+}
+
+static void stage4_files(const char *dir)
+{
+    enum { N = 8192, LONG = 271 };
+    char package[4096], serial[4096], parallel[4096], peer[4096];
+    CHECK((size_t)snprintf(package, sizeof(package), "%s/arch.fidb", dir) < sizeof(package));
+    CHECK((size_t)snprintf(serial, sizeof(serial), "%s/arch-xxh3.fidx", dir) < sizeof(serial));
+    CHECK((size_t)snprintf(parallel, sizeof(parallel), "%s/arch-group.fidx", dir) < sizeof(parallel));
+    CHECK((size_t)snprintf(peer, sizeof(peer), "%s/arch-xxh64.fidx", dir) < sizeof(peer));
+    uint8_t *data = malloc((size_t)N * LONG);
+    CHECK(data);
+    int32_t offsets[N + 1];
+    int64_t wide[N + 1];
+    uint8_t valid[N / 8];
+    memset(valid, 0x7f, sizeof(valid));
+    uint32_t end = 0;
+    for (uint32_t i = 0; i < N; ++i) {
+        offsets[i] = (int32_t)end;
+        wide[i] = end;
+        size_t n = i % 4 == 1 ? LONG : 3;
+        memset(data + end, i % 4 == 0 ? 'a' : 'b', n);
+        if (n == LONG) fx_put32(data + end, i);
+        end += (uint32_t)n;
+    }
+    offsets[N] = (int32_t)end;
+    wide[N] = end;
+    const uint32_t rows[] = {N, 12, N};
+    fidx_writer *w, *other, *ordered;
+    CHECK(fidx_writer_open_hash(&w, parallel, source, "z", "h(r)", FIDX_HASH_XXH3_64,
+                                seed, 3, rows) == FIDX_OK);
+    CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_INVALID);
+    CHECK(fidx_writer_open_hash(&ordered, serial, source, "z", "h(r)", FIDX_HASH_XXH3_64,
+                                seed, 3, rows) == FIDX_OK);
+    CHECK(fidx_writer_open_hash(&other, peer, source, "a", "h(sub(r,0,3))", FIDX_HASH_XXH64,
+                                seed, 3, rows) == FIDX_OK);
+    CHECK(fidx_writer_use_v3(other) == FIDX_OK);
+    fidx_binary_batch batches[] = {
+        {N / 2, offsets, sizeof(offsets), 4, data, end, valid, sizeof(valid), 0},
+        {N / 2, wide, sizeof(wide), 8, data, end, valid, sizeof(valid), N / 2}
+    };
+    fidx_built_group *first, *last, *none;
+    CHECK(fidx_build_group(w, 0, batches, 2, NULL) == FIDX_INVALID);
+    CHECK(fidx_build_group(w, 1, batches, 2, &none) == FIDX_INVALID && !none);
+    CHECK(fidx_build_group(w, 0, batches, 1, &none) == FIDX_INVALID && !none);
+    CHECK(fidx_build_group(w, 0, batches, 2, &first) == FIDX_OK);
+    CHECK(fidx_build_group(w, 2, batches, 2, &last) == FIDX_OK);
+    CHECK(fidx_writer_append_group(w, last) == FIDX_INVALID);
+    CHECK(fidx_writer_append_group(ordered, first) == FIDX_INVALID);
+    CHECK(fidx_writer_append_group(w, first) == FIDX_OK);
+    CHECK(fidx_writer_skip(w) == FIDX_OK);
+    CHECK(fidx_writer_append_group(w, last) == FIDX_OK);
+    CHECK(fidx_writer_append_group(w, NULL) == FIDX_INVALID);
+    fidx_built_group_free(first);
+    fidx_built_group_free(last);
+    fidx_built_group_free(NULL);
+    CHECK(fidx_block_commit(package, (fidx_writer *[]){w, other}, 2) == FIDX_INVALID);
+    CHECK(fidx_block_commit(package, (fidx_writer *[]){w, w}, 2) == FIDX_INVALID);
+    fidx_writer *streamed[] = {ordered, other};
+    for (size_t c = 0; c < 2; ++c) {
+        for (unsigned g = 0; g < 3; ++g) {
+            if (g == 1) CHECK(fidx_writer_skip(streamed[c]) == FIDX_OK);
+            else {
+                CHECK(fidx_writer_begin(streamed[c]) == FIDX_OK);
+                CHECK(fidx_writer_batch(streamed[c], N, offsets, sizeof(offsets), 4, data, end,
+                                         valid, sizeof(valid), 0) == FIDX_OK);
+                CHECK(fidx_writer_end(streamed[c]) == FIDX_OK);
+            }
+        }
+    }
+    CHECK(fidx_block_commit(package, (fidx_writer *[]){w, other}, 2) == FIDX_OK);
+    CHECK(fidx_writer_commit(w) == FIDX_OK);
+    CHECK(fidx_writer_commit(ordered) == FIDX_OK);
+    CHECK(fidx_writer_commit(other) == FIDX_OK);
+    fidx_writer_close(w);
+    fidx_writer_close(ordered);
+    fidx_writer_close(other);
+    size_t a, b;
+    uint8_t *x = entire_file(serial, &a), *y = entire_file(parallel, &b);
+    CHECK(a == b && !memcmp(x, y, a));
+    free(x);
+    free(y);
+    fidx_block *block;
+    fidx_reader *r;
+    fidx_rows found;
+    CHECK(fidx_block_open(&block, package, source) == FIDX_OK);
+    CHECK(fidx_block_column(block, "z", &r) == FIDX_OK);
+    fidx_block_close(block);
+    CHECK(fidx_lookup(r, 0, N, FIDX_EQ, data + 3, LONG, &found) == FIDX_OK && contains(&found, 1));
+    fidx_rows_free(&found);
+    CHECK(lookup(r, 2, N, FIDX_EQ, "aaa", &found) == FIDX_OK && found.count == N / 4);
+    fidx_rows_free(&found);
+    fidx_reader_close(r);
+    free(data);
+    for (unsigned version = 1; version <= 2; ++version) {
+        char legacy[4096];
+        CHECK((size_t)snprintf(legacy, sizeof(legacy), "%s/arch-v%u.fidx", dir, version) < sizeof(legacy));
+        CHECK(fidx_writer_open(&w, legacy, source, "v", "h(r)", seed, 1, rows) == FIDX_OK);
+        if (version == 1) CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_OK);
+        CHECK(fidx_writer_begin(w) == FIDX_OK);
+        for (unsigned i = 0; i < N; ++i) put(w, i % 23 ? NULL : "compatibility");
+        CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_commit(w) == FIDX_OK);
+        fidx_writer_close(w);
     }
 }
 
@@ -996,13 +1164,19 @@ static void slot_vectors(void)
 int main(int argc, char **argv)
 {
     char *end;
-    CHECK(argc == 2);
+    CHECK(argc == 2 || argc == 3);
     errno = 0;
     seed = strtoull(argv[1], &end, 10);
     CHECK(*argv[1] && !*end && !errno);
     state = seed;
+    if (argc == 3) {
+        stage4_files(argv[2]);
+        return 0;
+    }
     crc_vectors();
     slot_vectors();
+    xxh3_vectors();
+    radix_vectors();
     state = seed; /* Keep the established row and corruption sequences. */
     CHECK(fx_xxh64("", 0, 0) == UINT64_C(0xef46db3751d8e999));
     CHECK(fx_xxh64("abc", 3, 0) == UINT64_C(0x44bc2cf5ad770999));
@@ -1020,6 +1194,7 @@ int main(int argc, char **argv)
     CHECK(fx_slots(1024) == 1128 && fx_slots(1048576) == 1153440);
     char dir[] = "fidx-dst-XXXXXX";
     CHECK(mkdtemp(dir));
+    stage4_files(dir);
     char base[128], alt[128], bad[128];
     snprintf(base, sizeof(base), "%s/base", dir);
     snprintf(alt, sizeof(alt), "%s/alt", dir);

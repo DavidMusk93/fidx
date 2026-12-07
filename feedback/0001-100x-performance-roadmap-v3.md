@@ -252,3 +252,41 @@ TARGET (v3 Final-Stage) — Zero-Copy, 3-Tier, Fingerprint-Gated, Page-Framed:
   rose from 199 ms (Stage 1 paired median) to 624 ms (one v3 build);
   index size grew from 3,503,967 to 20,361,728 bytes. These measurements
   do not establish the roadmap's target multipliers.
+- **Stage 3 (`d012601e866f728e7db1ab6df47303d7a50c41e9`)**: Passed all four
+  DST seeds on Zig, Fil-C and GCC. In each seed, linker counters recorded
+  zero allocations and zero positional reads across 100 repetitions of v3
+  scratch hits, misses, 12-term intersections and prepared group probes.
+  Shared block readers survived closing the block; the range adapter
+  batched two filter reads and fell back to individual reads on error.
+  Full-scan digest parity held for both envelope versions, and all four
+  column members were byte identical. On the same version-1 package in
+  alternating runs (six repeats per mode and version), median cold/warm
+  replay was 528/311 ms before and 588/319 ms after, with 5,712 data pages
+  in both. The version-2 aligned package measured 501/365 ms separately.
+  Summed build wall time was 624 → 643 ms with unchanged member bytes.
+  `fidx-micro` with CRoaring 4.3.12 passed equality (3.328 ns division,
+  0.818 ns reciprocal). This fixture does not show the target latency gain.
+- **Stage 4**: The writer builds independent groups, appends them in ordinal
+  order, and can publish a FIDB with one file sync plus a parent directory
+  sync. Stable high-digit histogram and scatter preserve the earlier
+  ascending `(hash, row)` order; only large buckets refine another digit.
+  All four DST seeds passed on Zig, Fil-C and GCC with strict warnings,
+  including corruption checks. The x86-64 and QEMU AArch64 fixtures each
+  produced the same six files with runtime CRC and forced scalar CRC,
+  including v1/v2 and both v3 hashes. The common package SHA-256 was
+  `94eb5a94e774423ef71dde920bb85d6139bcf9f6b7d5bd405628ec53eca3d636`.
+  `fidx-micro` passed equality with CRoaring 4.3.12 (3.305 ns division,
+  0.816 ns reciprocal). With five alternating builds on the same Parquet
+  fixture, Stage 3 to Stage 4 serial XXH64 improved from 656 to 274 ms
+  (0.041 to 0.097 GB/s). Stage 4 with two and four workers reached
+  232 and 203 ms (0.114 and 0.131 GB/s) with identical sidecars.
+  Median summed column CPU time was 627 ms before and 244, 274 and
+  281 ms for one, two and four workers respectively. Serial remains the
+  default. Four workers with XXH3 took 181 ms unpacked and 191 ms packed
+  (0.147 and 0.139 GB/s respectively). Packed and unpacked replay both
+  returned the same 42,840 rows and full-scan digest as the baseline,
+  with 5,712 pages read. Packed cold/warm replay measured 502/330 ms.
+  The four required acceptance gates passed; the speedup targets were
+  not reached on this fixture. Native Roaring postings, galloping/SIMD
+  intersections, accelerated legacy IEEE CRC, and the native Parquet
+  late-materialization path remain follow-up proposals outside these gates.

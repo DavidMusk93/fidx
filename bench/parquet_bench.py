@@ -2,7 +2,8 @@
 """Build four sidecars; compare candidate readers against a full Parquet scan."""
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import hashlib
 import json
@@ -31,6 +32,7 @@ PIPELINES = {
 }
 QUERY_COLUMNS = ("domain", "url_uri")
 MANIFEST = "build.json"
+BLOCK = "index.fidb"
 
 
 def sha256(path):
@@ -55,15 +57,68 @@ def checked_fields(pf):
             raise ValueError(f"{name}: expected one flat string or binary column")
 
 
-def build_fidx(args, api, source, counts, column, pipeline):
+def group_batches(pf, group, column):
+    return (batch.column(0) for batch in pf.iter_batches(
+        row_groups=[group], columns=[column], batch_size=65536, use_threads=False))
+
+
+def encode_parallel(api, writer, pf, counts, column, workers):
+    # Cap the queue so Arrow arrays, encoded groups and scratch do not
+    # accumulate across all row groups. ctypes releases the GIL inside C.
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        remaining = iter(enumerate(counts))
+
+        def submit():
+            entry = next(remaining, None)
+            if entry is None:
+                return
+            group, rows = entry
+            job = (pool.submit(api.encode_group, writer, group, tuple(group_batches(pf, group, column)))
+                   if rows >= MIN_ROWS else None)
+            pending.append((group, rows, job))
+
+        try:
+            for _ in range(min(workers, len(counts))):
+                submit()
+            while pending:
+                group, rows, job = pending.popleft()
+                if job is None:
+                    api.check(api.writer_skip(writer), "skip short group")
+                else:
+                    built = job.result()
+                    try:
+                        api.check(api.writer_append_group(writer, built), "append group")
+                    finally:
+                        api.built_group_free(built)
+                    yield group, rows
+                submit()
+        finally:
+            for _, _, job in pending:
+                if job is not None and not job.cancel():
+                    error = job.exception()
+                    if error is None:
+                        api.built_group_free(job.result())
+
+
+def group_stats(api, writer, group, rows):
+    stats = api.writer_group_stats(writer)
+    return {"group": group, "rows": rows, **{key: getattr(stats, key) for key, _ in stats._fields_}}
+
+
+def build_fidx(args, api, source, counts, column, pipeline, stack, writers):
     filename = args.sidecar_dir / f"{column}.fidx"
     groups = []
     start_wall, start_cpu = perf_counter_ns(), process_time_ns()
     writer = api.writer(filename, source, column, pipeline, args.seed, counts, args.hash, args.layout)
-    c_wall = 0
-    try:
+    with ExitStack() as column_stack:
+        column_stack.callback(api.writer_close, writer)
+        c_wall = None if args.workers > 1 else 0
         with pq.ParquetFile(args.parquet) as pf:
-            for group, rows in enumerate(counts):
+            if args.workers > 1:
+                groups = [group_stats(api, writer, group, rows) for group, rows in
+                          encode_parallel(api, writer, pf, counts, column, args.workers)]
+            for group, rows in (enumerate(counts) if args.workers == 1 else ()):
                 t = perf_counter_ns()
                 if rows < MIN_ROWS:
                     api.check(api.writer_skip(writer), "skip short group")
@@ -71,31 +126,35 @@ def build_fidx(args, api, source, counts, column, pipeline):
                     continue
                 api.check(api.writer_begin(writer), "begin group")
                 c_wall += perf_counter_ns() - t
-                for batch in pf.iter_batches(row_groups=[group], columns=[column],
-                                             batch_size=65536, use_threads=False):
+                for array in group_batches(pf, group, column):
                     t = perf_counter_ns()
-                    api.add_array(writer, batch.column(0))
+                    api.add_array(writer, array)
                     c_wall += perf_counter_ns() - t
                 t = perf_counter_ns()
                 api.check(api.writer_end(writer), "encode group")
                 c_wall += perf_counter_ns() - t
-                stats = api.writer_group_stats(writer)
-                groups.append({"group": group, "rows": rows, **{
-                    key: getattr(stats, key) for key, _ in stats._fields_
-                }})
-        t = perf_counter_ns()
-        api.check(api.writer_commit(writer), "commit sidecar")
-        c_wall += perf_counter_ns() - t
-    finally:
-        api.writer_close(writer)
+                groups.append(group_stats(api, writer, group, rows))
+        if args.pack_block:
+            stack.enter_context(column_stack.pop_all())
+            writers.append(writer)
+        else:
+            t = perf_counter_ns()
+            api.check(api.writer_commit(writer), "commit sidecar")
+            if c_wall is not None:
+                c_wall += perf_counter_ns() - t
     return {"wall_ns": perf_counter_ns() - start_wall, "cpu_ns": process_time_ns() - start_cpu,
-            "c_ingest_and_write_wall_ns": c_wall, "bytes": filename.stat().st_size,
+            "c_ingest_and_write_wall_ns": c_wall,
+            "bytes": None if args.pack_block else filename.stat().st_size,
             "pipeline": pipeline, "hash": args.hash, "groups": groups}
 
 
 def build(args):
     args.sidecar_dir.mkdir(parents=True, exist_ok=False)
     api = Fidx(args.library)
+    if args.workers > 1 and not api.build_group:
+        raise ValueError("this library cannot build groups in parallel")
+    if args.pack_block and not api.block_commit:
+        raise ValueError("this library cannot publish FIDB")
     before = snapshot(args.parquet)
     source = sha256(args.parquet)
     with pq.ParquetFile(args.parquet) as pf:
@@ -107,8 +166,26 @@ def build(args):
         if column not in pipelines or not sep:
             raise ValueError("use --pipeline COLUMN=TRANSFORM for one of the four indexed columns")
         pipelines[column] = transform
-    columns = {column: build_fidx(args, api, bytes.fromhex(source), counts, column, pipeline)
-               for column, pipeline in pipelines.items()}
+    t = perf_counter_ns()
+    with ExitStack() as stack:
+        writers = []
+        columns = {column: build_fidx(args, api, bytes.fromhex(source), counts, column,
+                                     pipeline, stack, writers)
+                   for column, pipeline in pipelines.items()}
+        block = None
+        if args.pack_block:
+            pack_start = perf_counter_ns()
+            path = args.sidecar_dir / BLOCK
+            api.publish_block(path, writers)
+            block = {"file": BLOCK, "bytes": path.stat().st_size,
+                     "wall_ns": perf_counter_ns() - pack_start}
+            with path.open("rb") as file:
+                file.seek(48)
+                for _ in columns:
+                    _, size, name_size = struct.unpack("<QQI", file.read(20))
+                    columns[file.read(name_size).decode()]["bytes"] = size
+    elapsed = perf_counter_ns() - t
+    input_bytes = args.parquet.stat().st_size
     bloom = args.sidecar_dir / "domain-uri.bloom"
     if args.reuse_bloom_from:
         baseline = json.loads((args.reuse_bloom_from / MANIFEST).read_text())
@@ -129,7 +206,9 @@ def build(args):
     result = {
         "schema": 1, "parquet_sha256": source, "parquet_stat": before,
         "group_rows": counts, "seed": args.seed, "hash": args.hash, "layout": args.layout,
-        "columns": columns, "bloom": bloom_stats,
+        "columns": columns, "bloom": bloom_stats, "block": block, "workers": args.workers,
+        "fidx_build_wall_ns": elapsed, "parquet_input_bytes": input_bytes,
+        "fidx_build_parquet_gb_s": input_bytes / elapsed,
         "files": {p.name: sha256(p) for p in sorted(args.sidecar_dir.iterdir())},
     }
     temp = args.sidecar_dir / "build.tmp"
@@ -377,6 +456,8 @@ def replay(args, strategy, manifest, queries):
 
 def run(args):
     manifest = verify_artifacts(args)
+    if args.fidx_block_index is None and manifest.get("block"):
+        args.fidx_block_index = args.sidecar_dir / BLOCK
     queries = load_queries(args.queries, args.expected_query_sha256)
     if args.auto_bench and (args.strategy == "both" or args.cache == "both"):
         raise ValueError("--auto-bench needs one strategy and one cache mode")
@@ -516,6 +597,8 @@ def main():
             cmd.add_argument("--pipeline", action="append", default=[])
             cmd.add_argument("--bloom-fpr", type=float, default=.01)
             cmd.add_argument("--reuse-bloom-from", type=Path)
+            cmd.add_argument("--workers", type=positive, default=1, help="parallel group builders")
+            cmd.add_argument("--pack-block", action="store_true", help="publish one FIDB package")
         elif name == "run":
             cmd.add_argument("--queries", type=Path, required=True)
             cmd.add_argument("--strategy", choices=("bloom", "fidx", "both"), default="both")
@@ -544,6 +627,10 @@ def main():
     args = parser.parse_args()
     if args.action == "build" and not 0 <= args.seed < 1 << 64:
         parser.error("--seed must fit uint64")
+    if args.action == "build" and args.layout != "v3" and (
+        args.workers > 1 or args.pack_block or args.hash == "xxh3"
+    ):
+        parser.error("--workers > 1, --pack-block and XXH3 require --layout v3")
     if args.action == "run" and args.fidx_cache_bytes is not None and (
         not 0 <= args.fidx_cache_bytes <= sys.maxsize
     ):

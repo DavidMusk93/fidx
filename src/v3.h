@@ -27,7 +27,8 @@ uint32_t fx3_unit_crc(uint32_t identity, uint32_t group, uint32_t index,
 bool fx3_encode(const fx3_pair *pairs, uint32_t count, uint32_t identity, uint32_t group,
                 fx_buf *directory, fx_buf *pages, fx_buf *filters,
                 fx3_layout *layout, fidx_group_stats *stats);
-int fx3_compare_pair(const void *a, const void *b);
+/* Input rows are in ascending order. Equal hashes retain that order. */
+void fx3_sort_pairs(fx3_pair *pairs, fx3_pair *scratch, uint32_t count);
 
 typedef struct {
     uint32_t remaining, last, base, next;

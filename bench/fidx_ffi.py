@@ -8,7 +8,7 @@ import pyarrow as pa
 MIN_ROWS = 1024
 OK, UNAVAILABLE = 0, 1
 EQ, PREFIX = 1, 2
-HASHES = {"fnv-mix": 1, "xxh64": 2}
+HASHES = {"fnv-mix": 1, "xxh64": 2, "xxh3": 3}
 P, U, Z = c.c_void_p, c.c_uint32, c.c_size_t
 
 
@@ -27,6 +27,26 @@ class GroupStats(c.Structure):
 
 class ReaderStats(c.Structure):
     _fields_ = [("bytes_read", c.c_uint64), ("group_reads", c.c_uint64)]
+
+
+class BinaryBatch(c.Structure):
+    _fields_ = [("count", U), ("offsets", P), ("offsets_size", Z), ("width", c.c_uint),
+                ("data", P), ("data_size", Z), ("validity", P), ("validity_size", Z),
+                ("start", U)]
+
+
+def binary_batch(array):
+    if pa.types.is_string(array.type) or pa.types.is_binary(array.type):
+        width = 4
+    elif pa.types.is_large_string(array.type) or pa.types.is_large_binary(array.type):
+        width = 8
+    else:
+        raise ValueError(f"not a flat Arrow string/binary array: {array.type}")
+    validity, offsets, data = array.buffers()
+    return BinaryBatch(len(array), offsets.address, offsets.size, width,
+                       data.address if data else None, data.size if data else 0,
+                       validity.address if validity else None,
+                       validity.size if validity else 0, array.offset)
 
 
 class Fidx:
@@ -67,6 +87,10 @@ class Fidx:
             "scratch_reserve": (c.c_int, [P, U, Z]),
             "scratch_close": (None, [P]),
             "and_into": (c.c_int, [U, U, c.POINTER(Term), Z, P, c.POINTER(Rows)]),
+            "build_group": (c.c_int, [P, U, c.POINTER(BinaryBatch), Z, c.POINTER(P)]),
+            "writer_append_group": (c.c_int, [P, P]),
+            "built_group_free": (None, [P]),
+            "block_commit": (c.c_int, [c.c_char_p, c.POINTER(P), Z]),
         }
         for name, (returns, arguments) in optional.items():
             function = getattr(lib, f"fidx_{name}", None)
@@ -119,18 +143,21 @@ class Fidx:
         return handle
 
     def add_array(self, writer, array):
-        if pa.types.is_string(array.type) or pa.types.is_binary(array.type):
-            width = 4
-        elif pa.types.is_large_string(array.type) or pa.types.is_large_binary(array.type):
-            width = 8
-        else:
-            raise ValueError(f"not a flat Arrow string/binary array: {array.type}")
-        validity, offsets, data = array.buffers()
-        self.check(self.writer_batch(writer, len(array), offsets.address, offsets.size, width,
-                                     data.address if data else None, data.size if data else 0,
-                                     validity.address if validity else None,
-                                     validity.size if validity else 0, array.offset),
+        b = binary_batch(array)
+        self.check(self.writer_batch(writer, b.count, b.offsets, b.offsets_size, b.width,
+                                     b.data, b.data_size, b.validity, b.validity_size, b.start),
                    "ingest Arrow binary array")
+
+    def encode_group(self, writer, group, arrays):
+        batches = (BinaryBatch * len(arrays))(*(binary_batch(array) for array in arrays))
+        out = P()
+        self.check(self.build_group(writer, group, batches, len(arrays), c.byref(out)),
+                   f"build group {group}")
+        return out
+
+    def publish_block(self, path, writers):
+        self.check(self.block_commit(os.fsencode(path), (P * len(writers))(*writers), len(writers)),
+                   "publish block")
 
     def candidates(self, group, row_count, terms, scratch=None):
         if not isinstance(terms, c.Array):

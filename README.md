@@ -45,7 +45,15 @@ raw bitmap with rank checkpoints, or portable Roaring. To produce a v1 file,
 call `fidx_writer_set_bitmap_mode` with `FIDX_BITMAP_RAW` before adding any
 groups. Call `fidx_writer_use_v3` instead to write a v3 file with lazy
 filter, directory and posting page validation. Readers accept all three
-versions. The benchmark accepts `build --layout v3`.
+versions. `FIDX_HASH_XXH3_64` selects v3 when opening the writer. The v3
+checksum uses CPU instructions on supported x86-64 and AArch64 CPUs and
+produces the same bytes on the scalar path.
+
+For parallel v3 builds, give each worker a group and its Arrow binary
+batches via `fidx_build_group`. Append the results with
+`fidx_writer_append_group` in physical group order. Call
+`fidx_block_commit` with the completed column writers to publish one
+aligned FIDB without publishing individual sidecars.
 
 To choose a key transform for your data, call `fidx_profile_pipelines`
 with row byte views and the candidate DSLs supported by your queries. It
@@ -69,7 +77,7 @@ The API also reads standalone column files.
 Values use their original bytes. Equality is bytewise; a prefix is eligible
 only when it covers the complete nonnegative slice used by the index.
 Collisions and lossy transforms can add candidates, so every retained row
-still needs the original predicate. Start with full-key XXH64 for equality
+still needs the original predicate. Start with full-key hashing for equality
 and measure aliasing before selecting shorter transforms.
 
 The [synthetic benchmark instructions](docs/benchmark.md) compare full scan
