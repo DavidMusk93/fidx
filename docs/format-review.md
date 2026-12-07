@@ -8,7 +8,7 @@ four v5 columns and occupies 64,209,020 bytes.
 | Concern | Observed cause | Resolution |
 | --- | --- | --- |
 | Copy columns | The size-test fixture repeated four streams under two additional aliases each | Replaced the delivered file with the normal four-column source and supplied one sidecar per real source |
-| FIDB envelope | A file catalog locates columns and the embedded page map | Make its file-level role explicit in the inspector |
+| FIDB envelope | A file catalog locates columns and the embedded page map | Share metadata and use FIDX v7 for new blocks |
 | Shared header | The old package embeds complete column files, repeating source identity and row counts per column | Add a shared block metadata layout while retaining old readers |
 | Bloom padding | v3 has 28 zero bytes per filter; v5 retains page-tail reservations | Store new filters contiguously as 32-byte records |
 | Bucket padding | v3 has 28 zero bytes per bucket; v5 retains page-tail reservations | Store new buckets contiguously as 96-byte records |
@@ -34,10 +34,11 @@ remains outside the workspace outputs for historical benchmark evidence.
 
 ## Block catalog explanation
 
-The explorer now calls the envelope **Block catalog (FIDB)** and explains
+The first patch called the envelope **Block catalog (FIDB)** and explained
 its file-level column lookup, source binding, page-map and checksum roles.
-It occurs once per sidecar, never once per row group. Retaining distinct
-file magic lets old single-column readers reject a multi-column file safely.
+It occurs once per sidecar, never once per row group. The follow-up below
+uses **Block catalog** and FIDX version 7 to identify the shared layout.
+Old standalone readers reject version 7.
 
 ## Shared metadata
 
@@ -124,14 +125,14 @@ format the empty row-space label.
 
 ## Final real-data verification
 
-| Source | Original v5 bytes | Final v6 bytes | Bytes removed | Queries | Exact matches |
+| Source | Original v5 bytes | Final shared v7 bytes | Bytes removed | Queries | Exact matches |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 01 | 64,209,020 | 63,758,601 | 450,419 | 33 | 135 |
 | 02 | 63,954,380 | 63,503,885 | 450,495 | 32 | 123 |
 | 03 | 72,334,228 | 71,826,109 | 508,119 | 31 | 111 |
 
-All three final files contain the four original columns, FIDB v5 shared
-metadata, FIDX v6 layout flags 3, and their source's unchanged page map.
+All three final files contain the four original columns, FIDX v7 shared
+metadata, v6 payload encoding with layout flags 3, and their source's unchanged page map.
 Stored Bloom and bucket bytes equal active record bytes in every source:
 there is no tier padding. Posting pages retain their documented fixed-page
 layout and reserved trailer.
@@ -161,6 +162,31 @@ and linker binaries fail to load `libc.so.6`; system GNU ld is too old for
 the current FIL-C runtime's RELR sections. No installed toolchain files
 were modified.
 
+## FIDX block magic
+
+The separate FIDB magic originated with a wrapper containing standalone
+FIDX files. Shared blocks no longer need that distinction. New blocks
+use `FIDX` with uint32 version 7; standalone versions 1–6 and legacy
+FIDB versions 1–5 remain readable. The v6 column encoding is unchanged.
+Native verification, reader dispatch and the explorer recognize the
+magic/version pair before reading layout-dependent fields. The explorer
+selects the block catalog from the parsed layout, including single-column
+shared files.
+
+All three delivered files are regenerated as v7. Every byte after the
+magic/version and before the checksum is identical to its FIDB v5
+predecessor. Their sizes, candidate lists, page maps, exact matches and
+result digests remain unchanged.
+
+Native and Fil-C CTest pass 5/5. Twenty fixtures pass 1,440 C/JavaScript
+lookups, including legacy shared blocks with a page map and two columns.
+Tests reject incorrect magic/version pairs, unknown versions and nonzero
+high version bytes. All 3,329 real term/group lookups and page plans pass,
+and native cold/warm Parquet replay verifies all 96 queries.
+Chromium checks FIDX v7 magic, shared catalog selection, checksum, byte
+inspection, row traces, real-file loading and a 390-pixel viewport.
+Changed-line coverage is 22/22 executable C lines and 18/18 JavaScript lines.
+
 ## Patch references
 
 Each requested concern has a separate commit and exported patch.
@@ -178,4 +204,5 @@ Each requested concern has a separate commit and exported patch.
 Delivered examples live in `outputs/fidx-explorer/` in the parent workspace:
 `real-block-01.fidx`, `real-block-02.fidx`, `real-block-03.fidx`, and the
 synthetic `demo.fidx`. `large-real.fidx` is an identical convenience copy of
-source 01. The `patches/` directory contains the seven exported patches.
+source 01. The `patches/` directory contains the seven original patches
+and an eighth patch switching new shared blocks to FIDX v7.

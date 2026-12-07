@@ -7,7 +7,7 @@ import {createTracePanel} from './trace-panel.js';
 const $ = id => document.getElementById(id);
 const hexView = new HexView($('hex'));
 const sectionNames = {
-  envelope: 'Block catalog (FIDB)', header: 'Column metadata', group: 'Group descriptor',
+  envelope: 'Block catalog', header: 'Column metadata', group: 'Group descriptor',
   filter: 'Tier 0 · Bloom', directory: 'Tier 1 · Buckets', postings: 'Tier 2 · Posting pages',
   legacy: 'Legacy occupancy & postings', map: 'PAGE_MAP',
 };
@@ -203,7 +203,9 @@ async function inspect() {
     let result = {title: sectionNames[name]};
     if (name === 'envelope') {
       result = {...result, fields: [...file.fields, ...file.columns[column].fields], area: file.header,
-        visual: el('p', 'One block catalog locates every indexed column and the optional Parquet page map. FIDB is the multi-column file magic; FIDX identifies a standalone column. The catalog binds the file to one immutable source and its checksum.')};
+        visual: el('p', `One block catalog locates every indexed column and the optional Parquet page map. ${file.shared ?
+          'FIDX v7 shares source identity and row counts across headerless column payloads. Older FIDB v5 files use the same layout.' :
+          'Legacy FIDB blocks contain complete standalone FIDX column files.'} The catalog binds the file to one immutable source and its checksum.`)};
     } else if (name === 'header') {
       result = {...result, fields: member.fields, area: member.header};
     } else if (name === 'map') {
@@ -294,7 +296,7 @@ async function selectColumn(index, preferred) {
   try {
     const member = await openMember(file, index);
     if (state !== current || request !== inspection) return;
-    const list = [...(file.magic === 'FIDB' ? ['envelope'] : []), 'header', 'group',
+    const list = [...(file.block ? ['envelope'] : []), 'header', 'group',
       ...(member.tiered ? ['filter', 'directory', 'postings'] : ['legacy']), ...(map ? ['map'] : [])];
     sections($('section'), list.map(key => [key, sectionNames[key]]));
     const slot = mapSlot(map, member);
@@ -403,7 +405,7 @@ async function load(blob, demo = false, started = performance.now()) {
     $('verification').textContent = file.sealed ? 'Whole-file checksum has not been verified.' : 'Legacy checksums are verified as their sections are read.';
     $('workspace').hidden = false;
     summary(state);
-    await selectColumn(0, file.magic === 'FIDB' ? 'envelope' : 'header');
+    await selectColumn(0, file.block ? 'envelope' : 'header');
     if (own !== epoch) return;
     summary(state);
     const elapsed = performance.now() - started;

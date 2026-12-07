@@ -497,6 +497,7 @@ static void fast_wire(const char *column, const char *package, const char *mappe
         size_t size;
         uint8_t *image = entire_file(path, &size);
         bool shared = i && version == FX_V6;
+        if (shared) CHECK(!memcmp(image, "FIDX", 4) && fx_u32(image + 4) == FX_BLOCK_FIDX);
         size_t prefix = shared ? FX_SHARED_PREFIX + 4 : i == 2 ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX;
         size_t member = i ? (size_t)fx_u64(image + prefix) : 0;
         size_t directory = shared ? member : member + fx_u32(image + member + 8);
@@ -524,6 +525,41 @@ static void fast_wire(const char *column, const char *package, const char *mappe
             }
             fidx_block_close(block);
             if (shared) {
+                /* Retag the unchanged layout as legacy FIDB v5, then reseal. */
+                memcpy(image, "FIDB", 4);
+                fx_put32(image + 4, FX_BLOCK_SHARED);
+                fx_put32(image + size - FX_CRC, fx_crc32c(0, image, size - FX_CRC));
+                CHECK(fx_write(fd, image, size, 0));
+                CHECK(fidx_verify_file(path) == FIDX_OK);
+                CHECK(fidx_reader_open_ex(&r, path, source, "key", FIDX_OPEN_VERIFY) == FIDX_OK);
+                CHECK(lookup(r, 0, rows, FIDX_EQ, "present", &hit) == FIDX_OK && hit.count == 101);
+                fidx_rows_free(&hit);
+                fidx_reader_close(r);
+                CHECK(fidx_block_open_ex(&block, path, source, FIDX_OPEN_VERIFY) == FIDX_OK);
+                if (i == 2) {
+                    CHECK(fidx_block_page_map(block, &map, &length) == FIDX_OK &&
+                          length == sizeof(map_bytes) && !memcmp(map, map_bytes, length));
+                }
+                fidx_block_close(block);
+                memcpy(image, "FIDX", 4);
+                fx_put32(image + 4, FX_BLOCK_FIDX);
+                fx_put32(image + size - FX_CRC, fx_crc32c(0, image, size - FX_CRC));
+                CHECK(fx_write(fd, image, size, 0));
+                const uint32_t versions[] = {0, 5, 6, 8, 0x107};
+                for (size_t j = 0; j < sizeof(versions) / sizeof(*versions); ++j) {
+                    uint8_t bad[4];
+                    fx_put32(bad, versions[j]);
+                    CHECK(fx_write(fd, bad, sizeof(bad), 4));
+                    CHECK(fidx_block_open(&block, path, source) == FIDX_CORRUPT && !block);
+                    CHECK(fidx_reader_open(&r, path, source, "key") == FIDX_CORRUPT && !r);
+                    CHECK(fidx_verify_file(path) == FIDX_CORRUPT);
+                }
+                CHECK(fx_write(fd, image + 4, 4, 4));
+                CHECK(fx_write(fd, "FIDB", 4, 0));
+                CHECK(fidx_block_open(&block, path, source) == FIDX_CORRUPT && !block);
+                CHECK(fidx_reader_open(&r, path, source, "key") == FIDX_CORRUPT && !r);
+                CHECK(fidx_verify_file(path) == FIDX_CORRUPT);
+                CHECK(fx_write(fd, image, 4, 0));
                 const size_t invalid[] = {68, 83, prefix + 24, prefix + 28, prefix + 30,
                                           prefix + FX_SHARED_COLUMN + 3 + 4};
                 for (size_t j = 0; j < sizeof(invalid) / sizeof(*invalid); ++j) {

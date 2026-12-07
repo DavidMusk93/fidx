@@ -1,4 +1,4 @@
-# FIDX v6 and shared FIDB v5
+# Standalone FIDX v6 and shared FIDX v7
 
 One immutable Parquet source has one block catalog. The source identity and
 row-group row counts are shared by every column. Column payloads contain
@@ -6,18 +6,19 @@ only buckets, posting pages and Bloom filters, with no nested FIDX headers.
 All integers are little-endian. The whole file ends with one CRC32C.
 
 ```text
-FIDB v5 prefix
-  -> row counts once
-  -> sorted column records + column layouts
-  -> contiguous column payloads
-  -> optional PMAP bytes
-  -> CRC32C of all preceding bytes
++------------------------------------------------------------+
+| FIDX v7 shared block                                       |
+| [prefix + row counts] -> [sorted column records + layouts] |
+|                                   |                        |
+|                                   v                        |
+| [column payloads] -> [optional PMAP] -> [whole-file CRC32C]|
++------------------------------------------------------------+
 ```
 
 | Prefix offset | Bytes | Field |
 | --- | --- | --- |
-| 0 | 4 | `FIDB` |
-| 4 | 4 | Version 5 |
+| 0 | 4 | `FIDX` |
+| 4 | 4 | Version 7 |
 | 8 | 4 | Shared header size |
 | 12 | 4 | Column count |
 | 16 | 32 | Source identity |
@@ -66,5 +67,12 @@ select the original v5 layout independently for any tier whose bit is clear.
 Posting pages retain their 4096-byte address space; references are relative
 to each column/group's posting extent, which does not require file alignment.
 
-FIDX v1–v5 and FIDB v1–v4 keep their original readers and layouts. Selecting
-`fidx_writer_use_v6` opts into the new format before the first group.
+FIDX v1–v6 and FIDB v1–v5 keep their original readers and layouts.
+Legacy FIDB v5 has the same shared layout, with `FIDB` at offset 0 and
+version 5 at offset 4. New shared blocks use `FIDX` and version 7 so the
+format version alone distinguishes the block from standalone columns.
+Both magic and version must match; FIDB v7 and unknown versions are rejected.
+The block version is a uint32, while standalone versions use the original
+uint16 version field. Headerless column payloads retain v6 encoding.
+Selecting `fidx_writer_use_v6` before the first group writes standalone v6
+with `fidx_writer_commit`, or shared v7 with `fidx_block_commit`.

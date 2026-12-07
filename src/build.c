@@ -757,8 +757,8 @@ static fidx_status commitBlock(const char *path, fidx_writer *const *writers, si
         return FIDX_INVALID;
     uint8_t *header = calloc(1, size);
     if (!header) return FIDX_NOMEM;
-    memcpy(header, "FIDB", 4);
-    fx_put32(header + 4, shared ? FX_BLOCK_SHARED : map_size ? FX_BLOCK_PAGE_MAP : sealed ? FX_BLOCK_CHECKSUM : 2);
+    memcpy(header, shared ? "FIDX" : "FIDB", 4);
+    fx_put32(header + 4, shared ? FX_BLOCK_FIDX : map_size ? FX_BLOCK_PAGE_MAP : sealed ? FX_BLOCK_CHECKSUM : 2);
     fx_put32(header + 8, size);
     fx_put32(header + 12, (uint32_t)count);
     memcpy(header + 16, first->source, FIDX_SOURCE_BYTES);

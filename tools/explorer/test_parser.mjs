@@ -45,7 +45,17 @@ try {
       const file = await openFile(source);
       if (name.startsWith('v')) assert.equal(file.version, Number(name[1]));
       if (name.startsWith('block')) assert.equal(file.version, Number(name[5]));
-      if (name === 'demo.fidx') assert.equal(file.version, 5);
+      if (name === 'demo.fidx' || name === 'shared.fidx') {
+        assert.equal(file.version, 7);
+        assert.equal(file.magic, 'FIDX');
+        assert.equal(file.block, true);
+      }
+      if (name === 'block5.fidx' || name === 'shared-legacy.fidx') {
+        assert.equal(file.version, 5);
+        assert.equal(file.magic, 'FIDB');
+        assert.equal(file.shared, true);
+      }
+      if (name.startsWith('v')) assert.equal(file.block, false);
       const member = await openMember(file, 0), map = await readMap(file);
       assert.equal(member.name, column);
       assert.equal(member.seed, 0xfedcba9876543210n);
@@ -94,7 +104,7 @@ try {
   }
   assert.deepEqual([...coverage].sort(), ['BP128', 'Bloom reject', 'Roaring rank', 'StreamVByte', 'inline', 'multi-frame',
     'nonzero first match', 'prefix', 'short group', 'stored rank', 'zero first delta']);
-  assert.equal(files.size, 18);
+  assert.equal(files.size, 20);
   for (const {member} of files.values()) {
     const empty = prepare(member, encode.encode(''));
     assert.deepEqual((await traceGroup(member, member.groups[0], empty)).rows, [0]);
@@ -128,7 +138,18 @@ try {
   assert.equal(sharedPrefix.totals.header, 0);
   assert.equal(shared.columns[0].start, shared.header.size);
   assert.equal(shared.columns[1].start, shared.columns[0].start + shared.columns[0].size);
+  const legacyShared = files.get('shared-legacy.fidx').file;
+  assert.deepEqual(legacyShared.columns.map(c => [c.name, c.start, c.size]),
+    shared.columns.map(c => [c.name, c.start, c.size]));
+  assert.deepEqual((await openMember(legacyShared, 1)).groups, sharedPrefix.groups);
   const sharedData = await readFile(join(work, 'shared.fidx'));
+  for (const [magic, version] of [['FIDB', 7], ['FIDB', 8], ['FIDX', 5], ['FIDX', 8], ['FIDX', 0], ['FIDX', 0x107]]) {
+    const damaged = Buffer.from(sharedData);
+    damaged.write(magic, 0, 'ascii');
+    damaged.writeUInt32LE(version, 4);
+    damaged.writeUInt32LE(crc32c(damaged.subarray(0, -4)), damaged.length - 4);
+    await assert.rejects(() => openFile(new BlobSource(new Blob([damaged]))), /Invalid/);
+  }
   for (const [at, value] of [[68, 1], [80, 0xffffffff], [shared.columns[0].member.header.start + 28, 128]]) {
     const damaged = Buffer.from(sharedData);
     damaged.writeUInt32LE(value, at);
@@ -147,6 +168,8 @@ try {
   }
   for (const slot of [-1, raw.slots, 0.5]) assert.throws(() => legacyRank(raw, slot), /outside occupancy/);
   const demo = files.get('demo.fidx');
+  assert.deepEqual(await readMapChunk(files.get('block5.fidx').map, 0, 0, 2048),
+    await readMapChunk(demo.map, 0, 0, 2048));
   const chunk = await readMapChunk(demo.map, 0, 0, 2048);
   assert.deepEqual(chunk.pages.map(p => [p.offset, p.size, p.first, p.rows, p.dictionary]),
     [[4160n, 128, 0, 512, true], [4288n, 144, 512, 512, true], [4432n, 160, 1024, 512, false], [4592n, 176, 1536, 512, false]]);

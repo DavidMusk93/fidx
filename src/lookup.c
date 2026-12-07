@@ -357,9 +357,10 @@ fidx_status fidx_reader_open_ex(fidx_reader **out, const char *path,
     fidx_status status = fx_storage_open(&storage, path);
     if (status != FIDX_OK) return status;
     if (flags == FIDX_OPEN_VERIFY) status = fx_storage_verify(storage);
-    uint8_t magic[5];
+    uint8_t magic[8];
     if (status == FIDX_OK) status = fx_copy(storage, 0, sizeof(magic), magic);
-    if (status == FIDX_OK && !memcmp(magic, "FIDB", 4)) {
+    if (status == FIDX_OK && (!memcmp(magic, "FIDB", 4) ||
+        (!memcmp(magic, "FIDX", 4) && fx_u32(magic + 4) == FX_BLOCK_FIDX))) {
         fidx_block *block = NULL;
         uint64_t bytes = sizeof(magic);
         status = fx_block_open(&block, storage, source, &bytes);

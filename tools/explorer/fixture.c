@@ -177,6 +177,29 @@ static void block_one(const char *dir)
     oracle(block, "block1.fidx", "key");
 }
 
+/* The shared layout is unchanged; preserve a sealed FIDB v5 read oracle. */
+static void legacy_shared(const char *dir, const char *input, const char *name)
+{
+    char original[4096], output[4096];
+    path(original, dir, input);
+    path(output, dir, name);
+    FILE *in = fopen(original, "rb");
+    require(in && !fseek(in, 0, SEEK_END));
+    long size = ftell(in);
+    require(size >= FX_SHARED_PREFIX + FX_CRC && !fseek(in, 0, SEEK_SET));
+    uint8_t *bytes = malloc((size_t)size);
+    require(bytes && fread(bytes, 1, (size_t)size, in) == (size_t)size && !fclose(in));
+    require(!memcmp(bytes, "FIDX", 4) && fx_u32(bytes + 4) == FX_BLOCK_FIDX);
+    memcpy(bytes, "FIDB", 4);
+    fx_put32(bytes + 4, FX_BLOCK_SHARED);
+    fx_put32(bytes + size - FX_CRC, fx_crc32c(0, bytes, (size_t)size - FX_CRC));
+    FILE *out = fopen(output, "wb");
+    require(out && fwrite(bytes, 1, (size_t)size, out) == (size_t)size && !fclose(out));
+    free(bytes);
+    require(fidx_verify_file(output) == FIDX_OK);
+    oracle(output, name, "key");
+}
+
 static void corpus_oracle(const char *sidecar, const char *workload)
 {
     bw_workload work;
@@ -184,7 +207,9 @@ static void corpus_oracle(const char *sidecar, const char *workload)
     FILE *file = fopen(sidecar, "rb");
     uint8_t prefix[72];
     require(file && fread(prefix, 1, sizeof(prefix), file) == sizeof(prefix) && !fclose(file));
-    const uint8_t *source = prefix + (!memcmp(prefix, "FIDB", 4) ? 16 : 36);
+    bool block = !memcmp(prefix, "FIDB", 4) ||
+                 (!memcmp(prefix, "FIDX", 4) && fx_u32(prefix + 4) == FX_BLOCK_FIDX);
+    const uint8_t *source = prefix + (block ? 16 : 36);
     fidx_reader *readers[BW_COLS];
     for (unsigned c = 0; c < BW_COLS; ++c)
         require(fidx_reader_open(&readers[c], sidecar, source, bw_names[c]) == FIDX_OK);
@@ -224,7 +249,7 @@ int main(int argc, char **argv)
         fidx_writer *w = build(output, version, "key", "h(r)");
         if (version >= 3) {
             char package[] = "block2.fidx";
-            package[5] = version == 6 ? '5' : version == 5 ? '3' : '2';
+            package[5] = version == 6 ? '7' : version == 5 ? '3' : '2';
             char block[4096];
             path(block, argv[1], package);
             if (version != 4) {
@@ -250,6 +275,8 @@ int main(int argc, char **argv)
     require(fidx_block_commit(output, shared, 2) == FIDX_OK);
     require(fidx_verify_file(output) == FIDX_OK);
     oracle(output, "shared.fidx", "key");
+    legacy_shared(argv[1], "shared.fidx", "shared-legacy.fidx");
+    legacy_shared(argv[1], "demo.fidx", "block5.fidx");
     fidx_writer_close(shared[0]);
     fidx_writer_close(shared[1]);
     for (uint16_t flags = 0; flags <= 3; ++flags) {

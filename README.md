@@ -8,12 +8,13 @@ then evaluates the original predicate on the surviving rows.
 An index can contain one column or all indexed columns in one block package.
 The reader checks the expected snapshot identity and column, validates
 postings, and does not narrow a query when it cannot obtain a safe list.
-See the wire formats for [v1/v2](docs/format.md) and [v3/v4](docs/format-v3.md).
+See the wire formats for [v1/v2](docs/format.md), [v3/v4](docs/format-v3.md)
+and [v6/v7](docs/format-v6.md).
 
 The [Format Explorer](tools/explorer/) opens local `.fidx` files, visualizes
 their byte layout, and traces equality or eligible prefix lookups through
-the index to an embedded Parquet page map. It supports FIDX v1–v5 and
-FIDB v1–v4. Load the built-in C-generated demo or choose your own file;
+the index to an embedded Parquet page map. It supports standalone FIDX v1–v6,
+shared FIDX v7 and legacy FIDB v1–v5. Load the built-in C-generated demo or choose your own file;
 file bytes and query keys stay in your browser.
 
 Serve the repository locally with `python3 -m http.server 8000`, then open
@@ -67,7 +68,7 @@ raw bitmap with rank checkpoints, or portable Roaring. To produce a v1 file,
 call `fidx_writer_set_bitmap_mode` with `FIDX_BITMAP_RAW` before adding any
 groups. Call `fidx_writer_use_v4` to pack filters and directory buckets
 into CRC32C pages, or `fidx_writer_use_v3` for the previous tiered format.
-Readers accept all four versions. `FIDX_HASH_XXH3_64` selects v3 when opening
+Readers accept FIDX v1–v7 and legacy FIDB v1–v5. `FIDX_HASH_XXH3_64` selects v3 when opening
 the writer; call `fidx_writer_use_v4` to override it. The tiered checksum
 uses CPU instructions on supported x86-64 and AArch64 CPUs and
 produces the same bytes on the scalar path.
@@ -76,7 +77,9 @@ For parallel v3/v4 builds, give each worker a group and its Arrow binary
 batches via `fidx_build_group`. Append the results with
 `fidx_writer_append_group` in physical group order. Call
 `fidx_block_commit` with the completed column writers to publish one
-aligned FIDB without publishing individual sidecars.
+block file without publishing individual sidecars. With
+`fidx_writer_use_v6`, the block uses FIDX v7: one shared header and contiguous
+column payloads. Explicit older writer modes retain their legacy FIDB layout.
 
 To choose a key transform for your data, call `fidx_profile_pipelines`
 with row byte views and the candidate DSLs supported by your queries. It

@@ -36,16 +36,19 @@ export async function openFile(source) {
   const prefix = await source.read(0, Math.min(source.size, 512));
   const d = dv(prefix), magic = text.decode(prefix.subarray(0, 4));
   check(magic === 'FIDB' || magic === 'FIDX', 'Expected FIDX or FIDB magic');
-  if (magic === 'FIDX') {
+  check(prefix.length >= 8, 'Truncated file prefix');
+  const version = u32(d, 4);
+  if (magic === 'FIDX' && version !== 7) {
     const sealed = prefix[4] >= 5;
     const entry = {start: 0, size: source.size - (sealed ? 4 : 0)};
     entry.member = await readMember(source, entry, sealed, undefined, prefix);
     entry.name = entry.member.name;
-    return {magic, version: entry.member.version, source, columns: [entry], sealed, fields: entry.member.fields};
+    return {magic, version: entry.member.version, block: false, source, columns: [entry], sealed, fields: entry.member.fields};
   }
-  check(prefix.length >= 48, 'Truncated FIDB prefix');
-  const version = u32(d, 4), size = u32(d, 8), count = u32(d, 12);
-  if (version === 5) return readSharedBlock(source, prefix, size, count);
+  check(prefix.length >= 48, 'Truncated block prefix');
+  const size = u32(d, 8), count = u32(d, 12);
+  if ((magic === 'FIDX' && version === 7) || (magic === 'FIDB' && version === 5))
+    return readSharedBlock(source, prefix, size, count, magic, version);
   const sealed = version >= 3, start = version === 4 ? 64 : 48;
   const payloadEnd = source.size - (sealed ? 4 : 0);
   check(version >= 1 && version <= 4 && count >= 1 && count <= 1024 && size >= start + 4 + count * 21 &&
@@ -86,10 +89,10 @@ export async function openFile(source) {
   }
   check(next === payloadEnd && at === size - 4, 'FIDB directory does not cover file');
   fields.push(field(sealed ? 'Reserved' : 'Header CRC-32', stored, size - 4, 4));
-  return {magic, version, source, columns, sealed, fields, identity, map, header: range(0, size)};
+  return {magic, version, block: true, source, columns, sealed, fields, identity, map, header: range(0, size)};
 }
 
-async function readSharedBlock(source, prefix, size, count) {
+async function readSharedBlock(source, prefix, size, count, magic, version) {
   check(prefix.length >= 80 && count >= 1 && count <= 1024 && size >= 80 + count * 34 &&
     size <= Math.min(source.size - 4, 8 * 1024 * 1024), 'Invalid shared block header');
   const header = size <= prefix.length ? prefix.subarray(0, size) : await source.read(0, size);
@@ -97,7 +100,7 @@ async function readSharedBlock(source, prefix, size, count) {
   check(groups <= MAX_GROUPS && 80 + groups * 4 <= size && u32(h, 68) === 0 &&
     u64(h, 72) === BigInt(payloadEnd), 'Invalid shared block rows or size');
   const identity = header.subarray(16, 48), rows = [];
-  const fields = [field('Magic', 'FIDB', 0, 4), field('FIDB version', 5, 4, 4),
+  const fields = [field('Magic', magic, 0, 4), field(`${magic} version`, version, 4, 4),
     field('Shared header bytes', size, 8, 4), field('Column count', count, 12, 4),
     field('Source identity (shared)', hex(identity), 16, 32), field('PAGE_MAP offset', u64(h, 48), 48, 8),
     field('PAGE_MAP bytes', u64(h, 56), 56, 8), field('Row groups (shared)', groups, 64, 4),
@@ -159,7 +162,7 @@ async function readSharedBlock(source, prefix, size, count) {
   const mapStart = safe(u64(h, 48)), mapBytes = safe(u64(h, 56));
   check(at === size && (mapBytes ? mapStart === next && mapBytes === payloadEnd - next :
     mapStart === 0 && next === payloadEnd), 'Shared block map or directory does not cover file');
-  return {magic: 'FIDB', version: 5, source, columns, sealed: true, shared: true, fields, identity,
+  return {magic, version, block: true, source, columns, sealed: true, shared: true, fields, identity,
     map: mapBytes ? range(mapStart, mapBytes) : undefined, header: range(0, size)};
 }
 
