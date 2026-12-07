@@ -16,6 +16,7 @@ struct fidx_writer {
     char *column, *text;
     fx_pipeline pipeline;
     fidx_hash hash;
+    uint8_t version;
     uint64_t seed, position;
     uint32_t groups, next, seen, identity;
     uint32_t *rows, *sizes;
@@ -134,6 +135,7 @@ fidx_status fidx_writer_open_hash(fidx_writer **out, const char *path,
     if (groups) memcpy(w->rows, rows, (size_t)groups * sizeof(*rows));
     w->seed = seed;
     w->hash = hash;
+    w->version = FX_V2;
     w->groups = groups;
     w->pipeline = pipeline;
     w->position = header;
@@ -145,6 +147,14 @@ fidx_status fidx_writer_open_hash(fidx_writer **out, const char *path,
         return FIDX_IO;
     }
     *out = w;
+    return FIDX_OK;
+}
+
+fidx_status fidx_writer_set_bitmap_mode(fidx_writer *w, fidx_bitmap_mode mode)
+{
+    if (!healthy(w) || w->active || w->next ||
+        (mode != FIDX_BITMAP_AUTO && mode != FIDX_BITMAP_RAW)) return FIDX_INVALID;
+    w->version = mode == FIDX_BITMAP_RAW ? FX_V1 : FX_V2;
     return FIDX_OK;
 }
 
@@ -238,10 +248,12 @@ static bool encode_group(fidx_writer *w, fx_buf *out)
     bool ok = false;
     if (!cursor) goto done;
     fidx_group_stats stats = {0};
+    uint32_t cards[FX_ROAR_MAX] = {0};
     for (uint32_t s = 0; s < slots; ++s) {
         uint32_t count = w->counts[s];
         cursor[s] = retained;
         occupied += count != 0;
+        cards[s >> FX_ROAR_SHIFT] += count != 0;
         if (count > stats.largest_slot) stats.largest_slot = count;
         if (fx_omit(count, rows)) {
             ++stats.omitted_slots;
@@ -258,17 +270,25 @@ static bool encode_group(fidx_writer *w, fx_buf *out)
             if (slot != UINT32_MAX && !fx_omit(w->counts[slot], rows)) ids[cursor[slot]++] = r;
         }
     }
-    size_t fixed = FX_GROUP_HEADER + slots / 8 + (size_t)fx_ceil(slots, FX_RANK) * 4;
+    uint32_t blocks = fx_ceil(slots, FX_ROAR_SPAN);
+    size_t raw_size = fx_bitmap_bytes(slots), roar_size = fx_roar_size(cards, blocks);
+    bool roaring = w->version == FX_V2 && roar_size < raw_size;
+    size_t fixed = FX_GROUP_HEADER + (roaring ? roar_size : raw_size);
     if (!fx_grow(out, fixed)) goto done;
-    memset(out->p, 0, fixed);
     out->n = fixed;
-    uint8_t *bits = out->p + FX_GROUP_HEADER, *rank = bits + slots / 8;
+    uint8_t *bits = out->p + FX_GROUP_HEADER, *rank = NULL;
+    if (roaring) {
+        fx_roar_encode(bits, w->counts, slots, cards, blocks);
+    } else {
+        memset(bits, 0, raw_size);
+        rank = bits + slots / 8;
+    }
     uint32_t ordinal = 0, previous_offset = 0;
     for (uint32_t s = 0; s < slots; ++s) {
-        if (s % FX_RANK == 0) fx_put32(rank + (size_t)(s / FX_RANK) * 4, ordinal);
+        if (rank && s % FX_RANK == 0) fx_put32(rank + (size_t)(s / FX_RANK) * 4, ordinal);
         uint32_t count = w->counts[s];
         if (!count) continue;
-        bits[s / 8] |= (uint8_t)(1u << (s % 8));
+        if (rank) bits[s / 8] |= (uint8_t)(1u << (s % 8));
         uint32_t offset = (uint32_t)posts.n;
         if (!fx_var(&offsets, offset - previous_offset)) goto done;
         if (ordinal % FX_STRIDE == 0) {
@@ -290,12 +310,12 @@ static bool encode_group(fidx_writer *w, fx_buf *out)
     fx_put32(out->p, occupied);
     fx_put32(out->p + 4, (uint32_t)offsets.n);
     fx_put32(out->p + 8, (uint32_t)posts.n);
-    fx_put32(out->p + 12, w->next);
+    fx_put32(out->p + 12, w->next | (roaring ? (uint32_t)FX_GROUP_ROARING << FX_GROUP_TAG_SHIFT : 0));
     if (!fx_append(out, offsets.p, offsets.n) ||
         !fx_append(out, checkpoints.p, checkpoints.n) ||
         !fx_append(out, posts.p, posts.n)) goto done;
     uint8_t crc[FX_CRC];
-    fx_put32(crc, fx_crc_extend(w->identity, out->p, out->n));
+    fx_put32(crc, fx_crc_extend(fx_version_identity(w->identity, w->version), out->p, out->n));
     ok = fx_append(out, crc, sizeof(crc));
     if (ok) {
         stats.occupied_slots = occupied;
@@ -352,12 +372,12 @@ fidx_status fidx_writer_commit(fidx_writer *w)
     uint8_t *header = calloc(1, size);
     if (!header) return FIDX_NOMEM;
     memcpy(header, "FIDX", 4);
-    header[4] = FX_VERSION;
+    header[4] = w->version;
     fx_put32(header + 8, (uint32_t)size);
     fx_put64(header + 12, w->position);
     fx_put32(header + 20, w->groups);
     header[24] = (uint8_t)w->hash;
-    header[25] = FX_REP;
+    header[25] = w->version == FX_V1 ? FX_REP_RAW : FX_REP_TAGGED;
     fx_put64(header + 28, w->seed);
     memcpy(header + 36, w->source, FIDX_SOURCE_BYTES);
     fx_put32(header + 68, (uint32_t)column);

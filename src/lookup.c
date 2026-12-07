@@ -7,13 +7,14 @@
 #include <unistd.h>
 
 typedef struct {
-    uint8_t *raw;
+    uint8_t *raw, *expanded;
     const uint8_t *bitmap, *rank, *offsets, *checkpoints, *posts, *end;
 } fx_group;
 
 typedef struct fx_cached {
     fx_group group;
     struct fx_cached *newer, *older;
+    size_t bytes;
     uint32_t id;
 } fx_cached;
 
@@ -40,6 +41,7 @@ struct fidx_reader {
     uint64_t seed, member_start;
     fx_pipeline pipeline;
     fidx_hash hash;
+    uint8_t version;
     fx_entry *directory;
     fx_cached *newest, *oldest;
     fx_miss *miss_head, *miss_tail;
@@ -52,8 +54,7 @@ struct fidx_reader {
 static uint64_t max_group_size(uint32_t rows)
 {
     uint32_t slots = fx_slots(rows);
-    return FX_GROUP_HEADER + FX_CRC + slots / 8 +
-           (uint64_t)fx_ceil(slots, FX_RANK) * 4 +
+    return FX_GROUP_HEADER + FX_CRC + fx_bitmap_bytes(slots) +
            (uint64_t)rows * 15 + (uint64_t)fx_ceil(rows, FX_STRIDE) * 8;
 }
 
@@ -77,9 +78,10 @@ static void remember(fidx_reader *r, fx_cached *c)
 static void discard(fidx_reader *r, fx_cached *c)
 {
     unlink_cache(r, c);
-    r->cache_bytes -= sizeof(*c) + r->directory[c->id].size;
+    r->cache_bytes -= c->bytes;
     r->directory[c->id].cached = NULL;
     free(c->group.raw);
+    free(c->group.expanded);
     free(c);
 }
 
@@ -123,7 +125,7 @@ void fidx_reader_set_cache_bytes(fidx_reader *r, size_t bytes)
 {
     if (!r) return;
     r->cache_budget = bytes;
-    if (r->newest && sizeof(fx_cached) + r->directory[r->newest->id].size > bytes) {
+    if (r->newest && r->newest->bytes > bytes) {
         while (r->miss_head) drop_miss(r, r->miss_head);
         while (r->oldest != r->newest) discard(r, r->oldest);
         return;
@@ -160,9 +162,12 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
 {
     const uint32_t size = fx_u32(prefix + 8), column_len = fx_u32(prefix + 68);
     r->groups = fx_u32(prefix + 20);
-    if (memcmp(prefix, "FIDX", 4) || prefix[4] != FX_VERSION ||
+    r->version = prefix[4];
+    if (memcmp(prefix, "FIDX", 4) ||
+        !((r->version == FX_V1 && prefix[25] == FX_REP_RAW) ||
+          (r->version == FX_V2 && prefix[25] == FX_REP_TAGGED)) ||
         prefix[5] || prefix[6] || prefix[7] || !fx_valid_hash(prefix[24]) ||
-        prefix[25] != FX_REP || prefix[26] || prefix[27] ||
+        prefix[26] || prefix[27] ||
         fx_u64(prefix + 12) != file_size || r->groups > FIDX_MAX_GROUPS ||
         !column_len || column_len > FX_COLUMN_MAX || size > file_size ||
         size < fx_header_size(r->groups, column_len, 1) ||
@@ -194,7 +199,8 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
     memcpy(r->source, source, FIDX_SOURCE_BYTES);
     r->seed = fx_u64(header + 28);
     r->hash = (fidx_hash)header[24];
-    r->identity = fx_identity(source, column, text, r->hash, r->seed);
+    r->identity = fx_version_identity(fx_identity(source, column, text, r->hash, r->seed),
+                                      r->version);
     if (r->groups) {
         r->directory = malloc((size_t)r->groups * sizeof(*r->directory));
         if (!r->directory) {
@@ -300,22 +306,39 @@ static fidx_status read_group(fidx_reader *r, uint32_t group, fx_group *g)
     fidx_status status = fx_read(r->fd, p, entry.size, entry.start);
     if (status != FIDX_OK) return status;
     uint32_t slots = fx_slots(entry.rows), occupied = fx_u32(p);
-    uint32_t offsets = fx_u32(p + 4), posts = fx_u32(p + 8), rank_count = fx_ceil(slots, FX_RANK);
-    uint64_t sections = FX_GROUP_HEADER + FX_CRC + slots / 8 + (uint64_t)rank_count * 4 +
-                        offsets + (uint64_t)fx_ceil(occupied, FX_STRIDE) * 8 + posts;
-    if (fx_u32(p + 12) != group || occupied > entry.rows || occupied > slots ||
-        sections != entry.size ||
+    uint32_t offsets = fx_u32(p + 4), posts = fx_u32(p + 8), tag = FX_GROUP_RAW;
+    uint32_t ordinal_word = fx_u32(p + 12);
+    if (r->version == FX_V2) {
+        tag = ordinal_word >> FX_GROUP_TAG_SHIFT;
+        ordinal_word &= FX_GROUP_ORDINAL;
+    }
+    uint64_t sections = FX_GROUP_HEADER + FX_CRC + (uint64_t)offsets +
+                        (uint64_t)fx_ceil(occupied, FX_STRIDE) * 8 + posts;
+    size_t raw_size = fx_bitmap_bytes(slots);
+    if (ordinal_word != group || occupied > entry.rows || occupied > slots ||
+        sections > entry.size || tag > FX_GROUP_ROARING) return FIDX_CORRUPT;
+    size_t occupancy = entry.size - (size_t)sections;
+    if ((tag == FX_GROUP_RAW ? occupancy != raw_size : occupancy >= raw_size) ||
         fx_crc_extend(r->identity, p, entry.size - FX_CRC) != fx_u32(p + entry.size - FX_CRC))
         return FIDX_CORRUPT;
-    g->bitmap = p + FX_GROUP_HEADER;
+    const uint8_t *stored = p + FX_GROUP_HEADER;
+    if (tag == FX_GROUP_ROARING) {
+        g->expanded = calloc(1, raw_size);
+        if (!g->expanded) return FIDX_NOMEM;
+        if (!fx_roar_decode(stored, occupancy, slots, occupied, g->expanded))
+            return FIDX_CORRUPT;
+    }
+    g->bitmap = g->expanded ? g->expanded : stored;
     g->rank = g->bitmap + slots / 8;
-    g->offsets = g->rank + (size_t)rank_count * 4;
+    g->offsets = stored + occupancy;
     g->checkpoints = g->offsets + offsets;
     g->posts = g->checkpoints + (size_t)fx_ceil(occupied, FX_STRIDE) * 8;
     g->end = g->posts + posts;
     uint32_t ordinal = 0;
     for (uint32_t base = 0; base < slots; base += FX_RANK) {
-        if (fx_u32(g->rank + (size_t)(base / FX_RANK) * 4) != ordinal) return FIDX_CORRUPT;
+        size_t at = (size_t)(base / FX_RANK) * 4;
+        if (g->expanded) fx_put32(g->expanded + slots / 8 + at, ordinal);
+        else if (fx_u32(g->rank + at) != ordinal) return FIDX_CORRUPT;
         uint32_t end = slots - base < FX_RANK ? slots : base + FX_RANK;
         ordinal += fx_pop(g->bitmap, base, end);
     }
@@ -340,6 +363,7 @@ static fidx_status cached_group(fidx_reader *r, uint32_t group, const fx_group *
             entry->corrupt = status == FIDX_CORRUPT;
             if (entry->corrupt && entry->miss) drop_miss(r, entry->miss);
             free(c->group.raw);
+            free(c->group.expanded);
             free(c);
             return status;
         }
@@ -347,7 +371,9 @@ static fidx_status cached_group(fidx_reader *r, uint32_t group, const fx_group *
         if (entry->miss) drop_miss(r, entry->miss);
         entry->cached = c;
         remember(r, c);
-        r->cache_bytes += sizeof(*c) + entry->size;
+        c->bytes = sizeof(*c) + entry->size;
+        if (c->group.expanded) c->bytes += fx_bitmap_bytes(fx_slots(entry->rows));
+        r->cache_bytes += c->bytes;
         fidx_reader_set_cache_bytes(r, r->cache_budget);
     }
     *out = &c->group;

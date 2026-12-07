@@ -26,6 +26,7 @@ typedef enum {
 
 typedef enum { FIDX_EQ = 1, FIDX_PREFIX = 2 } fidx_predicate;
 typedef enum { FIDX_HASH_FNV_MIX = 1, FIDX_HASH_XXH64 = 2 } fidx_hash;
+typedef enum { FIDX_BITMAP_AUTO = 0, FIDX_BITMAP_RAW = 1 } fidx_bitmap_mode;
 typedef struct fidx_writer fidx_writer;
 typedef struct fidx_reader fidx_reader;
 
@@ -49,6 +50,34 @@ typedef struct {
     uint64_t bytes_read, group_reads;
 } fidx_reader_stats;
 
+typedef struct {
+    const void *data;
+    size_t size;
+} fidx_key_view;
+
+typedef struct {
+    double entropy_bits;           /* Shannon entropy of transformed bytes. */
+    double conditional_bits;       /* H(original bytes | transformed bytes). */
+    double mean_bytes;             /* Bytes passed to the hash per non-null row. */
+    double mean_equal_candidates;  /* Mean transform bucket size for a sampled row. */
+    double mean_slot_candidates;   /* Mean actual hash slot size for a sampled row. */
+    uint32_t nonnull, distinct, occupied_slots, largest_slot, omitted_rows;
+} fidx_pipeline_stats;
+
+/* Profile candidate DSLs on caller-supplied byte views from one group.
+ * NULL data with zero size is null; a non-NULL empty key is a value.
+ * count <= group_rows <= FIDX_MAX_ROWS. Use all rows for exact group slot
+ * counts and omission; for a sample, counts are observed, not extrapolated.
+ * stats has one entry per candidate. best minimizes mean_equal_candidates,
+ * then mean_bytes, then input ordinal. Filter candidates for supported
+ * predicates before calling; use fidx_writer_open[_hash] with the winner.
+ * Returns UNAVAILABLE for an all-null or empty sample, with best=SIZE_MAX.
+ * This build-time analysis uses O(count) scratch and does not modify input. */
+fidx_status fidx_profile_pipelines(const fidx_key_view *keys, uint32_t count,
+                                    uint32_t group_rows, fidx_hash hash, uint64_t seed,
+                                    const char *const *pipelines, size_t pipeline_count,
+                                    fidx_pipeline_stats *stats, size_t *best);
+
 /* source identifies one immutable Parquet snapshot, including its row order.
  * The writer copies its inputs. Groups are submitted in metadata order. */
 fidx_status fidx_writer_open(fidx_writer **out, const char *path,
@@ -61,6 +90,9 @@ fidx_status fidx_writer_open_hash(fidx_writer **out, const char *path,
                                  const uint8_t source[FIDX_SOURCE_BYTES],
                                  const char *column, const char *pipeline, fidx_hash hash,
                                  uint64_t seed, uint32_t group_count, const uint32_t *group_rows);
+/* Before submitting any group, select AUTO (default, v2) or RAW (v1 for
+ * older readers). AUTO picks the smaller occupancy payload in each group. */
+fidx_status fidx_writer_set_bitmap_mode(fidx_writer *writer, fidx_bitmap_mode mode);
 fidx_status fidx_writer_skip(fidx_writer *writer);
 fidx_status fidx_writer_begin(fidx_writer *writer);
 /* A NULL key with size zero is null. Pass a non-NULL pointer for empty bytes. */

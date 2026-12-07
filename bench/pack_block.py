@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish one block-bound FIDX file from existing v1 column indexes."""
+"""Publish one block-bound FIDX file from existing column indexes."""
 
 import argparse
 from contextlib import ExitStack
@@ -17,8 +17,10 @@ MAX_GROUPS = 1048576
 
 def member_header(file):
     prefix = file.read(MEMBER_PREFIX)
-    if len(prefix) != MEMBER_PREFIX or prefix[:8] != b"FIDX\x01\x00\x00\x00":
-        raise ValueError("expected a v1 FIDX column file")
+    if (len(prefix) != MEMBER_PREFIX or prefix[:8] not in
+            (b"FIDX\x01\0\0\0", b"FIDX\x02\0\0\0") or
+            prefix[25] != prefix[4] or prefix[26:28] != b"\0\0"):
+        raise ValueError("expected a supported FIDX column file")
     header_size, file_size, groups = struct.unpack_from("<IQI", prefix, 8)
     name_size, = struct.unpack_from("<I", prefix, 68)
     if not (0 < name_size <= 4096 and groups <= MAX_GROUPS and

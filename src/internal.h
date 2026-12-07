@@ -6,12 +6,12 @@
 #include <stdint.h>
 
 enum {
-    FX_VERSION = 1, FX_REP = 1,
+    FX_V1 = 1, FX_V2 = 2, FX_REP_RAW = 1, FX_REP_TAGGED = 2,
     FX_HEADER = 72, FX_GROUP_HEADER = 16, FX_CRC = 4,
     FX_RANK = 512, FX_STRIDE = 32, FX_COLUMN_MAX = 4096, FX_PIPE_MAX = 64
 };
 
-/* A block package carries complete v1 column members. */
+/* A block package carries complete column members. */
 enum { FX_BLOCK_PREFIX = 48, FX_BLOCK_ENTRY = 20, FX_BLOCK_COLUMNS = 1024,
        FX_BLOCK_HEADER_MAX = 8 * 1024 * 1024 };
 fidx_status fx_block_member(int fd, uint64_t file_size, const uint8_t *prefix,
@@ -31,6 +31,7 @@ typedef struct {
 
 bool fx_parse(const char *text, fx_pipeline *pipeline);
 bool fx_supports(fx_pipeline pipeline, fidx_predicate predicate, size_t size);
+fidx_key_view fx_slice(fidx_key_view key, fx_pipeline pipeline);
 uint64_t fx_hash(const void *key, size_t size, fx_pipeline pipeline, fidx_hash hash, uint64_t seed);
 uint64_t fx_xxh64(const void *key, size_t size, uint64_t seed);
 
@@ -54,6 +55,25 @@ static inline uint32_t fx_ceil(uint32_t n, uint32_t d)
     return n / d + (n % d != 0);
 }
 
+enum {
+    FX_ROAR_SHIFT = 16, FX_ROAR_SPAN = 1 << FX_ROAR_SHIFT,
+    FX_ROAR_MAX = (FIDX_MAX_ROWS * 11u / 10u + 7u) / FX_ROAR_SPAN + 1u,
+    FX_GROUP_TAG_SHIFT = 28, FX_GROUP_ORDINAL = (1u << FX_GROUP_TAG_SHIFT) - 1u,
+    FX_GROUP_RAW = 0, FX_GROUP_ROARING = 1
+};
+_Static_assert(FIDX_MAX_GROUPS - 1 <= FX_GROUP_ORDINAL, "group ordinal must fit");
+
+static inline size_t fx_bitmap_bytes(uint32_t slots)
+{
+    return slots / 8 + (size_t)fx_ceil(slots, FX_RANK) * 4;
+}
+
+size_t fx_roar_size(const uint32_t *cards, uint32_t blocks);
+void fx_roar_encode(uint8_t *out, const uint32_t *counts, uint32_t slots,
+                    const uint32_t *cards, uint32_t blocks);
+bool fx_roar_decode(const uint8_t *p, size_t size, uint32_t slots,
+                    uint32_t occupied, uint8_t *bitmap);
+
 uint32_t fx_u32(const uint8_t *p);
 uint64_t fx_u64(const uint8_t *p);
 void fx_put32(uint8_t *p, uint32_t n);
@@ -63,6 +83,10 @@ uint32_t fx_crc(const uint8_t *p, size_t n);
 uint32_t fx_crc_extend(uint32_t crc, const uint8_t *p, size_t n);
 uint32_t fx_identity(const uint8_t source[FIDX_SOURCE_BYTES], const char *column,
                      const char *pipeline, fidx_hash hash, uint64_t seed);
+static inline uint32_t fx_version_identity(uint32_t crc, uint8_t version)
+{
+    return version == FX_V1 ? crc : fx_crc_extend(crc, &version, 1);
+}
 bool fx_grow(fx_buf *buf, size_t n);
 bool fx_append(fx_buf *buf, const void *p, size_t n);
 bool fx_var(fx_buf *buf, uint32_t n);

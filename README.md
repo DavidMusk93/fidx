@@ -32,6 +32,19 @@ empty result rules out the group. On an unavailable result or a failed
 open, use the normal Parquet read path. See [the public API](include/fidx.h)
 for buffer ownership and error handling.
 
+New writers use v2 and choose the smaller occupancy encoding per row group:
+raw bitmap with rank checkpoints, or portable Roaring. Readers accept both
+v1 and v2. To produce a v1 file, call `fidx_writer_set_bitmap_mode` with
+`FIDX_BITMAP_RAW` before adding any groups.
+
+To choose a key transform for your data, call `fidx_profile_pipelines`
+with row byte views and the candidate DSLs supported by your queries. It
+reports transform entropy, residual entropy, and candidate bucket sizes
+before and after hashing. Its suggestion minimizes the mean equality bucket
+size, then bytes hashed. Profile full groups for actual slot counts and
+validate on held-out groups. Observed sample counts are not extrapolated.
+If you link the static archive manually and use this API, add `-lm`.
+
 When all desired column members have been written, package them without
 rewriting their postings:
 

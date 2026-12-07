@@ -75,6 +75,7 @@ static fidx_reader *boundaries(const char *path)
     const uint32_t groups[] = {1023, 2000, 2000, 2000, 2000, 1024};
     fidx_writer *w;
     CHECK(fidx_writer_open(&w, path, source, "domain", "h(r)", seed, 6, groups) == FIDX_OK);
+    CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_OK);
     CHECK(fidx_writer_begin(w) == FIDX_INVALID);
     CHECK(fidx_writer_skip(w) == FIDX_OK);
     char a[32], b[32], c[32] = {0};
@@ -266,6 +267,7 @@ static void block_package(const char *a, const char *b, const char *out)
     for (unsigned i = 0; i < 2; ++i) {
         fidx_writer *w;
         CHECK(fidx_writer_open(&w, paths[i], source, names[i], "h(r)", seed, 1, &rows) == FIDX_OK);
+        if (i == 0) CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_OK);
         CHECK(fidx_writer_begin(w) == FIDX_OK);
         for (uint32_t row = 0; row < rows; ++row) put(w, row == i ? "key" : NULL);
         CHECK(fidx_writer_end(w) == FIDX_OK && fidx_writer_commit(w) == FIDX_OK);
@@ -368,6 +370,135 @@ static void write_file(const char *path, const uint8_t *bytes, size_t n)
 {
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     CHECK(fd >= 0 && fx_write(fd, bytes, n, 0) && !close(fd));
+}
+
+static void adaptive(const char *path)
+{
+    const uint32_t n = 1024, rows[] = {n, n, n};
+    fidx_writer *w;
+    CHECK(fidx_writer_open(&w, path, source, "domain", "h(r)", seed, 3, rows) == FIDX_OK);
+    CHECK(fidx_writer_set_bitmap_mode(w, (fidx_bitmap_mode)2) == FIDX_INVALID);
+    CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_OK);
+    CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_AUTO) == FIDX_OK);
+    for (uint32_t g = 0; g < 3; ++g) {
+        CHECK(fidx_writer_begin(w) == FIDX_OK);
+        CHECK(fidx_writer_set_bitmap_mode(w, FIDX_BITMAP_RAW) == FIDX_INVALID);
+        for (uint32_t row = 0; row < n; ++row) {
+            char key[32];
+            snprintf(key, sizeof(key), "layout-%" PRIu32, row);
+            put(w, g == 1 || (g == 0 && row < 2) ? key : NULL);
+        }
+        CHECK(fidx_writer_end(w) == FIDX_OK);
+    }
+    CHECK(fidx_writer_commit(w) == FIDX_OK);
+    fidx_writer_close(w);
+
+    size_t bytes;
+    uint8_t *image = entire_file(path, &bytes);
+    uint32_t start = fx_u32(image + 8);
+    CHECK(image[4] == FX_V2 && image[25] == FX_REP_TAGGED);
+    const uint8_t *p = image + FX_HEADER + strlen("domain") + 4 + strlen("h(r)") + 12;
+    uint32_t sizes[3], at = start;
+    for (uint32_t g = 0; g < 3; ++g) {
+        CHECK(fx_getvar(&p, image + start - FX_CRC, &sizes[g]));
+        uint32_t tag = g == 1 ? FX_GROUP_RAW : FX_GROUP_ROARING;
+        CHECK(fx_u32(image + at + 12) == (g | (tag << FX_GROUP_TAG_SHIFT)));
+        at += sizes[g];
+    }
+    CHECK(at == bytes && sizes[2] == FX_GROUP_HEADER + 8 + FX_CRC);
+    fidx_reader *r;
+    CHECK(fidx_reader_open(&r, path, source, "domain") == FIDX_OK);
+    fidx_rows hit;
+    for (uint32_t g = 0; g < 3; ++g) {
+        CHECK(lookup(r, g, n, FIDX_EQ, "layout-0", &hit) == FIDX_OK);
+        CHECK(g == 2 ? hit.count == 0 : contains(&hit, 0));
+        fidx_rows_free(&hit);
+    }
+    fidx_reader_close(r);
+
+    uint8_t *group = image + start;
+    uint32_t crc = fx_version_identity(fx_identity(source, "domain", "h(r)", FIDX_HASH_FNV_MIX, seed),
+                                       FX_V2);
+    for (unsigned fault = 0; fault < 4; ++fault) {
+        uint32_t field[] = {12, FX_GROUP_HEADER, FX_GROUP_HEADER + 4, FX_GROUP_HEADER + 12};
+        uint32_t value[] = {UINT32_C(0xf0000000), 12347, UINT32_MAX, 17};
+        uint32_t saved = fx_u32(group + field[fault]);
+        fx_put32(group + field[fault], value[fault]);
+        fx_put32(group + sizes[0] - FX_CRC, fx_crc_extend(crc, group, sizes[0] - FX_CRC));
+        write_file(path, image, bytes);
+        CHECK(fidx_reader_open(&r, path, source, "domain") == FIDX_OK);
+        CHECK(lookup(r, 0, n, FIDX_EQ, "layout-0", &hit) == FIDX_CORRUPT && !hit.rows);
+        fidx_reader_close(r);
+        fx_put32(group + field[fault], saved);
+    }
+    free(image);
+}
+
+static void roaring_containers(void)
+{
+    const uint32_t slots = 131080, cards[] = {4097, 1, 0};
+    uint32_t *counts = calloc(slots, sizeof(*counts));
+    uint8_t *bitmap = calloc(slots / 8, 1);
+    CHECK(counts && bitmap);
+    for (uint32_t i = 0; i < cards[0]; ++i) counts[2 * i] = 1;
+    counts[131071] = 1;
+    size_t size = fx_roar_size(cards, 3);
+    CHECK(size == 8218);
+    uint8_t *wire = malloc(size);
+    CHECK(wire);
+    fx_roar_encode(wire, counts, slots, cards, 3);
+    CHECK(fx_roar_decode(wire, size, slots, 4098, bitmap));
+    for (uint32_t i = 0; i < slots; ++i)
+        CHECK(((bitmap[i / 8] >> (i % 8)) & 1) == (counts[i] != 0));
+    CHECK(!fx_roar_decode(wire, size - 1, slots, 4098, bitmap));
+    CHECK(!fx_roar_decode(wire, size, slots, 4097, bitmap));
+    CHECK(!fx_roar_decode(wire, size, 65544, 4098, bitmap)); /* Array outside slot domain. */
+    wire[12] = 0; /* Duplicate container key. */
+    CHECK(!fx_roar_decode(wire, size, slots, 4098, bitmap));
+    wire[12] = 1;
+    wire[24] ^= 1; /* Bitmap cardinality no longer matches its descriptor. */
+    CHECK(!fx_roar_decode(wire, size, slots, 4098, bitmap));
+    const uint32_t tail_cards[] = {0, 4097};
+    size_t tail_size = fx_roar_size(tail_cards, 2);
+    memset(wire, 0, size);
+    fx_put32(wire, 12346);
+    fx_put32(wire + 4, 1);
+    wire[8] = 1;
+    wire[11] = 16;
+    fx_put32(wire + 12, 16);
+    memset(wire + 16, 255, 512);
+    wire[tail_size - 1] = 128; /* Cardinality is right, but one bit is out of bounds. */
+    CHECK(!fx_roar_decode(wire, tail_size, 65536 + 4104, 4097, bitmap));
+    free(wire);
+    free(bitmap);
+    free(counts);
+}
+
+static void entropy_profile(void)
+{
+    const fidx_key_view keys[] = {{"a0", 2}, {"a0", 2}, {"a1", 2}, {"b2", 2}, {"", 0}, {NULL, 0}};
+    const char *pipes[] = {"h(sub(r,0,1))", "h(r)", "h(sub(r,-1,1))", "h(sub(r,-1,1))",
+                           "h(sub(r,99,1))"};
+    fidx_pipeline_stats stats[5];
+    size_t best;
+    CHECK(fidx_profile_pipelines(keys, 6, 1024, FIDX_HASH_XXH64, seed, pipes, 5, stats, &best) == FIDX_OK);
+    CHECK(best == 2 && stats[2].nonnull == 5 && stats[2].distinct == 4);
+    CHECK(stats[1].conditional_bits == 0 && stats[2].conditional_bits == 0);
+    CHECK(stats[0].conditional_bits > .55 && stats[0].conditional_bits < .56);
+    CHECK(stats[0].mean_equal_candidates == 2.2 && stats[2].mean_equal_candidates == 1.4);
+    CHECK(stats[1].mean_bytes == 1.6 && stats[2].mean_bytes == .8 && stats[4].entropy_bits == 0);
+    CHECK(stats[4].occupied_slots == 1 && stats[4].largest_slot == 5 &&
+          stats[4].mean_slot_candidates == 5 && stats[4].omitted_rows == 0);
+    CHECK(fidx_profile_pipelines(keys, 6, 6, FIDX_HASH_FNV_MIX, seed, pipes, 5, stats, &best) == FIDX_OK);
+    CHECK(stats[4].omitted_rows == 5);
+    CHECK(fidx_profile_pipelines(keys + 5, 1, 1024, FIDX_HASH_XXH64, seed, pipes, 5, stats, &best)
+          == FIDX_UNAVAILABLE && best == SIZE_MAX && !stats[4].nonnull);
+    const fidx_key_view invalid = {NULL, 1};
+    CHECK(fidx_profile_pipelines(&invalid, 1, 1024, FIDX_HASH_XXH64, seed, pipes, 5, stats, &best)
+          == FIDX_INVALID);
+    const char *bad[] = {"h(sub(r,0,0))"};
+    CHECK(fidx_profile_pipelines(keys, 6, 1024, FIDX_HASH_XXH64, seed, bad, 1, stats, &best)
+          == FIDX_INVALID);
 }
 
 static void corruption(const char *good, const char *bad)
@@ -594,6 +725,9 @@ int main(int argc, char **argv)
     snprintf(base, sizeof(base), "%s/base", dir);
     snprintf(alt, sizeof(alt), "%s/alt", dir);
     snprintf(bad, sizeof(bad), "%s/bad", dir);
+    roaring_containers();
+    entropy_profile();
+    adaptive(bad);
     negative_cache(bad);
     block_package(base, alt, bad);
     fidx_reader_close(boundaries(base));

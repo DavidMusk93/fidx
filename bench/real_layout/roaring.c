@@ -324,7 +324,7 @@ int main(int argc, char **argv)
         source[i] = (uint8_t)(hex_digit(argv[3][2 * i]) * 16 + hex_digit(argv[3][2 * i + 1]));
 
     fidx_reader *reader;
-    require_status(fidx_reader_open(&reader, active_path, source, argv[2]), "v1 header");
+    require_status(fidx_reader_open(&reader, active_path, source, argv[2]), "column header");
     require(reader->hash == FIDX_HASH_XXH64, "expected XXH64");
     struct stat st;
     require(!fstat(reader->fd, &st), "fstat");
@@ -333,8 +333,8 @@ int main(int argc, char **argv)
     for (active_group = 0; active_group < reader->groups; ++active_group) {
         const fx_entry *entry = &reader->directory[active_group];
         if (!entry->size) continue;
-        fx_group g;
-        require_status(read_group(reader, active_group, &g), "v1 group");
+        fx_group g = {0};
+        require_status(read_group(reader, active_group, &g), "column group");
         uint32_t slots = fx_slots(entry->rows), n = fx_u32(g.raw);
         uint32_t *positions = allocate(n, sizeof(*positions));
         uint32_t seen = 0;
@@ -346,7 +346,20 @@ int main(int argc, char **argv)
         require(seen == n, "missing occupied slot");
         representations r = build_representations(positions, n, slots);
         verify_slots(&g, &r, slots, n);
-        size_t plain = (size_t)(g.offsets - g.bitmap);
+        size_t plain = fx_bitmap_bytes(slots);
+        if (reader->version == FX_V2) {
+            if (g.expanded) {
+                const uint8_t *stored = g.raw + FX_GROUP_HEADER;
+                size_t size = (size_t)(g.offsets - stored);
+                require(size == r.portable && size < plain, "Roaring layout choice");
+                roaring_bitmap_t *decoded =
+                    roaring_bitmap_portable_deserialize_safe((const char *)stored, size);
+                require(decoded && roaring_bitmap_equals(decoded, r.whole), "Roaring wire parity");
+                roaring_bitmap_free(decoded);
+            } else {
+                require(plain <= r.portable, "raw layout choice");
+            }
+        }
         size_t best = plain < r.chosen ? plain : r.chosen;
         printf("group\t%s\t%s\t%" PRIu32 "\t%" PRIu32 "\t%" PRIu32 "\t%" PRIu32
                "\t%" PRIu32 "\t%" PRIu32 "\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\t%zu\n",
@@ -358,6 +371,7 @@ int main(int argc, char **argv)
         free_representations(&r);
         free(positions);
         free(g.raw);
+        free(g.expanded);
     }
     fidx_reader_close(reader);
     return 0;

@@ -1,4 +1,4 @@
-# FIDX v1 wire format
+# FIDX wire format (v1 and v2)
 
 One `FIDX` member indexes one top-level scalar column of one immutable
 Parquet snapshot. A standalone file may hold one member or a block package
@@ -17,7 +17,8 @@ directory has one record per column: `u64` byte offset, `u64` member length,
 and are strictly sorted by bytes. An IEEE CRC-32 over the prefix and directory
 ends the header. The header is at most 8 MiB.
 
-Every member is a complete `FIDX` file with member-relative offsets. The first
+Every member is a complete `FIDX` file with member-relative offsets. One
+package can contain both member versions. The first
 member starts immediately after the envelope header; all members are contiguous
 and the last ends at EOF. The packer requires identical source identities and
 row-group counts from all inputs. The reader checks the envelope identity and
@@ -65,13 +66,13 @@ large to retain.
 | Offset | Type | Field |
 | ---: | --- | --- |
 | 0 | 4 bytes | `FIDX` |
-| 4 | u16 | Version, `1` |
+| 4 | u16 | Version, `1` or `2` |
 | 6 | u16 | Flags, `0` |
 | 8 | u32 | Header size `H`, including its CRC |
 | 12 | u64 | Exact file size |
 | 20 | u32 | Row-group count `G` |
 | 24 | u8 | Hash identifier: `1` for FNV plus mixing or `2` for XXH64 |
-| 25 | u8 | Bitmap/checkpoint representation, `1` |
+| 25 | u8 | Occupancy mode: `1` for v1 raw only, `2` for v2 per-group tags |
 | 26 | u16 | Reserved, `0` |
 | 28 | u64 | Hash seed |
 | 36 | 32 bytes | Immutable snapshot identity, opaque to the library |
@@ -88,20 +89,42 @@ large to retain.
 boundary equals the file size. A zero delta represents a skipped group
 (exactly the groups with fewer than 1,024 rows). Equal adjacent boundaries
 do not represent an indexed group with no non-null rows; such a group has
-its own bitmap and CRC. The fixed directory allowance lets the writer place
+its own occupancy payload and CRC. The fixed directory allowance lets the writer place
 group data directly in its temporary file before the actual lengths are known.
 
 ## Group
 
 | Order | Size | Field |
 | ---: | --- | --- |
-| 1 | 4 × u32 | Occupied slots `O`, offset stream bytes `D`, posting bytes `L`, group ordinal `g` |
-| 2 | `S/8` | Occupied slot bitmap, slot `s` is bit `s % 8` of byte `s / 8`, least significant bit first |
-| 3 | `4 × ceil(S/512)` | Rank checkpoints, u32 exclusive rank at slots `0, 512, …` |
+| 1 | 4 × u32 | Occupied slots `O`, offset stream bytes `D`, posting bytes `L`, ordinal and optional tag |
+| 2–3 | `M` | Occupancy payload (described below) |
 | 4 | `D` | Occupied slot offsets as `O` delta-encoded `u32v` values |
 | 5 | `8 × ceil(O/32)` | Offset checkpoints, interleaved `(next_byte, absolute)` u32 pairs |
 | 6 | `L` | Packed postings |
 | 7 | 4 | Group CRC-32 |
+
+In v1, the fourth word is the group ordinal. In v2, the lowest 28 bits
+are the ordinal and the highest four are the occupancy tag. Tag `0` is
+raw; tag `1` is Roaring. Other tags are rejected. Derive `M` by subtracting
+`16 + D + 8 × ceil(O/32) + L + 4` from the directory's group length.
+
+- **Raw** is `S/8` bitmap bytes followed by `4 × ceil(S/512)` rank bytes.
+  Slot `s` is bit `s % 8` in byte `s / 8`, least significant bit first.
+  Rank entries are `u32` exclusive ranks at slots `0, 512, …`.
+- **Roaring** is the [portable 32-bit no-run
+  form](https://github.com/RoaringBitmap/RoaringFormatSpec). It starts
+  with `u32` cookie `12346`, then `u32` container count. Each four-byte
+  descriptor holds `u16` high bits and `u16` cardinality minus one;
+  descriptors are sorted strictly by high bits. A `u32` offset per
+  container follows, measured from the cookie. Container payloads are
+  contiguous. Cardinalities through 4,096 use strictly increasing
+  `u16` low bits; larger cardinalities use an 8,192-byte bitmap with
+  the same bit order as raw. There are no run containers. Every occupied
+  slot must be below `S`, and all container counts must sum to `O`. An
+  empty bitmap is an eight-byte payload. The writer picks this tag only
+  when it saves bytes compared with raw; ties use raw. The reader expands
+  the occupancy to the raw bitmap and builds rank checkpoints once
+  during validation.
 
 Posting offsets are relative to the start of section 6. Entry 0 has delta
 zero. Later entries have positive deltas. A set bit's zero-based ordinal is
@@ -127,9 +150,9 @@ CRC-32 is the IEEE algorithm (reflected polynomial `0xedb88320`, initial
 and final XOR `0xffffffff`). The header CRC covers the bytes preceding it.
 Treat each group's CRC input as the concatenation of the snapshot identity,
 `u64 seed`, `u32 C`, `u32 P`, the column bytes, the pipeline bytes, the
-one-byte hash identifier (omitted for ID 1 for v1 compatibility), and the
-group bytes excluding its CRC field. The reader rejects unknown hash IDs and
-checks the group ordinal
+one-byte hash identifier (omitted for ID 1), the one-byte version `2` for
+v2 only, and the group bytes excluding its CRC field. The reader rejects
+unknown hash IDs, versions or tags and checks the group ordinal
 and CRC to reject misplaced groups. It checks header, source, column, section
 bounds, CRCs, bitmap ranks, checkpoint consistency and bounded postings
 before narrowing. A reader validates each group on load and then probes
