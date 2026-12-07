@@ -30,3 +30,10 @@ The replacement files are byte-identical to the three native replay sidecars
 from feedback 0003. Each contains exactly the four real indexed columns and
 its own source's page map. The original size-test fixture remains outside the
 workspace outputs for historical benchmark evidence.
+
+## Block catalog explanation
+
+The explorer now calls the envelope **Block catalog (FIDB)** and explains
+its file-level column lookup, source binding, page-map and checksum roles.
+It occurs once per sidecar, never once per row group. Retaining distinct
+file magic lets old single-column readers reject a multi-column file safely.

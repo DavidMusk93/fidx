@@ -18,6 +18,11 @@ The built-in sample uses synthetic keys. Its trace examples demonstrate an
 inline match, a posting list, and a miss. Candidate rows always need the
 original Parquet predicate check.
 
+The block catalog is stored once per file. Its `FIDB` magic distinguishes a
+multi-column sidecar from a standalone `FIDX` column. It locates the indexed
+streams and optional Parquet page map, binds them to the same source snapshot,
+and defines the scope of the file checksum. It is not a row-group wrapper.
+
 Run `node tools/explorer/test_parser.mjs` to build a temporary C fixture
 and verify native/JavaScript parity. The fixture and large-file test data
 are testing resources; the browser does not require them at startup.

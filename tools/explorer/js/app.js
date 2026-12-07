@@ -7,7 +7,7 @@ import {createTracePanel} from './trace-panel.js';
 const $ = id => document.getElementById(id);
 const hexView = new HexView($('hex'));
 const sectionNames = {
-  envelope: 'FIDB envelope', header: 'FIDX header', group: 'Group descriptor',
+  envelope: 'Block catalog (FIDB)', header: 'Column metadata', group: 'Group descriptor',
   filter: 'Tier 0 · Bloom', directory: 'Tier 1 · Buckets', postings: 'Tier 2 · Posting pages',
   legacy: 'Legacy occupancy & postings', map: 'PAGE_MAP',
 };
@@ -189,7 +189,8 @@ async function inspect() {
     $('ordinal-label').firstChild.nodeValue = name === 'map' ? 'Data page' : 'Record / page';
     let result = {title: sectionNames[name]};
     if (name === 'envelope') {
-      result = {...result, fields: [...file.fields, ...file.columns[column].fields], area: file.header};
+      result = {...result, fields: [...file.fields, ...file.columns[column].fields], area: file.header,
+        visual: el('p', 'One block catalog locates every indexed column and the optional Parquet page map. FIDB is the multi-column file magic; FIDX identifies a standalone column. The catalog binds the file to one immutable source and its checksum.')};
     } else if (name === 'header') {
       result = {...result, fields: member.fields, area: member.header};
     } else if (name === 'map') {
