@@ -535,6 +535,35 @@ static void clean(const char *dir)
     CHECK(!closedir(d) && !rmdir(dir));
 }
 
+static uint32_t crc_reference(uint32_t crc, const uint8_t *p, size_t n)
+{
+    crc = ~crc;
+    while (n--) {
+        crc ^= *p++;
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1) ? UINT32_C(0xedb88320) : 0);
+    }
+    return ~crc;
+}
+
+static void crc_vectors(void)
+{
+    uint8_t bytes[4112];
+    for (size_t i = 0; i < sizeof(bytes); ++i) bytes[i] = (uint8_t)random64();
+    CHECK(fx_crc((const uint8_t *)"123456789", 9) == UINT32_C(0xcbf43926));
+    CHECK(fx_crc_extend(UINT32_C(0x07e0), NULL, 0) == UINT32_C(0x07e0));
+    for (unsigned offset = 0; offset < 8; ++offset) {
+        for (size_t n = 0; n < 40; ++n) {
+            uint32_t prefix = (uint32_t)random64();
+            CHECK(fx_crc_extend(prefix, bytes + offset, n) == crc_reference(prefix, bytes + offset, n));
+        }
+        const uint8_t *p = bytes + offset;
+        uint32_t expected = crc_reference(0, p, 4097);
+        for (size_t split = 0; split < 16; ++split)
+            CHECK(fx_crc_extend(fx_crc(p, split), p + split, 4097 - split) == expected);
+    }
+}
+
 int main(int argc, char **argv)
 {
     char *end;
@@ -543,6 +572,8 @@ int main(int argc, char **argv)
     seed = strtoull(argv[1], &end, 10);
     CHECK(*argv[1] && !*end && !errno);
     state = seed;
+    crc_vectors();
+    state = seed; /* Keep the established row and corruption sequences. */
     CHECK(fx_xxh64("", 0, 0) == UINT64_C(0xef46db3751d8e999));
     CHECK(fx_xxh64("abc", 3, 0) == UINT64_C(0x44bc2cf5ad770999));
     uint8_t long_key[80];

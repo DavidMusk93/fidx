@@ -6,6 +6,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "crc_table.inc"
+
 uint32_t fx_u32(const uint8_t *p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
@@ -46,15 +48,21 @@ bool fx_getvar(const uint8_t **p, const uint8_t *end, uint32_t *n)
 
 uint32_t fx_crc_extend(uint32_t crc, const uint8_t *p, size_t n)
 {
-    uint32_t table[256];
-    for (unsigned i = 0; i < 256; ++i) {
-        uint32_t c = i;
-        for (unsigned j = 0; j < 8; ++j)
-            c = (c >> 1) ^ ((c & 1) ? UINT32_C(0xedb88320) : 0);
-        table[i] = c;
-    }
     crc ^= UINT32_MAX;
-    for (size_t i = 0; i < n; ++i) crc = (crc >> 8) ^ table[(crc ^ p[i]) & 255];
+    /* Linear CRC over eight byte positions; the first four overlap the
+     * running remainder. Byte loads avoid alignment/host-order assumptions. */
+    while (n >= 8) {
+        uint32_t a = fx_u32(p) ^ crc;
+        uint32_t b = fx_u32(p + 4);
+        crc = crc_slices[7][a & 255] ^ crc_slices[6][(a >> 8) & 255] ^
+              crc_slices[5][(a >> 16) & 255] ^ crc_slices[4][a >> 24] ^
+              crc_slices[3][b & 255] ^ crc_slices[2][(b >> 8) & 255] ^
+              crc_slices[1][(b >> 16) & 255] ^ crc_slices[0][b >> 24];
+        p += 8;
+        n -= 8;
+    }
+    for (size_t i = 0; i < n; ++i)
+        crc = (crc >> 8) ^ crc_slices[0][(crc ^ p[i]) & 255];
     return crc ^ UINT32_MAX;
 }
 
