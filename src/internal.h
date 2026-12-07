@@ -7,16 +7,20 @@
 #include <string.h>
 
 enum {
-    FX_V1 = 1, FX_V2 = 2, FX_V3 = 3, FX_V4 = 4, FX_V5 = 5,
+    FX_V1 = 1, FX_V2 = 2, FX_V3 = 3, FX_V4 = 4, FX_V5 = 5, FX_V6 = 6,
     FX_REP_RAW = 1, FX_REP_TAGGED = 2, FX_REP_TIERED = 3,
     FX_HEADER = 72, FX_GROUP_HEADER = 16, FX_CRC = 4,
     FX_RANK = 512, FX_STRIDE = 32, FX_COLUMN_MAX = 4096, FX_PIPE_MAX = 64
 };
 
-/* A block package carries complete column members. */
+/* Legacy blocks carry complete members; v5 shares source and row metadata. */
 enum { FX_BLOCK_PREFIX = 48, FX_BLOCK_ENTRY = 20, FX_BLOCK_COLUMNS = 1024,
        FX_BLOCK_HEADER_MAX = 8 * 1024 * 1024, FX_BLOCK_CHECKSUM = 3,
-       FX_BLOCK_PAGE_MAP = 4, FX_BLOCK_MAP_PREFIX = 64 };
+       FX_BLOCK_PAGE_MAP = 4, FX_BLOCK_MAP_PREFIX = 64,
+       FX_BLOCK_SHARED = 5, FX_SHARED_PREFIX = 80, FX_SHARED_COLUMN = 32,
+       FX_SHARED_LAYOUT = 12 };
+enum { FX_DENSE_FILTER = 1, FX_DENSE_DIRECTORY = 2, FX_LAYOUT_FLAGS = 3 };
+static inline bool fx_sealed(uint8_t version) { return version == FX_V5 || version == FX_V6; }
 typedef struct fx_storage fx_storage;
 fidx_status fx_storage_open(fx_storage **out, const char *path);
 void fx_storage_retain(fx_storage *storage);
@@ -32,6 +36,9 @@ fidx_status fx_block_open(fidx_block **out, fx_storage *storage, const uint8_t *
                           uint64_t *bytes);
 fidx_status fx_reader_open(fidx_reader **out, fx_storage *storage, uint64_t at, uint64_t size,
                            const uint8_t *source, const char *column, uint64_t bytes, bool sealed);
+fidx_status fx_reader_shared(fidx_reader **out, fx_storage *storage, const uint8_t *source,
+                             const char *column, const uint8_t *record, const uint8_t *rows,
+                             uint32_t groups, uint64_t bytes);
 fidx_status fx_block_column(const fidx_block *block, const char *column, fidx_reader **out,
                             uint64_t bytes);
 bool fx_avx2(void);

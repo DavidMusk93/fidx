@@ -474,14 +474,15 @@ static void negative_cache(const char *path)
     fidx_reader_close(r);
 }
 
-static void fast_wire(const char *column, const char *package, const char *mapped)
+static void fast_wire(const char *column, const char *package, const char *mapped, uint8_t version)
 {
     const uint32_t rows = 1024;
     const uint8_t map_bytes[] = {0, 1, 5, 3, 0};
     fidx_writer *w;
     CHECK(fidx_writer_open_hash(&w, column, source, "key", "h(r)", FIDX_HASH_XXH64, seed, 1,
                                 &rows) == FIDX_OK);
-    CHECK(fidx_writer_use_v5(w) == FIDX_OK && fidx_writer_begin(w) == FIDX_OK);
+    CHECK((version == FX_V6 ? fidx_writer_use_v6(w) : fidx_writer_use_v5(w)) == FIDX_OK &&
+          fidx_writer_begin(w) == FIDX_OK);
     for (uint32_t i = 0; i < rows; ++i) put(w, i < 101 ? "present" : NULL);
     CHECK(fidx_writer_end(w) == FIDX_OK);
     CHECK(fidx_block_commit(package, &w, 1) == FIDX_OK);
@@ -495,9 +496,10 @@ static void fast_wire(const char *column, const char *package, const char *mappe
         const char *path = paths[i];
         size_t size;
         uint8_t *image = entire_file(path, &size);
-        size_t prefix = i == 2 ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX;
+        bool shared = i && version == FX_V6;
+        size_t prefix = shared ? FX_SHARED_PREFIX + 4 : i == 2 ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX;
         size_t member = i ? (size_t)fx_u64(image + prefix) : 0;
-        size_t directory = member + fx_u32(image + member + 8);
+        size_t directory = shared ? member : member + fx_u32(image + member + 8);
         CHECK(fidx_verify_file(path) == FIDX_OK);
         fidx_reader *r;
         CHECK(fidx_reader_open_ex(&r, path, source, "key", FIDX_OPEN_VERIFY) == FIDX_OK);
@@ -521,6 +523,20 @@ static void fast_wire(const char *column, const char *package, const char *mappe
                 CHECK(length == sizeof(map_bytes) && !memcmp(map, map_bytes, length));
             }
             fidx_block_close(block);
+            if (shared) {
+                const size_t invalid[] = {68, 83, prefix + 24, prefix + 28, prefix + 30,
+                                          prefix + FX_SHARED_COLUMN + 3 + 4};
+                for (size_t j = 0; j < sizeof(invalid) / sizeof(*invalid); ++j) {
+                    uint8_t bad = 0xff;
+                    CHECK(fx_write(fd, &bad, 1, invalid[j]));
+                    CHECK(fidx_block_open(&block, path, source) == FIDX_CORRUPT && !block);
+                    CHECK(fx_write(fd, image + invalid[j], 1, invalid[j]));
+                }
+                uint8_t nul = 0;
+                CHECK(fx_write(fd, &nul, 1, prefix + FX_SHARED_COLUMN));
+                CHECK(fidx_block_open(&block, path, source) == FIDX_CORRUPT && !block);
+                CHECK(fx_write(fd, image + prefix + FX_SHARED_COLUMN, 1, prefix + FX_SHARED_COLUMN));
+            }
             if (i == 2) {
                 uint64_t at = fx_u64(image + 48);
                 uint8_t bad[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
@@ -1470,7 +1486,8 @@ int main(int argc, char **argv)
     block_package(base, alt, bad, FX_V2);
     block_package(base, alt, bad, FX_V3);
     block_package(base, alt, bad, FX_V4);
-    fast_wire(base, bad, alt);
+    fast_wire(base, bad, alt, FX_V5);
+    fast_wire(base, bad, alt, FX_V6);
     fidx_reader_close(boundaries(base));
     sliced(alt, FIDX_HASH_FNV_MIX);
     sliced(alt, FIDX_HASH_XXH64);

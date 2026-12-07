@@ -45,7 +45,7 @@ try {
       const file = await openFile(source);
       if (name.startsWith('v')) assert.equal(file.version, Number(name[1]));
       if (name.startsWith('block')) assert.equal(file.version, Number(name[5]));
-      if (name === 'demo.fidx') assert.equal(file.version, 4);
+      if (name === 'demo.fidx') assert.equal(file.version, 5);
       const member = await openMember(file, 0), map = await readMap(file);
       assert.equal(member.name, column);
       assert.equal(member.seed, 0xfedcba9876543210n);
@@ -71,7 +71,21 @@ try {
     ++lookups;
   }
   assert.deepEqual([...coverage].sort(), ['BP128', 'Bloom reject', 'StreamVByte', 'inline', 'multi-frame', 'prefix', 'short group']);
-  assert.equal(files.size, 11);
+  assert.equal(files.size, 14);
+  const shared = files.get('shared.fidx').file;
+  assert.equal(shared.shared, true);
+  assert.deepEqual(shared.columns.map(c => c.name), ['key', 'prefix']);
+  const sharedPrefix = await openMember(shared, 1);
+  assert.deepEqual(sharedPrefix.groups.map(g => g.rowDescriptor), shared.columns[0].member.groups.map(g => g.rowDescriptor));
+  assert.equal(sharedPrefix.totals.header, 0);
+  assert.equal(shared.columns[0].start, shared.header.size);
+  assert.equal(shared.columns[1].start, shared.columns[0].start + shared.columns[0].size);
+  const sharedData = await readFile(join(work, 'shared.fidx'));
+  for (const [at, value] of [[68, 1], [80, 0xffffffff], [shared.columns[0].member.header.start + 28, 128]]) {
+    const damaged = Buffer.from(sharedData);
+    damaged.writeUInt32LE(value, at);
+    await assert.rejects(() => openFile(new BlobSource(new Blob([damaged]))), /shared|Shared|tier/);
+  }
   const v2 = files.get('v2.fidx').member;
   assert((await readLegacy(v2, v2.groups[0])).containers.some(c => c.type === 'Array'));
   assert((await readLegacy(v2, v2.groups[3])).containers.some(c => c.type === 'Bitmap'));
@@ -87,7 +101,7 @@ try {
   assert.equal(solo.io.skippedBytes, 480);
   const miss = await traceGroup(demo.member, demo.member.groups[0], prepare(demo.member, encode.encode('absent')), demo.map, 0);
   assert.equal(miss.io.readBytes, 0);
-  assert.deepEqual(new Uint8Array(await demoFile().arrayBuffer()), new Uint8Array(await readFile(join(work, 'demo.fidx'))));
+  if (!process.env.FIDX_REGENERATE_DEMO) assert.deepEqual(new Uint8Array(await demoFile().arrayBuffer()), new Uint8Array(await readFile(join(work, 'demo.fidx'))));
   assert.deepEqual([...inputBytes(' 73 6F 6c 6f ', 'hex')], [...encode.encode('solo')]);
   assert.deepEqual([...inputBytes('é🙂', 'utf8')], [...encode.encode('é🙂')]);
   assert.deepEqual([...inputBytes('', 'hex')], []);
@@ -101,7 +115,7 @@ try {
   data[demo.map.start + 20] ^= 1;
   const changed = await openFile(new BlobSource(new Blob([data])));
   assert.equal((await verifyTrailer(changed)).valid, false);
-  await assert.rejects(() => openFile(new BlobSource(new Blob([data.subarray(0, -1)]))), /PAGE_MAP/);
+  await assert.rejects(() => openFile(new BlobSource(new Blob([data.subarray(0, -1)]))), /PAGE_MAP|shared block/);
   const v4 = files.get('v4.fidx').member;
   const record = await readTier(v4, v4.groups[0], 'filter', 0);
   const corrupt = await readFile(join(work, 'v4.fidx'));

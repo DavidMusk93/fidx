@@ -17,6 +17,7 @@ struct fidx_writer {
     fx_pipeline pipeline;
     fidx_hash hash;
     uint8_t version;
+    uint16_t flags;
     uint64_t seed, position;
     uint32_t groups, next, seen, identity;
     uint32_t *rows, *sizes;
@@ -211,6 +212,15 @@ static fidx_status select_tiered(fidx_writer *w, uint8_t version)
 fidx_status fidx_writer_use_v3(fidx_writer *w) { return select_tiered(w, FX_V3); }
 fidx_status fidx_writer_use_v4(fidx_writer *w) { return select_tiered(w, FX_V4); }
 fidx_status fidx_writer_use_v5(fidx_writer *w) { return select_tiered(w, FX_V5); }
+fidx_status fidx_writer_use_v6(fidx_writer *w) { return select_tiered(w, FX_V6); }
+
+fidx_status fidx_writer_set_layout_flags(fidx_writer *w, uint16_t flags)
+{
+    if (!healthy(w) || w->version != FX_V6 || w->active || w->next ||
+        flags != 0) return FIDX_INVALID;
+    w->flags = flags;
+    return FIDX_OK;
+}
 
 fidx_status fidx_writer_skip(fidx_writer *w)
 {
@@ -468,7 +478,7 @@ static fidx_status encode_v3_group(fidx_writer *w, uint32_t group,
         w->radix_capacity = w->pair_count;
     }
     fx3_sort_pairs(w->pairs, w->radix, w->pair_count);
-    return fx3_encode(w->pairs, w->pair_count, identity, group, w->version,
+    return fx3_encode(w->pairs, w->pair_count, identity, group, w->version, w->flags,
                       directory, pages, filters, layout, stats) ? FIDX_OK : FIDX_NOMEM;
 }
 
@@ -510,7 +520,7 @@ fidx_status fidx_build_group(const fidx_writer *writer, uint32_t group,
         writer->rows[group] < FIDX_MIN_ROWS || !batches || !count) return FIDX_INVALID;
     uint32_t rows = writer->rows[group];
     fidx_writer local = {
-        .version = writer->version, .rows = &rows, .groups = 1, .hash = writer->hash,
+        .version = writer->version, .flags = writer->flags, .rows = &rows, .groups = 1, .hash = writer->hash,
         .seed = writer->seed, .identity = writer->identity, .pipeline = writer->pipeline,
         .active = true
     };
@@ -626,6 +636,8 @@ static fidx_status write_column_header(const fidx_writer *w, int fd, uint64_t at
     if (!header) return FIDX_NOMEM;
     memcpy(header, "FIDX", 4);
     header[4] = w->version;
+    header[6] = (uint8_t)w->flags;
+    header[7] = (uint8_t)(w->flags >> 8);
     fx_put32(header + 8, (uint32_t)size);
     fx_put64(header + 12, w->position + w->filter_bytes);
     fx_put32(header + 20, w->groups);
@@ -657,7 +669,7 @@ static fidx_status write_column_header(const fidx_writer *w, int fd, uint64_t at
             *p++ = (uint8_t)value;
         }
     }
-    if (w->version != FX_V5) fx_put32(header + size - FX_CRC, fx_crc(header, size - FX_CRC));
+    if (!fx_sealed(w->version)) fx_put32(header + size - FX_CRC, fx_crc(header, size - FX_CRC));
     bool written = fx_write(fd, header, size, at);
     free(header);
     return written ? FIDX_OK : FIDX_IO;
@@ -669,7 +681,7 @@ fidx_status fidx_writer_commit(fidx_writer *w)
     fidx_status status = write_column_header(w, w->fd, 0);
     if (status != FIDX_OK) return status;
     if (!copy_extent(w->filter_fd, 0, w->filter_bytes, w->fd, w->position)) return FIDX_IO;
-    if (w->version == FX_V5 && !seal_file(w->fd, w->position + w->filter_bytes)) return FIDX_IO;
+    if (fx_sealed(w->version) && !seal_file(w->fd, w->position + w->filter_bytes)) return FIDX_IO;
     if (!sync_fd(w->fd)) return FIDX_IO;
     if (renameat(w->parent, w->temp, w->parent, w->name) == 0) w->published = true;
     return w->published && sync_fd(w->parent) ? FIDX_OK : FIDX_IO;
@@ -690,6 +702,16 @@ static fidx_status assemble_column(const fidx_writer *w, int fd, uint64_t at)
            copy_extent(w->filter_fd, 0, w->filter_bytes, fd, at + w->position) ? FIDX_OK : FIDX_IO;
 }
 
+static uint64_t payload_start(const fidx_writer *w)
+{
+    return fx3_header_size(w->groups, strlen(w->column), strlen(w->text));
+}
+
+static uint64_t column_bytes(const fidx_writer *w, bool shared)
+{
+    return w->position + w->filter_bytes - (shared ? payload_start(w) : 0);
+}
+
 static fidx_status commitBlock(const char *path, fidx_writer *const *writers, size_t count,
                               const void *map, size_t map_size)
 {
@@ -697,65 +719,106 @@ static fidx_status commitBlock(const char *path, fidx_writer *const *writers, si
     const char *slash = strrchr(path, '/'), *name = slash ? slash + 1 : path;
     if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) return FIDX_INVALID;
     fidx_writer *columns[FX_BLOCK_COLUMNS];
-    const uint32_t kPrefix = map_size ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX;
-    uint32_t size = kPrefix + FX_CRC;
     const fidx_writer *first = writers[0];
-    bool sealed = first && first->version == FX_V5;
+    if (!healthy(first)) return FIDX_INVALID;
+    bool shared = first->version == FX_V6, sealed = fx_sealed(first->version);
+    const uint32_t kPrefix = shared ? FX_SHARED_PREFIX : map_size ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX;
+    uint64_t header_size = kPrefix + (shared ? (uint64_t)first->groups * 4 : FX_CRC);
     if (map_size && !sealed) return FIDX_INVALID;
     for (size_t i = 0; i < count; ++i) {
         fidx_writer *w = writers[i];
         if (!healthy(w) || w->active || !fx_tiered(w->version) || w->next != w->groups ||
-            (w->version == FX_V5) != sealed ||
+            fx_sealed(w->version) != sealed || (w->version == FX_V6) != shared ||
             w->groups != first->groups || memcmp(w->source, first->source, FIDX_SOURCE_BYTES) ||
             (w->groups && memcmp(w->rows, first->rows, (size_t)w->groups * sizeof(*w->rows))))
             return FIDX_INVALID;
         columns[i] = w;
-        size += FX_BLOCK_ENTRY + (uint32_t)strlen(w->column);
+        header_size += (shared ? FX_SHARED_COLUMN + strlen(w->text) +
+                        (uint64_t)w->groups * FX_SHARED_LAYOUT : FX_BLOCK_ENTRY) + strlen(w->column);
     }
+    if (header_size > FX_BLOCK_HEADER_MAX) return FIDX_INVALID;
+    uint32_t size = (uint32_t)header_size;
     qsort(columns, count, sizeof(*columns), compare_columns);
     uint64_t next = size;
     for (size_t i = 0; i < count; ++i) {
         if (i && !strcmp(columns[i - 1]->column, columns[i]->column)) return FIDX_INVALID;
-        uint64_t at = (next + 63) & ~UINT64_C(63);
-        uint64_t bytes = columns[i]->position + columns[i]->filter_bytes;
+        uint64_t at = shared ? next : (next + 63) & ~UINT64_C(63);
+        uint64_t bytes = column_bytes(columns[i], shared);
         if (at > INT64_MAX || bytes > INT64_MAX - at) return FIDX_INVALID;
         next = at + bytes;
     }
     if (sealed && (next > INT64_MAX - FX_CRC || map_size > INT64_MAX - FX_CRC - next))
         return FIDX_INVALID;
-    uint8_t *header = malloc(size);
+    uint8_t *header = calloc(1, size);
     if (!header) return FIDX_NOMEM;
     memcpy(header, "FIDB", 4);
-    fx_put32(header + 4, map_size ? FX_BLOCK_PAGE_MAP : sealed ? FX_BLOCK_CHECKSUM : 2);
+    fx_put32(header + 4, shared ? FX_BLOCK_SHARED : map_size ? FX_BLOCK_PAGE_MAP : sealed ? FX_BLOCK_CHECKSUM : 2);
     fx_put32(header + 8, size);
     fx_put32(header + 12, (uint32_t)count);
     memcpy(header + 16, first->source, FIDX_SOURCE_BYTES);
-    if (map_size) {
-        fx_put64(header + 48, next);
+    if (map_size || shared) {
+        fx_put64(header + 48, map_size ? next : 0);
         fx_put64(header + 56, map_size);
     }
     uint8_t *entry = header + kPrefix;
+    if (shared) {
+        fx_put32(header + 64, first->groups);
+        fx_put64(header + 72, next + map_size);
+        for (uint32_t g = 0; g < first->groups; ++g, entry += 4) fx_put32(entry, first->rows[g]);
+    }
     next = size;
     for (size_t i = 0; i < count; ++i) {
         fidx_writer *w = columns[i];
         uint32_t n = (uint32_t)strlen(w->column);
-        uint64_t at = (next + 63) & ~UINT64_C(63), bytes = w->position + w->filter_bytes;
+        uint64_t at = shared ? next : (next + 63) & ~UINT64_C(63), bytes = column_bytes(w, shared);
         fx_put64(entry, at);
         fx_put64(entry + 8, bytes);
-        fx_put32(entry + 16, n);
-        memcpy(entry + FX_BLOCK_ENTRY, w->column, n);
-        entry += FX_BLOCK_ENTRY + n;
+        if (shared) {
+            size_t pipe = strlen(w->text);
+            fx_put64(entry + 16, w->seed);
+            entry[24] = (uint8_t)n;
+            entry[25] = (uint8_t)(n >> 8);
+            entry[26] = (uint8_t)pipe;
+            entry[27] = (uint8_t)w->hash;
+            entry[28] = (uint8_t)w->flags;
+            entry[29] = (uint8_t)(w->flags >> 8);
+            entry += FX_SHARED_COLUMN;
+            memcpy(entry, w->column, n);
+            entry += n;
+            memcpy(entry, w->text, pipe);
+            entry += pipe;
+            for (uint32_t g = 0; g < w->groups; ++g, entry += FX_SHARED_LAYOUT) {
+                fx_put32(entry, w->layouts[g].buckets);
+                fx_put32(entry + 4, w->layouts[g].pages);
+                fx_put32(entry + 8, w->layouts[g].filters);
+            }
+        } else {
+            fx_put32(entry + 16, n);
+            memcpy(entry + FX_BLOCK_ENTRY, w->column, n);
+            entry += FX_BLOCK_ENTRY + n;
+        }
         next = at + bytes;
     }
-    fx_put32(entry, sealed ? 0 : fx_crc(header, size - FX_CRC));
+    if (!shared) fx_put32(entry, sealed ? 0 : fx_crc(header, size - FX_CRC));
     char temp[FX_TEMP_BYTES];
     int parent = open_parent(path, slash);
     int fd = parent < 0 ? -1 : create_temp(parent, temp);
     fidx_status status = fd < 0 || !fx_write(fd, header, size, 0) ? FIDX_IO : FIDX_OK;
-    entry = header + kPrefix;
+    entry = header + kPrefix + (shared ? (size_t)first->groups * 4 : 0);
     for (size_t i = 0; i < count && status == FIDX_OK; ++i) {
-        status = assemble_column(columns[i], fd, fx_u64(entry));
-        entry += FX_BLOCK_ENTRY + fx_u32(entry + 16);
+        fidx_writer *w = columns[i];
+        if (shared) {
+            uint64_t start = payload_start(w);
+            uint64_t at = fx_u64(entry);
+            status = copy_extent(w->fd, start, w->position - start, fd, at) &&
+                     copy_extent(w->filter_fd, 0, w->filter_bytes, fd, at + w->position - start) ?
+                     FIDX_OK : FIDX_IO;
+            entry += FX_SHARED_COLUMN + strlen(w->column) + strlen(w->text) +
+                     (size_t)w->groups * FX_SHARED_LAYOUT;
+        } else {
+            status = assemble_column(w, fd, fx_u64(entry));
+            entry += FX_BLOCK_ENTRY + fx_u32(entry + 16);
+        }
     }
     if (status == FIDX_OK && map_size && !fx_write(fd, map, map_size, next)) status = FIDX_IO;
     if (status == FIDX_OK && sealed && !seal_file(fd, next + map_size)) status = FIDX_IO;

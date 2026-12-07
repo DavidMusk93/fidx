@@ -44,6 +44,7 @@ struct fidx_reader {
     fx_pipeline pipeline;
     fidx_hash hash;
     uint8_t version;
+    uint16_t flags;
     fx_entry *directory;
     fx_cached *newest, *oldest;
     fx_miss *miss_head, *miss_tail;
@@ -165,13 +166,14 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
     const uint32_t size = fx_u32(prefix + 8), column_len = fx_u32(prefix + 68);
     r->groups = fx_u32(prefix + 20);
     r->version = prefix[4];
+    r->flags = (uint16_t)((unsigned)prefix[6] | (unsigned)prefix[7] << 8);
     bool tiered = fx_tiered(r->version);
     size_t (*header_size)(uint32_t, size_t, size_t) = tiered ? fx3_header_size : fx_header_size;
     if (memcmp(prefix, "FIDX", 4) ||
         !((r->version == FX_V1 && prefix[25] == FX_REP_RAW) ||
           (r->version == FX_V2 && prefix[25] == FX_REP_TAGGED) ||
           (tiered && prefix[25] == FX_REP_TIERED)) ||
-        prefix[5] || prefix[6] || prefix[7] || !fx_valid_hash(prefix[24]) ||
+        prefix[5] || r->flags || !fx_valid_hash(prefix[24]) ||
         (!tiered && prefix[24] == FIDX_HASH_XXH3_64) ||
         prefix[26] || prefix[27] ||
         fx_u64(prefix + 12) != file_size || r->groups > FIDX_MAX_GROUPS ||
@@ -194,7 +196,7 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
     fidx_status status = FIDX_CORRUPT;
     const uint8_t *end = header + size - FX_CRC;
     if (memcmp(prefix, header, FX_HEADER) ||
-        (r->version == FX_V5 ? fx_u32(end) != 0 : fx_crc(header, size - FX_CRC) != fx_u32(end)))
+        (fx_sealed(r->version) ? fx_u32(end) != 0 : fx_crc(header, size - FX_CRC) != fx_u32(end)))
         goto done;
     const uint8_t *name = header + FX_HEADER;
     const uint32_t pipe_len = fx_u32(name + column_len);
@@ -230,7 +232,7 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
             uint32_t rows = fx_u32(p);
             fx3_layout l = {fx_u32(p + 4), fx_u32(p + 8), fx_u32(p + 12)};
             if (rows > FIDX_MAX_ROWS || !fx3_valid_layout(l, rows, r->version)) goto done;
-            uint64_t length = fx_tier_size(r->version, FX_DIRECTORY, l.buckets) +
+            uint64_t length = fx_tier_size_ex(r->version, r->flags, FX_DIRECTORY, l.buckets) +
                               (uint64_t)l.pages * FX3_PAGE;
             if (length > file_size - start) goto done;
             r->directory[g] = (fx_entry){.start = r->member_start + start,
@@ -239,7 +241,7 @@ static fidx_status parse_header(fidx_reader *r, const uint8_t *prefix, uint64_t 
         }
         for (uint32_t g = 0; g < r->groups; ++g) {
             fx_entry *entry = &r->directory[g];
-            uint64_t length = fx_tier_size(r->version, FX_FILTER, entry->tiered.filters);
+            uint64_t length = fx_tier_size_ex(r->version, r->flags, FX_FILTER, entry->tiered.filters);
             if (length > file_size - start) goto done;
             entry->filter = r->member_start + start;
             start += length;
@@ -272,7 +274,7 @@ fidx_status fx_reader_open(fidx_reader **out, fx_storage *storage, uint64_t at, 
     uint8_t prefix[FX_HEADER];
     fidx_status status = fx_copy(storage, at, sizeof(prefix), prefix);
     if (status != FIDX_OK) return status;
-    if ((prefix[4] == FX_V5) != sealed) return FIDX_CORRUPT;
+    if (fx_sealed(prefix[4]) != sealed) return FIDX_CORRUPT;
     fidx_reader *r = calloc(1, sizeof(*r));
     if (!r) return FIDX_NOMEM;
     fx_storage_retain(storage);
@@ -283,6 +285,54 @@ fidx_status fx_reader_open(fidx_reader **out, fx_storage *storage, uint64_t at, 
     if (status != FIDX_OK) {
         fidx_reader_close(r);
         return status;
+    }
+    r->cache_budget = FIDX_DEFAULT_CACHE_BYTES;
+    *out = r;
+    return FIDX_OK;
+}
+
+/* The catalog was bounds-checked by block.c. No nested or synthetic header is
+ * needed: initialize a column directly from its shared rows and layouts. */
+fidx_status fx_reader_shared(fidx_reader **out, fx_storage *storage, const uint8_t *source,
+                             const char *column, const uint8_t *record, const uint8_t *rows,
+                             uint32_t groups, uint64_t bytes)
+{
+    fidx_reader *r = calloc(1, sizeof(*r));
+    if (!r) return FIDX_NOMEM;
+    fx_storage_retain(storage);
+    r->storage = storage;
+    r->version = FX_V6;
+    r->flags = (uint16_t)((unsigned)record[28] | (unsigned)record[29] << 8);
+    r->groups = groups;
+    r->seed = fx_u64(record + 16);
+    r->hash = (fidx_hash)record[27];
+    memcpy(r->source, source, FIDX_SOURCE_BYTES);
+    size_t name = (size_t)record[24] | (size_t)record[25] << 8, pipe = record[26];
+    char text[FX_PIPE_MAX + 1];
+    memcpy(text, record + FX_SHARED_COLUMN + name, pipe);
+    text[pipe] = 0;
+    if (!fx_parse(text, &r->pipeline)) {
+        fidx_reader_close(r);
+        return FIDX_CORRUPT;
+    }
+    r->identity = fx_version_identity(fx_identity(source, column, text, r->hash, r->seed), FX_V6);
+    r->stats.bytes_read = bytes;
+    r->directory = groups ? calloc(groups, sizeof(*r->directory)) : NULL;
+    if (groups && !r->directory) {
+        fidx_reader_close(r);
+        return FIDX_NOMEM;
+    }
+    const uint8_t *layout = record + FX_SHARED_COLUMN + name + pipe;
+    uint64_t next = fx_u64(record);
+    for (uint32_t g = 0; g < groups; ++g, layout += FX_SHARED_LAYOUT) {
+        fx3_layout l = {fx_u32(layout), fx_u32(layout + 4), fx_u32(layout + 8)};
+        r->directory[g] = (fx_entry){.start = next, .rows = fx_u32(rows + (size_t)g * 4), .tiered = l};
+        next += fx_tier_size_ex(FX_V6, r->flags, FX_DIRECTORY, l.buckets) + (uint64_t)l.pages * FX3_PAGE;
+    }
+    for (uint32_t g = 0; g < groups; ++g) {
+        fx_entry *e = &r->directory[g];
+        e->filter = next;
+        next += fx_tier_size_ex(FX_V6, r->flags, FX_FILTER, e->tiered.filters);
     }
     r->cache_budget = FIDX_DEFAULT_CACHE_BYTES;
     *out = r;
@@ -315,9 +365,9 @@ fidx_status fidx_reader_open_ex(fidx_reader **out, const char *path,
         if (status == FIDX_OK) status = fx_block_column(block, column, out, bytes);
         fidx_block_close(block);
     } else if (status == FIDX_OK) {
-        uint64_t extent = fx_storage_size(storage) - (magic[4] == FX_V5 ? FX_CRC : 0);
+        uint64_t extent = fx_storage_size(storage) - (fx_sealed(magic[4]) ? FX_CRC : 0);
         status = fx_reader_open(out, storage, 0, extent,
-                                source, column, sizeof(magic), magic[4] == FX_V5);
+                                source, column, sizeof(magic), fx_sealed(magic[4]));
     }
     fx_storage_release(storage);
     return status;
@@ -457,7 +507,7 @@ static fidx_status checked_unit(fidx_reader *r, uint32_t group, uint32_t unit,
 {
     r->stats.bytes_read += n;
     fidx_status status = fx_access(r->storage, start + unit * (uint64_t)n, n, fallback, out);
-    if (status != FIDX_OK || r->version == FX_V5) return status;
+    if (status != FIDX_OK || fx_sealed(r->version)) return status;
     return fx3_unit_crc(r->identity, group, unit, *out, n) == fx_u32(*out + n - FX_CRC) ?
            FIDX_OK : FIDX_CORRUPT;
 }
@@ -475,7 +525,7 @@ static fidx_status get_frame(fidx_reader *r, uint32_t group, uint32_t ref,
     uint32_t index = ref / FX3_PAGE;
     if (index >= e->tiered.pages) return FIDX_CORRUPT;
     if (page->index != index) {
-        uint64_t start = e->start + fx_tier_size(r->version, FX_DIRECTORY, e->tiered.buckets);
+        uint64_t start = e->start + fx_tier_size_ex(r->version, r->flags, FX_DIRECTORY, e->tiered.buckets);
         ++r->stats.group_reads;
         fidx_status s = checked_unit(r, group, index, start, page->fallback, FX3_PAGE, &page->bytes);
         if (s != FIDX_OK) return s;
@@ -515,8 +565,8 @@ static fidx_status probe_v3(fidx_reader *r, uint32_t group, uint64_t hash,
     uint8_t fallback[FX3_PAGE];
     const uint8_t *bytes = filter;
     uint32_t block = fx3_filter_index(hash, l.filters);
-    fx_unit unit = fx_tier_unit(r->version, FX_FILTER, l.filters, block);
-    bool fast = r->version == FX_V5;
+    fx_unit unit = fx_tier_unit_ex(r->version, r->flags, FX_FILTER, l.filters, block);
+    bool fast = fx_sealed(r->version);
     fidx_status s = fast ? read_record(r, e->filter, unit, FX4_FILTER, fallback, &bytes) :
                     checked_tier(r, group, FX_FILTER, e->filter, unit, fallback, &bytes);
     if (s != FIDX_OK) return s;
@@ -526,7 +576,7 @@ static fidx_status probe_v3(fidx_reader *r, uint32_t group, uint64_t hash,
     uint32_t page_index = UINT32_MAX;
     for (uint32_t n = 0;; ++n, bucket = (bucket + 1) & (l.buckets - 1)) {
         if (n == l.buckets) return FIDX_CORRUPT;
-        unit = fx_tier_unit(r->version, FX_DIRECTORY, l.buckets, bucket);
+        unit = fx_tier_unit_ex(r->version, r->flags, FX_DIRECTORY, l.buckets, bucket);
         if (fast) {
             bytes = NULL;
             s = read_record(r, e->start, unit, FX4_BUCKET, fallback, &bytes);
@@ -622,7 +672,7 @@ fidx_status fidx_probe_groups(fidx_reader *r, const fidx_prepared_key *key, uint
     if (!r || !key || (count && (!rows || !out))) return FIDX_INVALID;
     if (key->reader != r || first > r->groups || count > r->groups - first) return FIDX_MISMATCH;
     enum { BATCH = 32, PAGE_BATCH = 4 };
-    bool fast = r->version == FX_V5;
+    bool fast = fx_sealed(r->version);
     bool compact = r->version == FX_V4;
     uint32_t limit = compact ? PAGE_BATCH : BATCH;
     bool tiered = fx_tiered(r->version) && fx_supports(r->pipeline, key->predicate, key->size);
@@ -637,7 +687,7 @@ fidx_status fidx_probe_groups(fidx_reader *r, const fidx_prepared_key *key, uint
                 const fx_entry *e = &r->directory[first + done + i];
                 if (e->rows != rows[done + i] || e->rows < FIDX_MIN_ROWS || !e->tiered.filters)
                     continue;
-                fx_unit unit = fx_tier_unit(r->version, FX_FILTER, e->tiered.filters,
+                fx_unit unit = fx_tier_unit_ex(r->version, r->flags, FX_FILTER, e->tiered.filters,
                                            fx3_filter_index(key->hash, e->tiered.filters));
                 uint64_t at = e->filter + unit.offset + (fast ? unit.record : 0);
                 size_t width = fast ? FX4_FILTER : unit.size;

@@ -37,7 +37,7 @@ export async function openFile(source) {
   const d = dv(prefix), magic = text.decode(prefix.subarray(0, 4));
   check(magic === 'FIDB' || magic === 'FIDX', 'Expected FIDX or FIDB magic');
   if (magic === 'FIDX') {
-    const sealed = prefix[4] === 5;
+    const sealed = prefix[4] >= 5;
     const entry = {start: 0, size: source.size - (sealed ? 4 : 0)};
     entry.member = await readMember(source, entry, sealed, undefined, prefix);
     entry.name = entry.member.name;
@@ -45,6 +45,7 @@ export async function openFile(source) {
   }
   check(prefix.length >= 48, 'Truncated FIDB prefix');
   const version = u32(d, 4), size = u32(d, 8), count = u32(d, 12);
+  if (version === 5) return readSharedBlock(source, prefix, size, count);
   const sealed = version >= 3, start = version === 4 ? 64 : 48;
   const payloadEnd = source.size - (sealed ? 4 : 0);
   check(version >= 1 && version <= 4 && count >= 1 && count <= 1024 && size >= start + 4 + count * 21 &&
@@ -88,6 +89,80 @@ export async function openFile(source) {
   return {magic, version, source, columns, sealed, fields, identity, map, header: range(0, size)};
 }
 
+async function readSharedBlock(source, prefix, size, count) {
+  check(prefix.length >= 80 && count >= 1 && count <= 1024 && size >= 80 + count * 34 &&
+    size <= Math.min(source.size - 4, 8 * 1024 * 1024), 'Invalid shared block header');
+  const header = size <= prefix.length ? prefix.subarray(0, size) : await source.read(0, size);
+  const h = dv(header), groups = u32(h, 64), payloadEnd = source.size - 4;
+  check(groups <= MAX_GROUPS && 80 + groups * 4 <= size && u32(h, 68) === 0 &&
+    u64(h, 72) === BigInt(payloadEnd), 'Invalid shared block rows or size');
+  const identity = header.subarray(16, 48), rows = [];
+  const fields = [field('Magic', 'FIDB', 0, 4), field('FIDB version', 5, 4, 4),
+    field('Shared header bytes', size, 8, 4), field('Column count', count, 12, 4),
+    field('Source identity (shared)', hex(identity), 16, 32), field('PAGE_MAP offset', u64(h, 48), 48, 8),
+    field('PAGE_MAP bytes', u64(h, 56), 56, 8), field('Row groups (shared)', groups, 64, 4),
+    field('Reserved', 0, 68, 4), field('File bytes before CRC32C', payloadEnd, 72, 8)];
+  for (let g = 0; g < groups; ++g) {
+    const value = u32(h, 80 + g * 4);
+    check(value <= MAX_ROWS, 'Invalid shared row count');
+    rows.push(value);
+    fields.push(field(`Group ${g} rows (shared)`, value, 80 + g * 4, 4));
+  }
+  const columns = [];
+  let at = 80 + groups * 4, next = size, previous;
+  for (let i = 0; i < count; ++i) {
+    check(at + 32 <= size, 'Truncated shared column record');
+    const offset = safe(u64(h, at)), length = safe(u64(h, at + 8)), seed = u64(h, at + 16);
+    const nameLength = u16(h, at + 24), pipeLength = header[at + 26], hash = header[at + 27], flags = u16(h, at + 28);
+    const recordSize = 32 + nameLength + pipeLength + groups * 12;
+    check(nameLength >= 1 && nameLength <= 4096 && pipeLength >= 1 && pipeLength <= 64 &&
+      hash >= 1 && hash <= 3 && flags === 0 && u16(h, at + 30) === 0 && recordSize <= size - at &&
+      offset === next && length <= payloadEnd - next, 'Invalid shared column metadata or extent');
+    const nameBytes = header.subarray(at + 32, at + 32 + nameLength);
+    const pipeBytes = header.subarray(at + 32 + nameLength, at + 32 + nameLength + pipeLength);
+    check(!nameBytes.includes(0) && !pipeBytes.includes(0) && (!previous || compareBytes(previous, nameBytes) < 0),
+      'Invalid shared column name or order');
+    const name = text.decode(nameBytes), pipeText = text.decode(pipeBytes), pipe = parsePipeline(pipeText);
+    const columnFields = [field('Column payload offset', offset, at, 8), field('Column payload bytes', length, at + 8, 8),
+      field('Seed', seed, at + 16, 8), field('Column bytes', nameLength, at + 24, 2),
+      field('Pipeline bytes', pipeLength, at + 26, 1), field('Hash identifier', hash, at + 27, 1),
+      field('Layout flags', flags, at + 28, 2), field('Reserved', 0, at + 30, 2),
+      field('Column name', name, at + 32, nameLength), field('Pipeline', pipeText, at + 32 + nameLength, pipeLength)];
+    const entries = [];
+    let pos = at + 32 + nameLength + pipeLength, cursor = offset, directory = 0, postings = 0, filter = 0;
+    for (let ordinal = 0; ordinal < groups; ++ordinal, pos += 12) {
+      const buckets = u32(h, pos), pages = u32(h, pos + 4), filters = u32(h, pos + 8), rowCount = rows[ordinal];
+      validateLayout(rowCount, buckets, pages, filters, 6);
+      const group = {ordinal, rows: rowCount, buckets, pages, filters, descriptor: range(pos, 12),
+        rowDescriptor: range(80 + ordinal * 4, 4), directory: range(cursor, tierBytes(6, 'directory', buckets, flags))};
+      cursor += group.directory.size;
+      group.postings = range(cursor, pages * PAGE);
+      cursor += group.postings.size;
+      directory += group.directory.size;
+      postings += group.postings.size;
+      entries.push(group);
+    }
+    for (const group of entries) {
+      group.filter = range(cursor, tierBytes(6, 'filter', group.filters, flags));
+      cursor += group.filter.size;
+      filter += group.filter.size;
+    }
+    check(cursor === offset + length, 'Shared column layouts do not cover payload');
+    const member = {source, start: offset, size: length, version: 6, flags, shared: true, tiered: true,
+      name, hash, seed, identity, pipe, pipeText, fields: columnFields, header: range(at, recordSize),
+      groups: entries, totals: {header: 0, filter, directory, postings, legacy: 0}};
+    columns.push({name, nameBytes, start: offset, size: length, fields: columnFields, member});
+    at += recordSize;
+    next += length;
+    previous = nameBytes;
+  }
+  const mapStart = safe(u64(h, 48)), mapBytes = safe(u64(h, 56));
+  check(at === size && (mapBytes ? mapStart === next && mapBytes === payloadEnd - next :
+    mapStart === 0 && next === payloadEnd), 'Shared block map or directory does not cover file');
+  return {magic: 'FIDB', version: 5, source, columns, sealed: true, shared: true, fields, identity,
+    map: mapBytes ? range(mapStart, mapBytes) : undefined, header: range(0, size)};
+}
+
 export async function openMember(file, index) {
   const entry = file.columns[index];
   check(entry, 'Column outside envelope');
@@ -98,11 +173,18 @@ export async function openMember(file, index) {
   return entry.pending;
 }
 
-function tierBytes(version, tier, count) {
+function tierBytes(version, tier, count, flags = 0) {
   const filter = tier === 'filter';
   if (version === 3) return count * (filter ? 64 : 128);
   const capacity = filter ? 127 : 42, width = filter ? 32 : 96, tail = count % capacity;
   return Math.floor(count / capacity) * PAGE + (tail ? align(tail * width + 4, 64) : 0);
+}
+function validateLayout(rows, buckets, pages, filters, version) {
+  let cap = 4;
+  while (cap * 16 * 85 < rows * 100) cap *= 2;
+  check(!buckets ? !pages && !filters : rows >= MIN_ROWS && buckets >= 4 && buckets <= cap &&
+    !(buckets & (buckets - 1)) && filters >= 1 && filters <= Math.ceil(rows / (version === 3 ? 16 : 24)) &&
+    pages <= Math.ceil(rows * 16 / (PAGE - 544)), 'Invalid tier layout');
 }
 const slotsFor = rows => align(Math.floor(rows * 11 / 10), 8);
 const rawSize = slots => slots / 8 + Math.ceil(slots / 512) * 4;
@@ -116,10 +198,10 @@ async function readMember(source, entry, sealed, expected, prefetched) {
   check(zero(window.subarray(0, padding)), 'Nonzero member alignment bytes');
   const prefix = window.subarray(padding), d = dv(prefix);
   const version = prefix[4], size = u32(d, 8), groups = u32(d, 20);
-  const hash = prefix[24], seed = u64(d, 28), nameLength = u32(d, 68);
+  const hash = prefix[24], seed = u64(d, 28), nameLength = u32(d, 68), flags = u16(d, 6);
   const tiered = version >= 3;
   const headerSize = length => tiered ? align(80 + nameLength + length + 16 * groups, 64) : 80 + nameLength + length + 9 * groups;
-  check(text.decode(prefix.subarray(0, 4)) === 'FIDX' && version >= 1 && version <= 5 && sealed === (version === 5) &&
+  check(text.decode(prefix.subarray(0, 4)) === 'FIDX' && version >= 1 && version <= 6 && sealed === (version >= 5) &&
     zero(prefix.subarray(5, 8)) && prefix[25] === Math.min(version, 3) && zero(prefix.subarray(26, 28)) &&
     hash >= 1 && hash <= (tiered ? 3 : 2) && groups <= MAX_GROUPS && nameLength >= 1 && nameLength <= 4096 &&
     u64(d, 12) === BigInt(entry.size) && size >= headerSize(1) && size <= Math.min(entry.size, headerSize(64)),
@@ -141,7 +223,7 @@ async function readMember(source, entry, sealed, expected, prefetched) {
   if (version !== 1) unitIdentity = crc32(Uint8Array.of(version), unitIdentity);
   const fields = [
     field('Magic', 'FIDX', start, 4), field('FIDX version', version, start + 4, 2),
-    field('Flags', 0, start + 6, 2), field('Header bytes', size, start + 8, 4),
+    field('Flags', flags, start + 6, 2), field('Header bytes', size, start + 8, 4),
     field('Member bytes', entry.size, start + 12, 8), field('Row groups', groups, start + 20, 4),
     field('Hash identifier', hash, start + 24, 1), field('Encoding mode', prefix[25], start + 25, 1),
     field('Seed', seed, start + 28, 8), field('Source identity', hex(identity), start + 36, 32),
@@ -159,15 +241,11 @@ async function readMember(source, entry, sealed, expected, prefetched) {
     const group = {ordinal, rows, descriptor: range(start + pos, tiered ? 16 : 4)};
     if (tiered) {
       const buckets = u32(h, at + 4), pages = u32(h, at + 8), filters = u32(h, at + 12);
-      let cap = 4;
-      while (cap * 16 * 85 < rows * 100) cap *= 2;
-      check(!buckets ? !pages && !filters : rows >= MIN_ROWS && buckets >= 4 && buckets <= cap &&
-        !(buckets & (buckets - 1)) && filters >= 1 && filters <= Math.ceil(rows / (version === 3 ? 16 : 24)) &&
-        pages <= Math.ceil(rows * 16 / (PAGE - 544)), 'Invalid tier layout');
+      validateLayout(rows, buckets, pages, filters, version);
       group.buckets = buckets;
       group.pages = pages;
       group.filters = filters;
-      group.directory = range(next, tierBytes(version, 'directory', buckets));
+      group.directory = range(next, tierBytes(version, 'directory', buckets, flags));
       next += group.directory.size;
       group.postings = range(next, pages * PAGE);
       next += group.postings.size;
@@ -188,12 +266,12 @@ async function readMember(source, entry, sealed, expected, prefetched) {
     check(next - start <= entry.size, 'Group exceeds member extent');
   }
   if (tiered) for (const group of entries) {
-    group.filter = range(next, tierBytes(version, 'filter', group.filters));
+    group.filter = range(next, tierBytes(version, 'filter', group.filters, flags));
     filterBytes += group.filter.size;
     next += group.filter.size;
   }
   check(next - start === entry.size && zero(header.subarray(at, size - 4)), 'Invalid FIDX extents or header padding');
-  return {source, start, size: entry.size, version, tiered, name, hash, seed, identity, unitIdentity,
+  return {source, start, size: entry.size, version, flags, tiered, name, hash, seed, identity, unitIdentity,
     pipe, pipeText, fields, header: range(start, size), groups: entries,
     totals: {header: size, filter: filterBytes, directory: directoryBytes, postings: postingBytes, legacy: legacyBytes}};
 }
@@ -213,7 +291,7 @@ export async function verifyTrailer(file, progress = () => {}, signal) {
 }
 
 function unitCheck(member, group, index, bytes, tier) {
-  if (member.version === 5) return;
+  if (member.version >= 5) return;
   let crc = member.unitIdentity;
   if (member.version === 4 && tier) crc = crc32c(ascii.encode(tier === 'filter' ? 'FILT' : 'DIRS'), crc);
   crc = crc32c(le32(bytes.length, group.ordinal, index), crc);
@@ -230,7 +308,7 @@ export async function readTier(member, group, tier, index) {
   const size = member.version === 3 ? width + 32 : Math.min(PAGE, extent.size - offset);
   const record = index % capacity * width, start = extent.start + offset + record;
   let bytes;
-  if (member.version === 5) bytes = await member.source.read(start, width);
+  if (member.version >= 5) bytes = await member.source.read(start, width);
   else {
     const page = await member.source.read(extent.start + offset, size);
     unitCheck(member, group, unit, page, tier);

@@ -141,6 +141,10 @@ fidx_status fidx_writer_use_v3(fidx_writer *writer);
 fidx_status fidx_writer_use_v4(fidx_writer *writer);
 /* Select the compact layout with a single checksum for the published file. */
 fidx_status fidx_writer_use_v5(fidx_writer *writer);
+/* Select v6; block publication shares source identity and row counts once. */
+fidx_status fidx_writer_use_v6(fidx_writer *writer);
+/* For v6 before the first group: bit 0 dense Bloom, bit 1 dense buckets. */
+fidx_status fidx_writer_set_layout_flags(fidx_writer *writer, uint16_t flags);
 fidx_status fidx_writer_skip(fidx_writer *writer);
 fidx_status fidx_writer_begin(fidx_writer *writer);
 /* A NULL key with size zero is null. Pass a non-NULL pointer for empty bytes. */
@@ -166,9 +170,11 @@ fidx_status fidx_build_group(const fidx_writer *writer, uint32_t group,
  * throughout and may free it immediately after append, including on error. */
 fidx_status fidx_writer_append_group(fidx_writer *writer, const fidx_built_group *group);
 void fidx_built_group_free(fidx_built_group *group);
-/* Publish an aligned FIDB from complete, uncommitted v3–v5 column writers with
+/* Publish a FIDB from complete, uncommitted v3–v6 column writers with
  * matching source and row counts. Sync the package once before rename, then
- * sync its parent directory. Writers still need to be closed by the caller. */
+ * sync its parent directory. V6 shares source/rows and stores headerless
+ * column payloads; legacy members retain alignment and complete headers.
+ * Writers still need to be closed by the caller. */
 fidx_status fidx_block_commit(const char *path, fidx_writer *const *writers, size_t count);
 /* Embed application-defined PAGE_MAP bytes under the same checksum as the v5
  * members. The map is borrowed for the duration of the call. */
@@ -186,7 +192,7 @@ void fidx_writer_close(fidx_writer *writer);
  * cache validated groups and require external synchronization if shared. */
 fidx_status fidx_reader_open(fidx_reader **out, const char *path,
                             const uint8_t source[FIDX_SOURCE_BYTES], const char *column);
-/* FAST trusts the immutable v5 payload and checks structure as it is read.
+/* FAST trusts the immutable v5/v6 payload and checks structure as it is read.
  * VERIFY checks the entire published file once before opening. Legacy files
  * keep their original checks and return UNAVAILABLE for whole-file verify. */
 fidx_status fidx_reader_open_ex(fidx_reader **out, const char *path,

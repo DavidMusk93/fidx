@@ -208,9 +208,10 @@ async function inspect() {
       result = {...result, fields, area: file.map, visual: mapVisual(chunk, page), extra: {chunk: {...chunk, pages: undefined}, page}};
     } else if (group && name === 'group') {
       const {start} = group.descriptor;
-      const fields = [field('Parquet rows', group.rows, start, 4)];
-      if (member.tiered) fields.push(field('Buckets', group.buckets, start + 4, 4),
-        field('Posting pages', group.pages, start + 8, 4), field('Bloom blocks', group.filters, start + 12, 4));
+      const fields = [field(member.shared ? 'Parquet rows (shared)' : 'Parquet rows', group.rows, group.rowDescriptor?.start ?? start, 4)];
+      const layout = member.shared ? start : start + 4;
+      if (member.tiered) fields.push(field('Buckets', group.buckets, layout, 4),
+        field('Posting pages', group.pages, layout + 4, 4), field('Bloom blocks', group.filters, layout + 8, 4));
       else fields.push(field('Group bytes (LEB128)', group.legacy.size, group.delta.start, group.delta.size));
       result = {...result, fields, area: member.header};
     } else if (group && name === 'legacy') {
@@ -227,7 +228,7 @@ async function inspect() {
             field(`Slot ${j} reference`, inline(slot.ref) ? `Inline row ${slot.ref & 0x7fffffff}` : offset(slot.ref), start + 32 + j * 4, 4)]);
         const payload = record.lanes ? 32 : 96;
         const unitEnd = record.unit.start + record.unit.size;
-        fields.push(field(member.version === 5 ? 'Reserved trailer' : 'Unit CRC32C', '4 bytes', unitEnd - 4, 4));
+        fields.push(field(member.version >= 5 ? 'Reserved trailer' : 'Unit CRC32C', '4 bytes', unitEnd - 4, 4));
         const capacity = member.version === 3 ? 1 : name === 'filter' ? 127 : 42;
         const records = Math.min(capacity, count - Math.floor(i / capacity) * capacity);
         const padding = record.unit.size - 4 - records * payload;

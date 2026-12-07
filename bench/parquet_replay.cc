@@ -748,7 +748,7 @@ size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
                                 bw_names[col], bw_pipes[col], FIDX_HASH_XXH64,
                                 1729, work.groups, work.rows));
     writers.emplace_back(columns[col], fidx_writer_close);
-    check(fidx_writer_use_v5(columns[col]));
+    check(fidx_writer_use_v6(columns[col]));
   }
   std::vector<uint8_t> map(directoryEnd(work.groups));
   std::memcpy(map.data(), "PMAP", 4);

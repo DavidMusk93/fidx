@@ -16,12 +16,12 @@ typedef struct { uint32_t buckets, pages, filters; } fx3_layout;
 
 static inline bool fx_tiered(uint8_t version)
 {
-    return version == FX_V3 || version == FX_V4 || version == FX_V5;
+    return version == FX_V3 || version == FX_V4 || version == FX_V5 || version == FX_V6;
 }
 
 static inline bool fx_compact(uint8_t version)
 {
-    return version == FX_V4 || version == FX_V5;
+    return version == FX_V4 || version == FX_V5 || version == FX_V6;
 }
 
 typedef enum { FX_FILTER, FX_DIRECTORY } fx_tier;
@@ -33,6 +33,8 @@ typedef struct {
 
 size_t fx_tier_size(uint8_t version, fx_tier tier, uint32_t count);
 fx_unit fx_tier_unit(uint8_t version, fx_tier tier, uint32_t count, uint32_t record);
+size_t fx_tier_size_ex(uint8_t version, uint16_t flags, fx_tier tier, uint32_t count);
+fx_unit fx_tier_unit_ex(uint8_t version, uint16_t flags, fx_tier tier, uint32_t count, uint32_t record);
 uint32_t fx_tier_crc(uint8_t version, fx_tier tier, uint32_t identity, uint32_t group,
                      uint32_t index, const uint8_t *p, size_t unit);
 size_t fx3_header_size(uint32_t groups, size_t column, size_t pipe);
@@ -47,7 +49,7 @@ uint32_t fx3_unit_crc(uint32_t identity, uint32_t group, uint32_t index,
 
 /* Sorted by (hash,row). A hash collision combines rows, never drops them. */
 bool fx3_encode(const fx3_pair *pairs, uint32_t count, uint32_t identity, uint32_t group,
-                uint8_t version,
+                uint8_t version, uint16_t flags,
                 fx_buf *directory, fx_buf *pages, fx_buf *filters,
                 fx3_layout *layout, fidx_group_stats *stats);
 /* Input rows are in ascending order. Equal hashes retain that order. */

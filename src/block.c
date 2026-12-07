@@ -1,4 +1,4 @@
-#include "internal.h"
+#include "v3.h"
 
 #include <fcntl.h>
 #include <stdatomic.h>
@@ -148,7 +148,7 @@ fidx_status fx_storage_verify(const fx_storage *s)
     if (!memcmp(head, "FIDX", 4)) {
         if (head[4] >= FX_V1 && head[4] <= FX_V4)
             return fx_u64(head + 12) == s->size ? FIDX_UNAVAILABLE : FIDX_CORRUPT;
-        if (head[4] != FX_V5 || s->size < FX_HEADER + FX_CRC ||
+        if (!fx_sealed(head[4]) || s->size < FX_HEADER + FX_CRC ||
             fx_u64(head + 12) != s->size - FX_CRC) return FIDX_CORRUPT;
     } else if (!memcmp(head, "FIDB", 4)) {
         uint32_t version = fx_u32(head + 4);
@@ -165,8 +165,9 @@ fidx_status fx_storage_verify(const fx_storage *s)
             free(header);
             return status;
         }
-        if (version < FX_BLOCK_CHECKSUM || version > FX_BLOCK_PAGE_MAP ||
-            s->size < (version == FX_BLOCK_PAGE_MAP ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX) + FX_CRC)
+        if (version < FX_BLOCK_CHECKSUM || version > FX_BLOCK_SHARED ||
+            s->size < (version == FX_BLOCK_SHARED ? FX_SHARED_PREFIX :
+                       version == FX_BLOCK_PAGE_MAP ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX) + FX_CRC)
             return FIDX_CORRUPT;
     } else return FIDX_CORRUPT;
     uint64_t end = s->size - FX_CRC;
@@ -261,6 +262,63 @@ static fidx_status check_envelope(const fidx_block *block, const uint8_t *prefix
     return p == end && next == size ? FIDX_OK : FIDX_CORRUPT;
 }
 
+static fidx_status check_shared(const fidx_block *b, const uint8_t *prefix, uint32_t n)
+{
+    const uint8_t *h = b->header, *end = h + n;
+    uint64_t size = b->storage->size - FX_CRC;
+    uint32_t groups = fx_u32(h + 64);
+    if (memcmp(h, prefix, FX_BLOCK_PREFIX) || fx_u32(h + 68) ||
+        fx_u64(h + 72) != size || groups > FIDX_MAX_GROUPS ||
+        (uint64_t)FX_SHARED_PREFIX + (uint64_t)groups * 4 > n) return FIDX_CORRUPT;
+    if (memcmp(h + 16, b->source, FIDX_SOURCE_BYTES)) return FIDX_MISMATCH;
+    const uint8_t *rows = h + FX_SHARED_PREFIX, *p = rows + (size_t)groups * 4;
+    for (uint32_t g = 0; g < groups; ++g)
+        if (fx_u32(rows + (size_t)g * 4) > FIDX_MAX_ROWS) return FIDX_CORRUPT;
+    const uint8_t *previous = NULL;
+    size_t previous_len = 0;
+    uint64_t next = n;
+    for (uint32_t i = 0; i < b->count; ++i) {
+        if ((size_t)(end - p) < FX_SHARED_COLUMN) return FIDX_CORRUPT;
+        size_t name_len = (size_t)p[24] | (size_t)p[25] << 8, pipe_len = p[26];
+        uint16_t flags = (uint16_t)((unsigned)p[28] | (unsigned)p[29] << 8);
+        uint64_t length = fx_u64(p + 8), extent = FX_SHARED_COLUMN + name_len + pipe_len +
+                          (uint64_t)groups * FX_SHARED_LAYOUT;
+        if (!name_len || name_len > FX_COLUMN_MAX || !pipe_len || pipe_len > FX_PIPE_MAX ||
+            !fx_valid_hash(p[27]) || flags || p[30] || p[31] ||
+            extent > (size_t)(end - p) || fx_u64(p) != next ||
+            length > size - next) return FIDX_CORRUPT;
+        const uint8_t *name = p + FX_SHARED_COLUMN, *pipe = name + name_len;
+        if (memchr(name, 0, name_len) || memchr(pipe, 0, pipe_len)) return FIDX_CORRUPT;
+        if (previous) {
+            int cmp = memcmp(previous, name, previous_len < name_len ? previous_len : name_len);
+            if (cmp > 0 || (!cmp && previous_len >= name_len)) return FIDX_CORRUPT;
+        }
+        char text[FX_PIPE_MAX + 1];
+        memcpy(text, pipe, pipe_len);
+        text[pipe_len] = 0;
+        fx_pipeline pipeline;
+        if (!fx_parse(text, &pipeline)) return FIDX_CORRUPT;
+        uint64_t payload = 0;
+        const uint8_t *layout = pipe + pipe_len;
+        for (uint32_t g = 0; g < groups; ++g, layout += FX_SHARED_LAYOUT) {
+            fx3_layout l = {fx_u32(layout), fx_u32(layout + 4), fx_u32(layout + 8)};
+            if (!fx3_valid_layout(l, fx_u32(rows + (size_t)g * 4), FX_V6)) return FIDX_CORRUPT;
+            payload += fx_tier_size_ex(FX_V6, flags, FX_DIRECTORY, l.buckets) +
+                       (uint64_t)l.pages * FX3_PAGE +
+                       fx_tier_size_ex(FX_V6, flags, FX_FILTER, l.filters);
+        }
+        if (payload != length) return FIDX_CORRUPT;
+        previous = name;
+        previous_len = name_len;
+        next += length;
+        p += (size_t)extent;
+    }
+    uint64_t map = fx_u64(h + 48), length = fx_u64(h + 56);
+    if (length ? map != next || length != size - next : map != 0 || next != size)
+        return FIDX_CORRUPT;
+    return p == end ? FIDX_OK : FIDX_CORRUPT;
+}
+
 fidx_status fx_block_open(fidx_block **out, fx_storage *s, const uint8_t *source, uint64_t *bytes)
 {
     uint8_t prefix[FX_BLOCK_PREFIX];
@@ -268,10 +326,11 @@ fidx_status fx_block_open(fidx_block **out, fx_storage *s, const uint8_t *source
     fidx_status status = fx_copy(s, 0, sizeof(prefix), prefix);
     if (status != FIDX_OK) return status;
     uint32_t version = fx_u32(prefix + 4), n = fx_u32(prefix + 8), count = fx_u32(prefix + 12);
-    const uint32_t kPrefix = version == FX_BLOCK_PAGE_MAP ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX;
-    if (memcmp(prefix, "FIDB", 4) || (version < 1 || version > FX_BLOCK_PAGE_MAP) ||
+    bool shared = version == FX_BLOCK_SHARED;
+    const uint32_t kPrefix = shared ? FX_SHARED_PREFIX : version == FX_BLOCK_PAGE_MAP ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX;
+    if (memcmp(prefix, "FIDB", 4) || (version < 1 || version > FX_BLOCK_SHARED) ||
         !count || count > FX_BLOCK_COLUMNS ||
-        n < kPrefix + FX_CRC + count * (FX_BLOCK_ENTRY + 1) ||
+        n < kPrefix + (shared ? 0u : FX_CRC) + count * (shared ? FX_SHARED_COLUMN + 2u : FX_BLOCK_ENTRY + 1u) ||
         n > FX_BLOCK_HEADER_MAX ||
         n + (version >= FX_BLOCK_CHECKSUM ? FX_CRC : 0) > s->size) return FIDX_CORRUPT;
     fidx_block *b = malloc(sizeof(*b) + n);
@@ -281,7 +340,7 @@ fidx_status fx_block_open(fidx_block **out, fx_storage *s, const uint8_t *source
     memcpy(b->source, source, sizeof(b->source));
     *bytes += n;
     status = fx_copy(s, 0, n, b->header);
-    if (status == FIDX_OK) status = check_envelope(b, prefix, n);
+    if (status == FIDX_OK) status = shared ? check_shared(b, prefix, n) : check_envelope(b, prefix, n);
     if (status == FIDX_OK) {
         fx_storage_retain(s);
         *out = b;
@@ -343,6 +402,18 @@ fidx_status fx_block_column(const fidx_block *b, const char *column, fidx_reader
     if (!b || !column || !*column) return FIDX_INVALID;
     size_t wanted = strlen(column);
     const uint32_t kVersion = fx_u32(b->header + 4);
+    if (kVersion == FX_BLOCK_SHARED) {
+        uint32_t groups = fx_u32(b->header + 64);
+        const uint8_t *rows = b->header + FX_SHARED_PREFIX;
+        const uint8_t *record = rows + (size_t)groups * 4;
+        for (uint32_t i = 0; i < b->count; ++i) {
+            size_t len = (size_t)record[24] | (size_t)record[25] << 8;
+            if (wanted == len && !memcmp(record + FX_SHARED_COLUMN, column, len))
+                return fx_reader_shared(out, b->storage, b->source, column, record, rows, groups, bytes);
+            record += FX_SHARED_COLUMN + len + record[26] + (size_t)groups * FX_SHARED_LAYOUT;
+        }
+        return FIDX_MISMATCH;
+    }
     const uint8_t *p = b->header + (kVersion == FX_BLOCK_PAGE_MAP ? FX_BLOCK_MAP_PREFIX : FX_BLOCK_PREFIX);
     for (uint32_t i = 0; i < b->count; ++i) {
         uint32_t len = fx_u32(p + 16);
@@ -374,7 +445,9 @@ fidx_status fidx_block_page_map(const fidx_block *b, const uint8_t **map, size_t
     *map = NULL;
     *map_size = 0;
     if (!b) return FIDX_INVALID;
-    if (fx_u32(b->header + 4) != FX_BLOCK_PAGE_MAP) return FIDX_UNAVAILABLE;
+    uint32_t version = fx_u32(b->header + 4);
+    if ((version != FX_BLOCK_PAGE_MAP && version != FX_BLOCK_SHARED) || !fx_u64(b->header + 56))
+        return FIDX_UNAVAILABLE;
     const size_t kSize = (size_t)fx_u64(b->header + 56);
     *map = fx_view(b->storage, fx_u64(b->header + 48), kSize);
     if (!*map) return FIDX_UNAVAILABLE;

@@ -36,6 +36,7 @@ static fidx_writer *build(const char *file, unsigned version, const char *name, 
     if (version == 3) require(fidx_writer_use_v3(w) == FIDX_OK);
     if (version == 4) require(fidx_writer_use_v4(w) == FIDX_OK);
     if (version == 5) require(fidx_writer_use_v5(w) == FIDX_OK);
+    if (version == 6) require(fidx_writer_use_v6(w) == FIDX_OK);
     for (unsigned g = 0; g < 4; ++g) {
         if (kRows[g] < FIDX_MIN_ROWS) {
             require(fidx_writer_skip(w) == FIDX_OK);
@@ -204,21 +205,21 @@ int main(int argc, char **argv)
     }
     require(argc == 2);
     char output[4096];
-    for (unsigned version = 1; version <= 5; ++version) {
+    for (unsigned version = 1; version <= 6; ++version) {
         char name[] = "v1.fidx";
         name[1] = (char)('0' + version);
         path(output, argv[1], name);
         fidx_writer *w = build(output, version, "key", "h(r)");
         if (version >= 3) {
             char package[] = "block2.fidx";
-            package[5] = version == 5 ? '3' : '2';
+            package[5] = version == 6 ? '5' : version == 5 ? '3' : '2';
             char block[4096];
             path(block, argv[1], package);
             if (version != 4) {
                 require(fidx_block_commit(block, &w, 1) == FIDX_OK);
                 oracle(block, package, "key");
             }
-            if (version == 5) {
+            if (version == 6) {
                 path(block, argv[1], "demo.fidx");
                 write_map(block, w);
                 oracle(block, "demo.fidx", "key");
@@ -228,6 +229,17 @@ int main(int argc, char **argv)
         fidx_writer_close(w);
         oracle(output, name, "key");
     }
+    char first[4096], second[4096];
+    path(first, argv[1], "shared-key.fidx");
+    path(second, argv[1], "shared-prefix.fidx");
+    fidx_writer *shared[] = {build(second, 6, "prefix", "h(sub(r, 0, 2))"),
+                             build(first, 6, "key", "h(r)")};
+    path(output, argv[1], "shared.fidx");
+    require(fidx_block_commit(output, shared, 2) == FIDX_OK);
+    require(fidx_verify_file(output) == FIDX_OK);
+    oracle(output, "shared.fidx", "key");
+    fidx_writer_close(shared[0]);
+    fidx_writer_close(shared[1]);
     path(output, argv[1], "prefix.fidx");
     fidx_writer *prefix = build(output, 5, "prefix", "h(sub(r, 0, 2))");
     require(fidx_writer_commit(prefix) == FIDX_OK);

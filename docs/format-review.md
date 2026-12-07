@@ -37,3 +37,17 @@ The explorer now calls the envelope **Block catalog (FIDB)** and explains
 its file-level column lookup, source binding, page-map and checksum roles.
 It occurs once per sidecar, never once per row group. Retaining distinct
 file magic lets old single-column readers reject a multi-column file safely.
+
+## Shared metadata
+
+FIDX v6 / FIDB v5 adds one shared catalog with source identity and row counts.
+Column payloads no longer contain nested FIDX headers. Each column retains
+its own name, pipeline, hash, seed and 12-byte group layouts. The explorer
+decodes these directly and highlights shared row counts at their true offsets.
+See [the wire layout](format-v6.md).
+
+Native and JavaScript decoding agree on 896 lookups across 14 fixtures,
+including a two-column shared block and shared blocks with/without a page map.
+All five CTest checks pass, including malformed shared metadata, FAST bounds
+checks, whole-file corruption and range-provider reads. The C++ version
+selection passes the required changed-scope cpp-lint check.
