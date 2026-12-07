@@ -37,6 +37,11 @@ is the delta of Linux `/proc/self/io` storage bytes. The summarizer reports
 nearest-rank latency percentiles and mean counters per query. An index hit
 is a candidate: correctness requires rechecking predicates in Parquet.
 
+`fidx-bench merge input/workload.bin index-v4 96` times warm pairs of
+nonempty postings within the workload's conjunctions, after using untimed
+lookups to choose pairs. Each result includes both posting counts, the
+mean time per call, and a candidate checksum for A/B comparison.
+
 C build throughput uses the bytes of value, offset and validity buffers
 fed to the API, divided by time in writer open, ingest, encoding and
 publication calls. Buffer export, file reads of exported buffers and
@@ -52,3 +57,38 @@ wall time and CPU time when comparing worker counts. Bloom preparation
 and source hashing use separate scans and are excluded from FIDX build
 timings; reuse a verified Bloom artifact with `--reuse-bloom-from` when
 comparing FIDX build modes.
+
+The optional native replay compares indexed late materialization with a
+batched native full scan of the same predicates. It requires Arrow/Parquet
+20 or later and OpenSSL. These dependencies are only linked to the benchmark.
+
+```sh
+cmake -S . -B build-replay -DCMAKE_BUILD_TYPE=Release -DFIDX_PARQUET_REPLAY=ON
+cmake --build build-replay --target fidx-parquet-replay
+build-replay/fidx-parquet-replay data.parquet input index-v4
+```
+
+For an SDK without CMake packages, set `-DFIDX_ARROW_SDK` to the directory
+containing `include/` and the `libarrow` and `libparquet` shared libraries
+(in that directory or its `lib/` subdirectory, with unversioned link names).
+Pass `scan` or `indexed` as the last argument to run just one arm. Run the
+binary separately for each file. It verifies the source SHA-256, then
+requires both exact ordered rows and `result_digest` to match `oracle.rows`.
+The full scan reads every referenced column once per batch and shares
+predicate dispatch across queries. The indexed arm verifies every
+candidate against the original values, evaluates dictionary-only columns
+first, and reads adjacent surviving compressed pages in one range. A row
+group shares the read and decoding of selected data pages across queries.
+
+The indexed replay derives a compressed page map from the native reader,
+including when the file has no Parquet offset index. It reads each
+referenced chunk once, skipping data decompression for non-dictionary
+chunks and for dictionary chunks with complete footer encoding counts.
+Map construction is timed
+separately; include it when comparing one-off batches. Replay supports
+flat, nullable or required `BYTE_ARRAY` columns. `parquet_bytes` and
+`ranges` count requested compressed input; `kernel_bytes` measures storage
+I/O via Linux `/proc/self/io` where available. The metadata open and
+source verification are outside replay timings. Cold batches use
+best-effort eviction; warm batches repeat the same work against the OS
+cache.

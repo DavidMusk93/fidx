@@ -731,6 +731,85 @@ static void tiered_candidates(const char *a, const char *b)
     fidx_reader_close(r);
 }
 
+static bool merge_row(unsigned group, bool right, uint32_t row)
+{
+    switch (group) {
+    case 0: return right ? row % 4 == 1 || row % 2048 == 0 :
+                   row % 2048 == 0 || (row % 4 == 0 && row % 2048 >= 256);
+    case 1: return right ? row % 37 != 0 : row % 757 == 0;
+    case 2: return right ? row % 4 == 1 : row % 4 == 0;
+    case 3: return right ? row % 3 == 0 : row % 617 == 0;
+    default: return right ? row == 2 || row == 3 || row == 33 : row == 1 || row == 3 || row == 34;
+    }
+}
+
+static void frame_merge_dst(const char *a, const char *b)
+{
+    enum { groups = 5 };
+    const uint32_t rows[groups] = {65536, 65536, 65536, 65536, 1024};
+    const char *names[] = {"left", "right"};
+    fidx_reader *readers[2];
+    for (unsigned side = 0; side < 2; ++side) {
+        fidx_writer *w;
+        const char *path = side ? b : a;
+        CHECK(fidx_writer_open(&w, path, source, names[side], "h(r)", seed, groups, rows) == FIDX_OK);
+        CHECK(fidx_writer_use_v4(w) == FIDX_OK);
+        for (unsigned g = 0; g < groups; ++g) {
+            CHECK(fidx_writer_begin(w) == FIDX_OK);
+            for (uint32_t row = 0; row < rows[g]; ++row)
+                put(w, merge_row(g, side != 0, row) ? "k" : NULL);
+            CHECK(fidx_writer_end(w) == FIDX_OK);
+        }
+        CHECK(fidx_writer_commit(w) == FIDX_OK);
+        fidx_writer_close(w);
+        CHECK(fidx_reader_open(&readers[side], path, source, names[side]) == FIDX_OK);
+    }
+    const fidx_term terms[] = {{readers[0], FIDX_EQ, "k", 1}, {readers[1], FIDX_EQ, "k", 1}};
+    fidx_scratch *scratch;
+    CHECK(fidx_scratch_open(&scratch) == FIDX_OK);
+    CHECK(fidx_scratch_reserve(scratch, rows[0], 2) == FIDX_OK);
+    for (unsigned g = 0; g < groups; ++g) {
+        fidx_rows got;
+        uint32_t count = 0;
+        for (uint32_t row = 0; row < rows[g]; ++row)
+            count += merge_row(g, false, row) && merge_row(g, true, row);
+        fidx_status s = fidx_and_into(g, rows[g], terms, 2, scratch, &got);
+        if (1000 * count > rows[g]) {
+            CHECK(s == FIDX_UNAVAILABLE && !got.rows);
+            continue;
+        }
+        CHECK(s == FIDX_OK && got.count == count);
+        uint32_t at = 0;
+        for (uint32_t row = 0; row < rows[g]; ++row)
+            if (merge_row(g, false, row) && merge_row(g, true, row)) CHECK(got.rows[at++] == row);
+    }
+    /* The first page still probes successfully. A later page needed to
+     * follow the skewed posting's frame links must also pass its CRC. */
+    size_t bytes;
+    uint8_t *image = entire_file(b, &bytes);
+    const uint8_t *entry = image + FX_HEADER + strlen(names[1]) + 4 + strlen("h(r)");
+    uint64_t second_group_posts = fx_u32(image + 8) +
+        fx_tier_size(FX_V4, FX_DIRECTORY, fx_u32(entry + 4)) +
+        (uint64_t)fx_u32(entry + 8) * FX3_PAGE +
+        fx_tier_size(FX_V4, FX_DIRECTORY, fx_u32(entry + FX3_ENTRY + 4));
+    CHECK(fx_u32(entry + FX3_ENTRY + 8) > 1);
+    uint64_t offset = second_group_posts + FX3_PAGE + random64() % FX3_PAGE;
+    CHECK(offset < bytes);
+    fidx_reader_close(readers[1]);
+    int fd = open(b, O_RDWR);
+    CHECK(fd >= 0);
+    uint8_t corrupt = image[offset] ^ 1;
+    CHECK(pwrite(fd, &corrupt, 1, (off_t)offset) == 1 && !close(fd));
+    CHECK(fidx_reader_open(&readers[1], b, source, names[1]) == FIDX_OK);
+    fidx_term corrupt_terms[] = {terms[0], {readers[1], FIDX_EQ, "k", 1}};
+    fidx_rows rejected;
+    CHECK(fidx_and_into(1, rows[1], corrupt_terms, 2, scratch, &rejected) == FIDX_CORRUPT &&
+          !rejected.rows);
+    free(image);
+    fidx_scratch_close(scratch);
+    for (unsigned side = 0; side < 2; ++side) fidx_reader_close(readers[side]);
+}
+
 static void adaptive(const char *path)
 {
     const uint32_t n = 1024, rows[] = {n, n, n};
@@ -1284,6 +1363,7 @@ int main(int argc, char **argv)
     tiered_wire(bad, FX_V4);
     compact_wire(bad);
     tiered_candidates(base, alt);
+    frame_merge_dst(base, alt);
     adaptive(bad);
     negative_cache(bad);
     block_package(base, alt, bad, FX_V2);

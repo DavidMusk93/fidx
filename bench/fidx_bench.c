@@ -176,6 +176,77 @@ static bool lookup(const bw_workload *work, const char *dir, unsigned repeats)
     return ok;
 }
 
+/* Measure the actual merge, without averaging it with groups where a filter
+ * alone settled the conjunction. Counts used to select pairs are untimed. */
+static bool merge_pairs(const bw_workload *work, const char *dir, unsigned repeats)
+{
+    fidx_reader *readers[BW_COLS] = {0};
+    char *paths[BW_COLS] = {0};
+    fidx_scratch *scratch = NULL;
+    uint32_t capacity = 0;
+    for (uint32_t g = 0; g < work->groups; ++g)
+        if (work->rows[g] > capacity) capacity = work->rows[g];
+    bool ok = work->query_count && check(fidx_scratch_open(&scratch)) &&
+              check(fidx_scratch_reserve(scratch, capacity, 2));
+    for (unsigned c = 0; ok && c < BW_COLS; ++c) {
+        paths[c] = bw_path(dir, bw_names[c], ".fidx");
+        ok = paths[c] != NULL;
+    }
+    ok = ok && open_readers(work, paths, readers);
+    uint32_t cases = 0;
+    for (uint32_t q = 0; ok && q < work->query_count; ++q) {
+        const bw_query *query = &work->queries[q];
+        if (query->count < 2) continue;
+        for (uint32_t g = 0; ok && g < work->groups; ++g) {
+            fidx_term terms[BW_COLS];
+            uint32_t counts[BW_COLS] = {0};
+            for (uint32_t t = 0; ok && t < query->count; ++t) {
+                const bw_term *key = &query->terms[t];
+                terms[t] = (fidx_term){readers[key->column], (fidx_predicate)key->predicate,
+                                      key->key, key->size};
+                fidx_rows got;
+                fidx_status status = fidx_lookup_into(terms[t].index, g, work->rows[g],
+                    terms[t].predicate, terms[t].key, terms[t].key_size, scratch, &got);
+                if (status == FIDX_OK) counts[t] = got.count;
+                else if (status != FIDX_UNAVAILABLE) ok = check(status);
+            }
+            for (uint32_t i = 0; ok && i < query->count; ++i) {
+                for (uint32_t j = i + 1; ok && j < query->count; ++j) {
+                    uint32_t small = counts[i] < counts[j] ? counts[i] : counts[j];
+                    uint32_t large = counts[i] > counts[j] ? counts[i] : counts[j];
+                    if (small < 2 || (small < 8 && large < 16 * small)) continue;
+                    fidx_term pair[] = {terms[i], terms[j]};
+                    fidx_rows got;
+                    fidx_status expected = fidx_and_into(g, work->rows[g], pair, 2, scratch, &got);
+                    if (expected != FIDX_OK && expected != FIDX_UNAVAILABLE) {
+                        ok = check(expected);
+                        break;
+                    }
+                    uint32_t count = got.count;
+                    uint64_t checksum = 0;
+                    for (uint32_t k = 0; k < count; ++k)
+                        checksum = checksum * 31 + got.rows[k];
+                    uint64_t start = now(CLOCK_MONOTONIC);
+                    for (unsigned rep = 0; ok && rep < repeats; ++rep)
+                        ok = fidx_and_into(g, work->rows[g], pair, 2, scratch, &got) == expected &&
+                             got.count == count;
+                    uint64_t elapsed = now(CLOCK_MONOTONIC) - start;
+                    ++cases;
+                    printf("{\"case\":%" PRIu32 ",\"small\":%" PRIu32 ",\"large\":%" PRIu32
+                           ",\"ns\":%.3f,\"status\":%d,\"count\":%" PRIu32
+                           ",\"checksum\":\"%016" PRIx64 "\"}\n",
+                           cases, small, large, (double)elapsed / repeats, (int)expected, count,
+                           checksum);
+                }
+            }
+        }
+    }
+    close_readers(readers);
+    for (unsigned c = 0; c < BW_COLS; ++c) free(paths[c]);
+    fidx_scratch_close(scratch);
+    return ok;
+}
+
 static bool build_column(const bw_workload *work, const char *input, const char *out,
                           unsigned column, unsigned version, uint64_t *metrics)
 {
@@ -283,14 +354,16 @@ static bool build(const bw_workload *work, const char *buffers, const char *outp
 int main(int argc, char **argv)
 {
     bool look = (argc == 4 || argc == 5) && !strcmp(argv[1], "lookup");
+    bool merge = (argc == 4 || argc == 5) && !strcmp(argv[1], "merge");
     bool make = argc == 6 && !strcmp(argv[1], "build");
-    if (!look && !make) {
+    if (!look && !merge && !make) {
         fputs("usage: fidx-bench lookup WORKLOAD INDEX_DIR [REPEATS]\n"
+              "       fidx-bench merge WORKLOAD INDEX_DIR [REPEATS]\n"
               "       fidx-bench build WORKLOAD BUFFER_DIR INDEX_DIR VERSION\n", stderr);
         return 2;
     }
     char *end;
-    const char *arg = make ? argv[5] : argc == 5 ? argv[4] : "1";
+    const char *arg = make ? argv[5] : argc == 5 ? argv[4] : merge ? "32" : "1";
     unsigned long value = strtoul(arg, &end, 10);
     if (!*arg || *end || !value || (make ? value < 2 || value > 4 : value > 100)) return 2;
     bw_workload work;
@@ -300,6 +373,7 @@ int main(int argc, char **argv)
     }
     umask(077);
     bool ok = look ? lookup(&work, argv[3], (unsigned)value) :
+              merge ? merge_pairs(&work, argv[3], (unsigned)value) :
                      build(&work, argv[3], argv[4], (unsigned)value);
     bw_free(&work);
     if (!ok) fputs("benchmark failed\n", stderr);

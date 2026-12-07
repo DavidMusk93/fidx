@@ -2,6 +2,15 @@
 
 #include <stdlib.h>
 #include <string.h>
+#if !defined(__FILC__) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <cpuid.h>
+#include <immintrin.h>
+#include <stdatomic.h>
+#define FX_AND_AVX2 1
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#define FX_AND_NEON 1
+#endif
 
 typedef struct {
     uint8_t *raw, *expanded;
@@ -645,6 +654,130 @@ static fidx_status probe_posting(fidx_reader *r, uint32_t group, uint32_t rows,
     return probe_hash(r, group, rows, &prepared, NULL, post);
 }
 
+/* The first element at `at` is below the target. Find a bracket without
+ * touching the far end of a long posting when the next match is close. */
+static uint32_t gallop(const uint32_t *ids, uint32_t at, uint32_t end, uint32_t target)
+{
+    uint32_t lo = at + 1, step = 1;
+    while (step < end - at && ids[at + step] < target) {
+        lo = at + step + 1;
+        step *= 2; /* A row group has at most FIDX_MAX_ROWS entries. */
+    }
+    uint32_t hi = at + (step < end - at ? step : end - at);
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (ids[mid] < target) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+typedef uint32_t (*fx_merge_frame)(uint32_t *, uint32_t, uint32_t, uint32_t *,
+                                   const uint32_t *, uint32_t);
+
+static uint32_t scalar_frame(uint32_t *a, uint32_t na, uint32_t i, uint32_t *kept,
+                             const uint32_t *b, uint32_t nb)
+{
+    for (uint32_t j = 0; i < na && j < nb;) {
+        uint32_t x = a[i], y = b[j];
+        if (x <= y) ++i;
+        if (y <= x) ++j;
+        if (x == y) a[(*kept)++] = x;
+    }
+    return i;
+}
+
+static uint32_t gallop_frame(uint32_t *a, uint32_t na, uint32_t i, uint32_t *kept,
+                             const uint32_t *b, uint32_t nb)
+{
+    for (uint32_t j = 0; i < na && j < nb;) {
+        uint32_t x = a[i], y = b[j];
+        if (x < y) i = gallop(a, i, na, y);
+        else if (y < x) j = gallop(b, j, nb, x);
+        else {
+            ++i;
+            ++j;
+            a[(*kept)++] = x;
+        }
+    }
+    return i;
+}
+
+#if FX_AND_AVX2 || FX_AND_NEON
+#if FX_AND_AVX2
+static bool cpu_avx2(void)
+{
+    unsigned a, b, c, d;
+    const unsigned xsave = bit_AVX | bit_OSXSAVE;
+    if (!__get_cpuid(1, &a, &b, &c, &d) || (c & xsave) != xsave ||
+        !__get_cpuid_count(7, 0, &a, &b, &c, &d) || !(b & bit_AVX2)) return false;
+    /* Both the XMM and YMM state must be enabled by the operating system. */
+    __asm__ volatile("xgetbv" : "=a"(a), "=d"(d) : "c"(0));
+    return (a & 6) == 6;
+}
+
+static bool avx2_available(void)
+{
+    static atomic_uint mode;
+    unsigned selected = atomic_load_explicit(&mode, memory_order_relaxed);
+    if (!selected) {
+        selected = cpu_avx2() ? 2u : 1u;
+        atomic_store_explicit(&mode, selected, memory_order_relaxed);
+    }
+    return selected == 2;
+}
+
+__attribute__((target("avx2")))
+#endif
+static uint32_t vector_frame(uint32_t *a, uint32_t na, uint32_t i, uint32_t *kept,
+                             const uint32_t *b, uint32_t nb)
+{
+#if FX_AND_AVX2
+    const uint32_t lanes = 8;
+#else
+    const uint32_t lanes = 4;
+#endif
+    while (nb >= lanes && i < na) {
+        uint32_t x = a[i];
+        if (x > b[lanes - 1]) {
+            b += lanes;
+            nb -= lanes;
+            continue;
+        }
+        do {
+            if (x >= b[0]) {
+#if FX_AND_AVX2
+                __m256i v = _mm256_loadu_si256((const __m256i_u *)(const void *)b);
+                bool hit = _mm256_movemask_epi8(_mm256_cmpeq_epi32(v, _mm256_set1_epi32((int)x))) != 0;
+#else
+                bool hit = vmaxvq_u32(vceqq_u32(vld1q_u32(b), vdupq_n_u32(x))) != 0;
+#endif
+                if (hit) a[(*kept)++] = x;
+            }
+            ++i;
+            if (i == na) return i;
+            x = a[i];
+        } while (x <= b[lanes - 1]);
+        b += lanes;
+        nb -= lanes;
+    }
+    return scalar_frame(a, na, i, kept, b, nb);
+}
+#endif
+
+static fx_merge_frame frame_merge(uint32_t small, uint32_t large)
+{
+    if (large >= 16 * small) return gallop_frame;
+    if (small >= 8) {
+#if FX_AND_AVX2
+        if (avx2_available()) return vector_frame;
+#elif FX_AND_NEON
+        return vector_frame;
+#endif
+    }
+    return scalar_frame;
+}
+
 /* If filtering, compact the owned candidates in place. Otherwise write exactly
  * post.count rows into the caller's already sized output. */
 static fidx_status walk_v3(fx_posting post, fidx_rows *out, bool filtering)
@@ -657,6 +790,7 @@ static fidx_status walk_v3(fx_posting post, fidx_rows *out, bool filtering)
     }
     uint32_t ref = post.ref, remaining = post.count, base = 0;
     uint32_t rows = post.reader->directory[post.group].rows, candidate = 0, kept = 0;
+    fx_merge_frame merge = filtering ? frame_merge(out->count, post.count) : NULL;
     fx3_page page;
     page.index = UINT32_MAX;
     while (remaining && (!filtering || candidate < out->count)) {
@@ -666,19 +800,14 @@ static fidx_status walk_v3(fx_posting post, fidx_rows *out, bool filtering)
         if (frame.remaining != remaining || frame.base != base ||
             (remaining != post.count && frame.last <= base)) return FIDX_CORRUPT;
         uint32_t n = remaining < FX3_BLOCK ? remaining : FX3_BLOCK;
+        /* The checked header carries the bound and link; the compressed body
+         * cannot contribute when the next candidate lies beyond this frame. */
         if (!filtering || out->rows[candidate] <= frame.last) {
             uint32_t ids[FX3_BLOCK];
             if (!fx3_decode_frame(frame, rows, ids) ||
                 (remaining != post.count && ids[0] <= base)) return FIDX_CORRUPT;
             if (!filtering) memcpy(out->rows + post.count - remaining, ids, n * sizeof(*ids));
-            else for (uint32_t i = 0; i < n && candidate < out->count; ++i) {
-                uint32_t row = ids[i];
-                while (candidate < out->count && out->rows[candidate] < row) ++candidate;
-                if (candidate < out->count && out->rows[candidate] == row) {
-                    out->rows[kept++] = row;
-                    ++candidate;
-                }
-            }
+            else candidate = merge(out->rows, out->count, candidate, &kept, ids, n);
         }
         remaining -= n;
         base = frame.last;
