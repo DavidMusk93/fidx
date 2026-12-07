@@ -159,7 +159,8 @@ AFTER (Compact Page-CRC v3/v4 + Native 25GB+ Harness):
   differ between versions; these timings are not a result-parity check.
   CTest passed all four seeds (1.74 s), and the CRoaring microbenchmark
   passed its comparison (3.313 ns division, 0.911 ns reciprocal).
-- **Stage 1**: Shipped as v4 so existing v3 files stay readable. GCC, Zig
+- **Stage 1 (`c23f8b3b56432bd22d12b191d900e3ccdb4bc86d`)**: Shipped as v4
+  so existing v3 files stay readable. GCC, Zig
   and Fil-C passed all four DST seeds. The packed fixture exercised one
   bit flip per byte in all full and tail filter/directory pages; the dense
   posting fixture exercised every byte of its posting pages. The compact
@@ -173,3 +174,77 @@ AFTER (Compact Page-CRC v3/v4 + Native 25GB+ Harness):
   20,361,728 to 15,406,080 bytes. The original 5 MiB target is below the
   14,411,776-byte directory-plus-posting floor for that fixture under the
   specified layout. The build speed target was also not met.
+- **Stage 2**: Legacy v4 build, one-pass v4 on one core, and one-pass v4
+  with two workers emitted identical 200,389,632-byte sidecars. Wall/CPU
+  times were 22.45/22.26 s, 22.58/22.40 s, and 22.31/23.33 s,
+  respectively. Time summed inside writer calls was 3.87, 3.86, and
+  4.00 s (overlapping in the two-worker case). The single-pass path
+  reads each projected column once per group through the same reader;
+  the per-column control already used projection. The two-worker sample
+  saved 0.26 s of wall time versus single-pass serial while using 0.94 s
+  more CPU. Serial remains the default.
+
+  The pure-C builder fed 11,450,156,696 decoded value, offset, and
+  validity bytes to each layout. It reproduced the prior files byte for
+  byte. Times in writer calls include durable publication, and exclude
+  input reads and Parquet decoding.
+
+  | Layout | C wall / CPU (s) | C throughput (GB/s) | Sidecar bytes |
+  | --- | ---: | ---: | ---: |
+  | v2 | 4.16 / 2.66 | 2.75 | 95,953,957 |
+  | v3 | 6.53 / 3.32 | 1.75 | 251,242,432 |
+  | v4 | 6.09 / 3.13 | 1.88 | 200,389,632 |
+
+  The pure-C lookup comparison used one core, three passes per cache
+  mode, and a fresh set of mapped readers after eviction for each cold
+  query. Warm queries reused readers and scratch. Each sample covers
+  all groups of one file. The 10-hit equality class had six distinct
+  keys across the sources; each other class had eighteen. Latencies are
+  p50 / p95 / p99 in µs; index-open time is excluded.
+
+  | Cache | Case | Samples | v2 | v4 |
+  | --- | --- | ---: | ---: | ---: |
+  | Cold | Miss | 54 | 316827 / 616441 / 1175510 | 6488 / 10151 / 16357 |
+  | Cold | 1-hit | 54 | 316988 / 358850 / 368898 | 13613 / 29313 / 37059 |
+  | Cold | 10-hit | 18 | 317074 / 499007 / 499007 | 23141 / 29552 / 29552 |
+  | Cold | AND 2 | 54 | 395109 / 563563 / 877302 | 18481 / 46222 / 53569 |
+  | Cold | AND 3 | 54 | 499887 / 819566 / 977545 | 28853 / 72576 / 77400 |
+  | Cold | AND 4 | 54 | 940912 / 2181404 / 2218247 | 32848 / 111013 / 140275 |
+  | Warm | Miss | 54 | 0.50 / 4.72 / 6.70 | 5.78 / 10.96 / 23.55 |
+  | Warm | 1-hit | 54 | 10.08 / 24.52 / 25.25 | 20.04 / 57.33 / 68.19 |
+  | Warm | 10-hit | 18 | 15.48 / 128.48 / 128.48 | 31.36 / 186.58 / 186.58 |
+  | Warm | AND 2 | 54 | 22.85 / 328.41 / 420.32 | 33.92 / 683.63 / 756.30 |
+  | Warm | AND 3 | 54 | 27.65 / 577.89 / 732.75 | 55.46 / 1267.76 / 1388.52 |
+  | Warm | AND 4 | 54 | 4407.85 / 55894.39 / 57090.84 | 44.64 / 150.97 / 196.92 |
+
+  Mean bytes per cold query (decimal MB) and heap allocations:
+
+  | Case | Logical MB v2 → v4 | Kernel MB v2 → v4 | Allocations v2 → v4 |
+  | --- | ---: | ---: | ---: |
+  | Miss | 5.135 → 0.042 | 5.132 → 0.108 | 49.0 → 0 |
+  | 1-hit | 5.135 → 0.158 | 5.132 → 0.252 | 49.0 → 0 |
+  | 10-hit | 5.041 → 0.211 | 5.038 → 0.312 | 47.5 → 0 |
+  | AND 2 | 6.140 → 0.217 | 6.144 → 0.297 | 68.3 → 0 |
+  | AND 3 | 7.972 → 0.318 | 7.981 → 0.443 | 86.3 → 0 |
+  | AND 4 | 15.813 → 0.333 | 15.824 → 0.565 | 111.5 → 0 |
+
+  Both layouts used zero `pread` calls on mmap. Warm samples registered
+  zero kernel bytes. Warm v4 logical bytes equaled the cold counts and
+  allocations stayed zero; warm v2 registered logical bytes and
+  allocations only for AND 4 (3.245 MB and 11.48 per query).
+  Cold median gains ranged from 13.7× to 48.8×. The 100× cold target was
+  not met. The v2 cache makes most warm cases faster; v4 was 98.7× faster
+  for warm AND 4 with the default per-column cache budget.
+
+  All 24 production replay queries (equality and prefix) returned the
+  same 12 exact rows and all three `result_digest` values matched their
+  independent full scans, for both v2 and v4, cold and warm. The Python
+  replay checks Parquet values after FIDX; those timings include Parquet
+  decoding. These are single runs in each mode, summed over three files:
+
+  | Layout / cache | Wall / CPU (s) | Parquet pages | Parquet data (GB) | Index logical (MB) | Kernel read (GB) |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | v2 cold | 64.66 / 61.75 | 9,733 | 7.584 | 27.60 | 3.281 |
+  | v2 warm | 61.84 / 60.70 | 9,733 | 7.584 | 27.60 | 0.494 |
+  | v4 cold | 60.10 / 58.38 | 9,322 | 7.291 | 6.85 | 2.962 |
+  | v4 warm | 55.35 / 55.18 | 9,322 | 7.291 | 6.85 | 0.185 |

@@ -15,7 +15,7 @@ import resource
 from shutil import copyfile
 import struct
 import sys
-from time import perf_counter_ns, process_time_ns
+from time import perf_counter_ns, process_time_ns, thread_time_ns
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -148,10 +148,80 @@ def build_fidx(args, api, source, counts, column, pipeline, stack, writers):
             "pipeline": pipeline, "hash": args.hash, "groups": groups}
 
 
+def build_columns_single_pass(args, api, source, counts, pipelines, stack, writers):
+    names = list(pipelines)
+    paths = {name: args.sidecar_dir / f"{name}.fidx" for name in names}
+    columns = {name: {"pipeline": pipelines[name], "hash": args.hash, "groups": [],
+                      "c_ingest_and_write_wall_ns": 0, "c_ingest_and_write_cpu_ns": 0}
+               for name in names}
+    handles = {}
+    with ExitStack() as owned, pq.ParquetFile(args.parquet) as pf:
+        for name in names:
+            handles[name] = api.writer(paths[name], source, name, pipelines[name], args.seed,
+                                       counts, args.hash, args.layout)
+            owned.callback(api.writer_close, handles[name])
+
+        def measure(name, operation, *parameters):
+            wall, cpu = perf_counter_ns(), thread_time_ns()
+            operation(*parameters)
+            columns[name]["c_ingest_and_write_wall_ns"] += perf_counter_ns() - wall
+            columns[name]["c_ingest_and_write_cpu_ns"] += thread_time_ns() - cpu
+
+        def add_column(name, arrays):
+            handle = handles[name]
+            for array in arrays:
+                api.add_array(handle, array)
+
+        def transition(name, operation, action):
+            def call():
+                api.check(operation(handles[name]), action)
+            measure(name, call)
+
+        def encode_column(name, batches):
+            transition(name, api.writer_begin, "begin group")
+            measure(name, add_column, name, (batch[name] for batch in batches))
+            transition(name, api.writer_end, "encode group")
+
+        workers = min(args.workers, len(names))
+        with ExitStack() as jobs:
+            pool = jobs.enter_context(ThreadPoolExecutor(max_workers=workers)) if workers > 1 else None
+            for group, rows in enumerate(counts):
+                if rows < MIN_ROWS:
+                    for name in names:
+                        transition(name, api.writer_skip, "skip short group")
+                    continue
+                batches = pf.iter_batches(row_groups=[group], columns=names, batch_size=65536,
+                                          use_threads=False)
+                if pool:
+                    # At most one row group's Arrow buffers and one job per column.
+                    shared = tuple(batches)
+                    tuple(pool.map(lambda name: encode_column(name, shared), names))
+                    del shared
+                else:
+                    for name in names:
+                        transition(name, api.writer_begin, "begin group")
+                    for batch in batches:
+                        for name in names:
+                            measure(name, api.add_array, handles[name], batch[name])
+                    for name in names:
+                        transition(name, api.writer_end, "encode group")
+                for name in names:
+                    columns[name]["groups"].append(group_stats(api, handles[name], group, rows))
+        if args.pack_block:
+            stack.enter_context(owned.pop_all())
+            writers.extend(handles.values())
+        else:
+            for name in names:
+                transition(name, api.writer_commit, "commit sidecar")
+        for name in names:
+            columns[name]["bytes"] = None if args.pack_block else paths[name].stat().st_size
+    return columns
+
+
 def build(args):
     args.sidecar_dir.mkdir(parents=True, exist_ok=False)
     api = Fidx(args.library)
-    if args.workers > 1 and not api.build_group:
+    if args.build_pass == "legacy" and args.workers > 1 and not api.build_group:
         raise ValueError("this library cannot build groups in parallel")
     if args.pack_block and not api.block_commit:
         raise ValueError("this library cannot publish FIDB")
@@ -166,12 +236,16 @@ def build(args):
         if column not in pipelines or not sep:
             raise ValueError("use --pipeline COLUMN=TRANSFORM for one of the four indexed columns")
         pipelines[column] = transform
-    t = perf_counter_ns()
+    t, cpu = perf_counter_ns(), process_time_ns()
     with ExitStack() as stack:
         writers = []
-        columns = {column: build_fidx(args, api, bytes.fromhex(source), counts, column,
-                                     pipeline, stack, writers)
-                   for column, pipeline in pipelines.items()}
+        if args.build_pass == "single":
+            columns = build_columns_single_pass(args, api, bytes.fromhex(source), counts,
+                                                pipelines, stack, writers)
+        else:
+            columns = {column: build_fidx(args, api, bytes.fromhex(source), counts, column,
+                                         pipeline, stack, writers)
+                       for column, pipeline in pipelines.items()}
         block = None
         if args.pack_block:
             pack_start = perf_counter_ns()
@@ -184,7 +258,7 @@ def build(args):
                 for _ in columns:
                     _, size, name_size = struct.unpack("<QQI", file.read(20))
                     columns[file.read(name_size).decode()]["bytes"] = size
-    elapsed = perf_counter_ns() - t
+    elapsed, cpu_elapsed = perf_counter_ns() - t, process_time_ns() - cpu
     input_bytes = args.parquet.stat().st_size
     bloom = args.sidecar_dir / "domain-uri.bloom"
     if args.reuse_bloom_from:
@@ -207,7 +281,8 @@ def build(args):
         "schema": 1, "parquet_sha256": source, "parquet_stat": before,
         "group_rows": counts, "seed": args.seed, "hash": args.hash, "layout": args.layout,
         "columns": columns, "bloom": bloom_stats, "block": block, "workers": args.workers,
-        "fidx_build_wall_ns": elapsed, "parquet_input_bytes": input_bytes,
+        "fidx_build_wall_ns": elapsed, "fidx_build_cpu_ns": cpu_elapsed,
+        "fidx_build_pass": args.build_pass, "parquet_input_bytes": input_bytes,
         "fidx_build_parquet_gb_s": input_bytes / elapsed,
         "files": {p.name: sha256(p) for p in sorted(args.sidecar_dir.iterdir())},
     }
@@ -594,6 +669,8 @@ def main():
             cmd.add_argument("--seed", type=lambda s: int(s, 0), default=1729)
             cmd.add_argument("--hash", choices=HASHES, default="fnv-mix")
             cmd.add_argument("--layout", choices=("v2", "v3", "v4"), default="v2")
+            cmd.add_argument("--build-pass", choices=("single", "legacy"), default="single",
+                             help="read indexed columns together (default) or scan per column")
             cmd.add_argument("--pipeline", action="append", default=[])
             cmd.add_argument("--bloom-fpr", type=float, default=.01)
             cmd.add_argument("--reuse-bloom-from", type=Path)
