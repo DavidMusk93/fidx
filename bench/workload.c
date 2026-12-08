@@ -5,8 +5,13 @@
 #include <string.h>
 #include <unistd.h>
 
-const char *const bw_names[BW_COLS] = {"domain", "url_uri", "url_path", "client_real_ip"};
-const char *const bw_pipes[BW_COLS] = {"h(r)", "h(sub(r,0,19))", "h(sub(r,0,19))", "h(sub(r,-8,8))"};
+const char *const bw_names[BW_COLS] = {
+    "domain", "url_uri", "url_path", "client_real_ip", "log_id", "device_id"
+};
+const char *const bw_pipes[BW_COLS] = {
+    "h(r)", "h(sub(r,0,19))", "h(sub(r,0,19))", "h(sub(r,-8,8))",
+    "h(sub(r,-8,8))", "h(sub(r,-8,8))"
+};
 
 int bw_read(FILE *file, void *data, size_t size)
 {
@@ -37,10 +42,16 @@ int bw_load(const char *path, bw_workload *work)
     FILE *file = fopen(path, "rb");
     if (!file) return 0;
     char magic[4];
-    int ok = bw_read(file, magic, sizeof(magic)) && !memcmp(magic, "FBW1", 4) &&
+    int ok = bw_read(file, magic, sizeof(magic)) &&
+             (!memcmp(magic, "FBW1", 4) || !memcmp(magic, "FBW2", 4)) &&
              bw_read(file, work->source, sizeof(work->source)) &&
              bw_u32(file, &work->groups) && work->groups && work->groups <= FIDX_MAX_GROUPS &&
              bw_u32(file, &work->query_count) && work->query_count <= BW_MAX_QUERIES;
+    if (ok) {
+        work->columns = 4;
+        if (!memcmp(magic, "FBW2", 4))
+            ok = bw_u32(file, &work->columns) && work->columns == BW_COLS;
+    }
     if (ok) {
         work->rows = calloc(work->groups, sizeof(*work->rows));
         work->queries = calloc(work->query_count ? work->query_count : 1, sizeof(*work->queries));
@@ -51,11 +62,11 @@ int bw_load(const char *path, bw_workload *work)
     for (uint32_t q = 0; ok && q < work->query_count; ++q) {
         bw_query *query = &work->queries[q];
         ok = bw_u32(file, &query->hits) && bw_u32(file, &query->count) &&
-             query->count && query->count <= BW_COLS;
+             query->count && query->count <= work->columns;
         unsigned seen = 0;
         for (uint32_t t = 0; ok && t < query->count; ++t) {
             bw_term *term = &query->terms[t];
-            ok = bw_u32(file, &term->column) && term->column < BW_COLS &&
+            ok = bw_u32(file, &term->column) && term->column < work->columns &&
                  !(seen & (1u << term->column)) && bw_u32(file, &term->predicate) &&
                  (term->predicate == FIDX_EQ || term->predicate == FIDX_PREFIX) &&
                  bw_u32(file, &term->size) && term->size <= BW_MAX_KEY;

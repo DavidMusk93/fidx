@@ -4,7 +4,7 @@
 #include "fidx.h"
 #include <stdio.h>
 
-enum { BW_COLS = 4, BW_MAX_QUERIES = 4096, BW_MAX_KEY = 1 << 20 };
+enum { BW_COLS = 6, BW_MAX_QUERIES = 4096, BW_MAX_KEY = 1 << 20 };
 
 typedef struct {
     uint32_t column, predicate, size;
@@ -18,7 +18,7 @@ typedef struct {
 
 typedef struct {
     uint8_t source[FIDX_SOURCE_BYTES];
-    uint32_t groups, query_count;
+    uint32_t groups, query_count, columns;
     uint32_t *rows;
     bw_query *queries;
 } bw_workload;

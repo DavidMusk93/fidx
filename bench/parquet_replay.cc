@@ -220,8 +220,9 @@ bool matches(std::string_view value, const bw_term &term) {
 
 struct Metrics {
   uint64_t bytes = 0, ranges = 0, data_pages = 0, dictionary_reads = 0;
-  uint64_t dictionary_rejects = 0, sidecar_bytes = 0, index_groups = 0,
-           fallback_groups = 0, candidates = 0;
+  uint64_t dictionary_rejects = 0, index_groups = 0, fallback_groups = 0,
+           candidates = 0;
+  uint64_t empty_selections = 0, decoded_rows = 0;
   double reader_open_s = 0, lookup_s = 0, map_decode_s = 0, parquet_s = 0;
 };
 
@@ -343,24 +344,26 @@ private:
 
 using ColumnSet = std::array<bool, BW_COLS>;
 using Chunks = std::vector<std::array<Chunk, BW_COLS>>;
-using Block = std::unique_ptr<fidx_block, decltype(&fidx_block_close)>;
+using Block = std::unique_ptr<fidx_file, decltype(&fidx_close)>;
 
 constexpr size_t kMapHeader = 16;
 constexpr size_t kMapEntry = 32;
 constexpr size_t kPageEntry = 24;
 
-size_t directoryEnd(uint32_t groups) {
-  return kMapHeader + kMapEntry * size_t{groups} * BW_COLS;
+size_t directoryEnd(uint32_t groups, uint32_t columns) {
+  return kMapHeader + kMapEntry * size_t{groups} * columns;
 }
 
-size_t entryOffset(uint32_t group, unsigned column) {
-  return kMapHeader + (size_t{group} * BW_COLS + column) * kMapEntry;
+size_t entryOffset(uint32_t group, unsigned column, uint32_t columns) {
+  return kMapHeader + (size_t{group} * columns + column) * kMapEntry;
 }
 
 void appendChunk(std::vector<uint8_t> &map, uint32_t group, unsigned col,
                  const Chunk &chunk) {
   const size_t kOffset = map.size();
-  auto *entry = map.data() + entryOffset(group, col);
+  auto *entry = map.data() +
+                entryOffset(group, col,
+                            static_cast<uint32_t>(fromLe(map.data() + 12, 4)));
   const int64_t kEnd = chunk.data.empty() ? chunk.range.start
                                           : chunk.data.back().range.start +
                                                 chunk.data.back().range.size;
@@ -394,24 +397,31 @@ void appendChunk(std::vector<uint8_t> &map, uint32_t group, unsigned col,
 
 class PageMap {
 public:
-  PageMap(const fidx_block *block, uint32_t groups)
-      : first_page_(directoryEnd(groups)) {
-    check(fidx_block_page_map(block, &data_, &size_));
-    require(size_ >= first_page_ && !std::memcmp(data_, "PMAP", 4) &&
-                fromLe(data_ + 4, 4) == 1 && fromLe(data_ + 8, 4) == groups &&
-                fromLe(data_ + 12, 4) == BW_COLS,
+  PageMap(const fidx_file *block, uint32_t groups, uint32_t columns)
+      : first_page_(directoryEnd(groups, columns)), columns_(columns) {
+    require(fidx_page_map_copy(block, nullptr, 0, &size_) == FIDX_NOMEM &&
+                size_ >= first_page_,
+            "missing Parquet page map");
+    bytes_.reset(new uint8_t[size_]);
+    check(fidx_page_map_copy(block, bytes_.get(), size_, &size_));
+    const auto *data = bytes_.get();
+    require(size_ >= first_page_ && !std::memcmp(data, "PMAP", 4) &&
+                fromLe(data + 4, 4) == 1 && fromLe(data + 8, 4) == groups &&
+                fromLe(data + 12, 4) == columns_,
             "invalid Parquet page map directory");
   }
 
   size_t size() const { return size_; }
 
   bool dictionaryOnly(uint32_t group, unsigned col) const {
-    return fromLe(data_ + entryOffset(group, col) + 28, 4) == 1;
+    return fromLe(bytes_.get() + entryOffset(group, col, columns_) + 28, 4) ==
+           1;
   }
 
   Chunk load(uint32_t group, unsigned col, const Chunk &metadata) const {
     Chunk chunk = metadata;
-    const auto *entry = data_ + entryOffset(group, col);
+    const auto *data = bytes_.get();
+    const auto *entry = data + entryOffset(group, col, columns_);
     uint64_t dictionary = fromLe(entry, 8), dict_size = fromLe(entry + 8, 4);
     uint64_t count = fromLe(entry + 12, 4), offset = fromLe(entry + 16, 8);
     uint64_t flags = fromLe(entry + 28, 4);
@@ -431,7 +441,7 @@ public:
     uint32_t row = 0;
     bool dictionary_only = dict_size != 0;
     for (uint64_t i = 0; i < count; ++i) {
-      const auto *p = data_ + offset + i * kPageEntry;
+      const auto *p = data + offset + i * kPageEntry;
       uint64_t bytes = fromLe(p + 8, 4), rows = fromLe(p + 16, 4);
       uint64_t encoding = fromLe(p + 20, 4);
       require(fromLe(p, 8) == next && bytes && bytes <= kEnd - next &&
@@ -457,9 +467,10 @@ public:
   }
 
 private:
-  const uint8_t *data_ = nullptr;
+  std::unique_ptr<uint8_t[]> bytes_;
   size_t size_ = 0;
   size_t first_page_;
+  uint32_t columns_;
 };
 
 Chunks chunksFor(const parquet::FileMetaData &meta, int64_t file_size,
@@ -682,6 +693,7 @@ void refine(File &file, const Chunk &chunk, std::vector<Probe> &probes,
     selected_rows += page.end - page.first;
   }
   if (!pages.empty()) {
+    io.decoded_rows += selected_rows;
     std::vector<Range> ranges;
     if (dictionary) {
       require(chunk.dictionary.size > 0, "missing dictionary page");
@@ -737,60 +749,60 @@ struct Workload : bw_workload {
 };
 
 using Reader = std::unique_ptr<fidx_reader, decltype(&fidx_reader_close)>;
-using Writer = std::unique_ptr<fidx_writer, decltype(&fidx_writer_close)>;
+using Writer =
+    std::unique_ptr<fidx_col_writer, decltype(&fidx_col_writer_close)>;
 
 size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
                     const Bytes &source, const char *path, Metrics &io) {
   std::vector<Writer> writers;
-  fidx_writer *columns[BW_COLS];
-  for (unsigned col = 0; col < BW_COLS; ++col) {
-    check(fidx_writer_open_hash(&columns[col], path, source.data(),
-                                bw_names[col], bw_pipes[col], FIDX_HASH_XXH64,
-                                1729, work.groups, work.rows));
-    writers.emplace_back(columns[col], fidx_writer_close);
-    check(fidx_writer_use_v6(columns[col]));
+  fidx_col_writer *columns[BW_COLS];
+  for (unsigned col = 0; col < work.columns; ++col) {
+    check(fidx_col_writer_open(&columns[col], bw_names[col], bw_pipes[col],
+                               1729, work.groups, work.rows));
+    writers.emplace_back(columns[col], fidx_col_writer_close);
   }
-  std::vector<uint8_t> map(directoryEnd(work.groups));
+  std::vector<uint8_t> map(directoryEnd(work.groups, work.columns));
   std::memcpy(map.data(), "PMAP", 4);
   toLe(map.data() + 4, 1, 4);
   toLe(map.data() + 8, work.groups, 4);
-  toLe(map.data() + 12, BW_COLS, 4);
+  toLe(map.data() + 12, work.columns, 4);
   for (uint32_t g = 0; g < work.groups; ++g) {
-    for (unsigned col = 0; col < BW_COLS; ++col) {
+    for (unsigned col = 0; col < work.columns; ++col) {
       auto &chunk = chunks[g][col];
       auto *writer = columns[col];
       bool skip = chunk.rows < FIDX_MIN_ROWS;
-      check(skip ? fidx_writer_skip(writer) : fidx_writer_begin(writer));
+      check(skip ? fidx_col_writer_skip(writer)
+                 : fidx_col_writer_begin(writer));
       if (chunk.rows) {
         auto buf = read(file, chunk.range, io);
         visitColumn(
             std::make_unique<RecordingReader>(buf, chunk), chunk, chunk.rows,
             [&](uint32_t, std::string_view value) {
               if (!skip)
-                check(fidx_writer_add(writer, value.data(), value.size()));
+                check(fidx_col_writer_add(writer, value.data(), value.size()));
             });
       }
       if (!skip)
-        check(fidx_writer_end(writer));
+        check(fidx_col_writer_end(writer));
       appendChunk(map, g, col, chunk);
       io.data_pages += chunk.data.size();
       chunk.data.clear();
     }
   }
-  check(fidx_block_commit_with_page_map(path, columns, BW_COLS, map.data(),
-                                        map.size()));
+  check(fidx_publish(path, source.data(), columns, work.columns, map.data(),
+                     map.size()));
   return map.size();
 }
 
 Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
-             const ColumnSet &used, const fidx_block *block, const PageMap &map,
+             const ColumnSet &used, const fidx_file *block, const PageMap &map,
              Metrics &io) {
   auto reader_start = Clock::now();
   std::vector<Reader> readers;
   for (unsigned col = 0; col < BW_COLS; ++col) {
     fidx_reader *raw = nullptr;
     if (used[col])
-      check(fidx_block_column(block, bw_names[col], &raw));
+      check(fidx_column(block, bw_names[col], &raw));
     readers.emplace_back(raw, fidx_reader_close);
   }
   io.reader_open_s = seconds(reader_start);
@@ -798,8 +810,14 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
   check(fidx_scratch_open(&raw));
   std::unique_ptr<fidx_scratch, decltype(&fidx_scratch_close)> scratch(
       raw, fidx_scratch_close);
-  check(fidx_scratch_reserve(
-      raw, *std::max_element(work.rows, work.rows + work.groups), BW_COLS));
+  const uint32_t capacity =
+      *std::max_element(work.rows, work.rows + work.groups);
+  const bool kHasAnd =
+      std::any_of(work.queries, work.queries + work.query_count,
+                  [](const bw_query &query) { return query.count > 1; });
+  if (kHasAnd)
+    check(fidx_scratch_reserve(raw, capacity, BW_COLS));
+  std::unique_ptr<uint32_t[]> result(new uint32_t[capacity]);
   Hits hits(work.query_count);
   for (uint32_t g = 0; g < work.groups; ++g) {
     std::vector<Selection> candidates(work.query_count);
@@ -812,23 +830,24 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
                     static_cast<fidx_predicate>(term.predicate), term.key,
                     term.size};
       }
-      fidx_rows result;
+      uint32_t count = 0;
       auto probe_start = Clock::now();
       auto status = query.count == 1
                         ? fidx_lookup_into(terms[0].index, g, work.rows[g],
                                            terms[0].predicate, terms[0].key,
-                                           terms[0].key_size, raw, &result)
+                                           terms[0].key_size, raw, result.get(),
+                                           capacity, &count)
                         : fidx_and_into(g, work.rows[g], terms, query.count,
-                                        raw, &result);
+                                        raw, result.get(), capacity, &count);
       io.lookup_s += seconds(probe_start);
       if (status == FIDX_OK) {
         ++io.index_groups;
-        io.candidates += result.count;
-        if (result.count)
-          candidates[q].rows.assign(result.rows, result.rows + result.count);
+        io.candidates += count;
+        io.empty_selections += count == 0;
+        if (count)
+          candidates[q].rows.assign(result.get(), result.get() + count);
       } else {
-        require(status == FIDX_UNAVAILABLE || status == FIDX_CORRUPT,
-                fidx_status_string(status));
+        require(status == FIDX_UNAVAILABLE, fidx_status_string(status));
         ++io.fallback_groups;
         candidates[q].all = work.rows[g] != 0;
       }
@@ -865,9 +884,6 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
       for (auto row : candidates[q].rows)
         hits[q].emplace_back(g, row);
   }
-  for (const auto &r : readers)
-    if (r)
-      io.sidecar_bytes += fidx_reader_io_stats(r.get()).bytes_read;
   return hits;
 }
 
@@ -895,6 +911,7 @@ Hits fullScan(File &file, const Chunks &chunks, const bw_workload &work,
     for (unsigned col = 0; col < BW_COLS; ++col) {
       if (exact[col].empty() && prefixes[col].empty())
         continue;
+      io.decoded_rows += chunks[g][col].rows;
       auto &chunk = chunks[g][col];
       if (!chunk.rows)
         continue;
@@ -970,8 +987,8 @@ int main(int argc, char **argv) try {
     int64_t size = unwrap(file->GetSize());
     auto footer = readFooter(*file, size);
     auto source = footer.identity(size);
-    ColumnSet all;
-    all.fill(true);
+    ColumnSet all{};
+    std::fill_n(all.begin(), work.columns, true);
     auto metadata = footer.metadata();
     auto chunks = chunksFor(*metadata, footer.start, work, all);
     Metrics io;
@@ -986,6 +1003,7 @@ int main(int argc, char **argv) try {
               << ",\"footer_bytes\":" << footer.bytes
               << ",\"parquet_bytes\":" << io.bytes
               << ",\"ranges\":" << io.ranges << ",\"groups\":" << work.groups
+              << ",\"columns\":" << work.columns
               << ",\"map_bytes\":" << map_bytes
               << ",\"data_pages\":" << io.data_pages
               << ",\"sidecar_file_bytes\":" << sidecar_stat.st_size << "}\n";
@@ -1038,12 +1056,12 @@ int main(int argc, char **argv) try {
       Hits hits;
       if (use_index) {
         auto open_start = Clock::now();
-        fidx_block *raw = nullptr;
-        check(fidx_block_open(&raw, sidecar_path, source.data()));
-        Block block(raw, fidx_block_close);
+        fidx_file *raw = nullptr;
+        check(fidx_open(&raw, sidecar_path, source.data(), FIDX_OPEN_FAST));
+        Block block(raw, fidx_close);
         open_s = seconds(open_start);
         auto map_start = Clock::now();
-        PageMap map(block.get(), replay.groups);
+        PageMap map(block.get(), replay.groups, replay.columns);
         map_s = seconds(map_start);
         map_bytes = map.size();
         hits = indexed(*file, chunks, replay, used, block.get(), map, io);
@@ -1078,10 +1096,12 @@ int main(int argc, char **argv) try {
                 << ",\"data_pages\":" << io.data_pages
                 << ",\"dictionary_reads\":" << io.dictionary_reads
                 << ",\"dictionary_rejects\":" << io.dictionary_rejects
-                << ",\"sidecar_bytes\":" << io.sidecar_bytes
+                << ",\"sidecar_bytes\":null"
                 << ",\"indexed_groups\":" << io.index_groups
                 << ",\"fallback_groups\":" << io.fallback_groups
                 << ",\"candidates\":" << io.candidates
+                << ",\"empty_selections\":" << io.empty_selections
+                << ",\"decoded_rows\":" << io.decoded_rows
                 << ",\"matches\":" << matches_count << ",\"result_digest\":\""
                 << actual << "\"}\n"
                 << std::flush;

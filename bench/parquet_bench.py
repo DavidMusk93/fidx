@@ -48,8 +48,8 @@ def snapshot(path):
     return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
 
 
-def checked_fields(pf):
-    for name in PIPELINES:
+def checked_fields(pf, names=PIPELINES):
+    for name in names:
         indices = pf.schema_arrow.get_all_field_indices(name)
         if len(indices) != 1 or pf.schema_arrow.field(indices[0]).type not in (
             pa.string(), pa.binary(), pa.large_string(), pa.large_binary(),

@@ -1,119 +1,139 @@
-# Parquet benchmarks
+# Parquet replay benchmarks
 
-Build `libfidx` and `fidx-bench` separately: the latter uses a static Linux
-build so the linker can count allocations and `pread` calls from the C
-library. PyArrow is needed only for Parquet input preparation and the
-Python replay.
-
-```sh
-cmake -S . -B build-native -DCMAKE_BUILD_TYPE=Release -DFIDX_BENCH=ON
-cmake --build build-native
-python bench/prepare_workload.py data.parquet input
-mkdir -p index-v2 index-v4
-build-native/fidx-bench build input/workload.bin input index-v2 2
-build-native/fidx-bench build input/workload.bin input index-v4 4
-build-native/fidx-bench lookup input/workload.bin index-v2 3 > lookup-v2.jsonl
-build-native/fidx-bench lookup input/workload.bin index-v4 3 > lookup-v4.jsonl
-python bench/summarize_lookup.py lookup-v2.jsonl
-python bench/summarize_lookup.py lookup-v4.jsonl
-```
-
-Repeat for each source and pass the JSONL files for one layout to the
-summarizer to pool latency samples. The input directory contains real
-keys, row IDs and decoded column buffers; keep it local. Use
-`--no-buffers` if all sidecars already exist. Input preparation samples
-keys and then scans all rows to label their exact hit counts. If a source
-has no qualifying 1-hit or 10-hit key in the sample, that class has fewer
-cases. The workload also contains 2-, 3- and 4-column conjunctions where
-the data supplies matches.
-
-Lookup timings cover an entire source's row groups for one query. Cold
-samples advise `POSIX_FADV_DONTNEED` and reopen the readers for each query.
-Advice is best effort; use the kernel byte counter to confirm physical
-reads. Warm samples reuse readers and scratch after a warm-up pass. Reader
-open and eviction time are outside each latency sample. `logical_bytes`
-counts FIDX reads, including CRC validation on mappings; `kernel_bytes`
-is the delta of Linux `/proc/self/io` storage bytes. The summarizer reports
-nearest-rank latency percentiles and mean counters per query. An index hit
-is a candidate: correctness requires rechecking predicates in Parquet.
-
-`fidx-bench merge input/workload.bin index-v4 96` times warm pairs of
-nonempty postings within the workload's conjunctions, after using untimed
-lookups to choose pairs. Each result includes both posting counts, the
-mean time per call, and a candidate checksum for A/B comparison.
-
-C build throughput uses the bytes of value, offset and validity buffers
-fed to the API, divided by time in writer open, ingest, encoding and
-publication calls. Buffer export, file reads of exported buffers and
-Parquet decompression are outside the timed calls. `fidx-bench build`
-uses XXH64 and seed 1729, taking the four pipelines from
-`parquet_bench.py`.
-
-The Python `parquet_bench.py build` command defaults to
-`--build-pass single`: Arrow reads all indexed columns in one row group
-stream. Set `--build-pass legacy` for the per-column control. Use
-`--workers 2 --layout v4` to test bounded column workers. Report both
-wall time and CPU time when comparing worker counts. Bloom preparation
-and source hashing use separate scans and are excluded from FIDX build
-timings; reuse a verified Bloom artifact with `--reuse-bloom-from` when
-comparing FIDX build modes.
-
-The optional native replay compares indexed late materialization with a
-batched native full scan of the same predicates. It requires Arrow/Parquet
-20 or later and OpenSSL. These dependencies are only linked to the benchmark.
+The supported native replay compares FIDX row selection and Parquet rechecking
+with a native full scan of the same predicates. Build requires Arrow/Parquet
+20 or later and OpenSSL; these dependencies are linked only to the benchmark.
+PyArrow is needed for workload preparation and integration tests.
 
 ```sh
-cmake -S . -B build-replay -DCMAKE_BUILD_TYPE=Release -DFIDX_PARQUET_REPLAY=ON
-cmake --build build-replay --target fidx-parquet-replay
-mkdir -p /path/to/index-cache
-build-replay/fidx-parquet-replay build data.parquet input --sidecar /path/to/index-cache/data.fidx
-build-replay/fidx-parquet-replay both data.parquet input --sidecar /path/to/index-cache/data.fidx
+mkdir -p /tmp/fidx/replay
+cmake -S . -B /tmp/fidx/replay/build -DCMAKE_BUILD_TYPE=Release -DFIDX_PARQUET_REPLAY=ON
+cmake --build /tmp/fidx/replay/build
+ctest --test-dir /tmp/fidx/replay/build --output-on-failure
+python bench/prepare_workload.py data.parquet /tmp/fidx/replay/input --with-ids --no-buffers
+/tmp/fidx/replay/build/fidx-parquet-replay build data.parquet /tmp/fidx/replay/input \
+  --sidecar /tmp/fidx/replay/data.fidx
+/tmp/fidx/replay/build/fidx-parquet-replay both data.parquet /tmp/fidx/replay/input \
+  --sidecar /tmp/fidx/replay/data.fidx
 ```
 
 For an SDK without CMake packages, set `-DFIDX_ARROW_SDK` to the directory
 containing `include/` and the `libarrow` and `libparquet` shared libraries
 (in that directory or its `lib/` subdirectory, with unversioned link names).
-Use `scan` or `indexed` in place of `both` to run just one arm. Run the
-binary separately for each source. The indexed arm matches the sidecar to
-the size and SHA-256 of the Parquet footer identity. Both arms require
-exact ordered rows and `result_digest` to match `oracle.rows`.
-The full scan reads every referenced column once per batch and shares
-predicate dispatch across queries. The indexed arm verifies every
-candidate against the original values, evaluates dictionary-only columns
-first, and reads adjacent surviving compressed pages in one range. A row
-group shares the read and decoding of selected data pages across queries.
+Replay supports flat, nullable or required `BYTE_ARRAY` columns.
 
-Build records each compressed page range during the same pass that
-decodes values for the index. It writes one standalone `.fidx` with the
-binary page map and verifies its checksum once. Replay borrows the map from
-the sidecar mapping and reads no Parquet data pages during setup, including
-for sources without Parquet offset indexes. It supports flat, nullable
-or required `BYTE_ARRAY` columns.
+## Workloads and exact results
 
-Replay time includes fresh file opens, footer read and metadata decoding,
-sidecar open and map access, lookup, and Parquet rechecking. `footer_bytes`
-and `footer_ranges` report EOF metadata reads; `parquet_bytes` and `ranges`
-report compressed data requests. `kernel_bytes` measures storage I/O
-via Linux `/proc/self/io` where available. Cold batches advise eviction
-before timing; warm batches reopen the same files with the OS cache left
-intact.
+Without `--with-ids`, preparation retains the four-column `FBW1` workload.
+The six-column `FBW2` workload adds an explicit column count. It uses:
 
-To measure one query, add its zero-based workload ordinal:
+| Column | Pipeline |
+| --- | --- |
+| `domain` | `h(r)` |
+| `url_uri`, `url_path` | `h(sub(r,0,19))` |
+| `client_real_ip`, `log_id`, `device_id` | `h(sub(r,-8,8))` |
+
+The ID pipelines hash the last eight **bytes**. Short inputs use the
+pipeline's clamped substring semantics. Null and empty inputs remain distinct.
+Every equality predicate is rechecked against its complete original value;
+equal suffixes and hash collisions produce candidates rather than exact hits.
+
+Preparation samples keys deterministically, then scans all source rows to
+establish independent exact hit counts and ordered `(query, group, row)`
+positions. With `--with-ids`, every query is a single full-value equality
+predicate on `log_id` or `device_id`; there are no conjunction cases.
+Point-query cases request absent, one-hit, and ten-hit keys. ID cases also
+include absent full values sharing the last
+eight bytes with present values. Classes can be underfilled when the sample
+has fewer qualifying keys; `cases.json` records the actual cases and counts.
+
+The input directory contains real keys and row IDs; keep it private.
+`cases.json` contains categories, counts, pipelines and digests without query
+values. `--no-buffers` avoids exporting decoded Arrow buffers that native
+replay does not need. The legacy Python and C microbenchmark sources use older
+FIDX APIs and are separate from this supported replay path.
+
+Both replay arms require exact ordered rows and `result_digest` to match
+`oracle.rows`. A source-bound standalone `.fidx` contains all column indexes
+and a compressed-page map recorded during the build's decode pass. Replay
+uses the current column-writer, file, copied-page-map and caller-owned row
+APIs. Sidecar identity uses the Parquet file size and SHA-256 of its footer.
+The private workload separately records the full source-file SHA-256.
+
+## Selection and decoding
+
+The indexed arm obtains row candidates and intersects conjunctions through
+`fidx_and_into` before reading Parquet. Empty selections avoid data-page reads.
+Unavailable indexes or declined pushdown fall back to exact Parquet filtering;
+corrupt sidecar opens fail. Dictionary-only columns are evaluated first.
+Surviving row selections choose compressed pages, adjacent ranges are merged,
+and original values refine each query's selection.
+
+Selected pages are decoded in full. This measures row selection driving page
+pruning and predicate rechecking; it does not measure a decoder that reads only
+individual selected rows inside each page. `candidates` counts rows returned
+by successful index selections before rechecks. `decoded_rows` counts decoded
+row positions across columns, including null positions, rather than distinct
+result rows. `empty_selections` counts successful empty query/group selections;
+`fallback_groups` counts query/group fallback decisions.
+
+The batch full scan reads every referenced column once and shares predicate
+dispatch across queries. Batch indexed replay shares each row group's selected
+pages across queries. Page unions can therefore make a batch much less
+selective than one isolated query.
+
+## Repeated batch and isolated trials
 
 ```sh
-build-replay/fidx-parquet-replay both data.parquet input \
-  --sidecar /path/to/index-cache/data.fidx --query 6
+python bench/run_real_bench.py \
+  --replay /tmp/fidx/replay/build/fidx-parquet-replay \
+  --dataset data.parquet /tmp/fidx/replay/input \
+  --output /tmp/fidx/replay/results --cpu 0 --trials 3
 ```
 
-This scans or probes only that query, independently for each arm and cache
-mode. The digest uses its original workload ordinal. The timer starts before
-opening Parquet and stops after the last value has been checked; loading the
-workload and oracle, eviction advice, and digest verification are outside
-the timer. The JSON lines report footer, metadata, reader open, page-map
-access and decoding, lookup, and Parquet times separately.
+Repeat `--dataset PARQUET WORKLOAD_DIR` to include more sources. The output
+directory must not already exist. The runner builds one sidecar per source,
+pins processes to the selected CPU, reverses source order on alternate trials,
+and runs the full batch plus one representative per predicate combination and
+hit/miss category. It checks every arm's count and digest against the oracle,
+preserves JSONL, stderr and process receipts, and writes `results.json` with
+paired-trial speedups and medians. Source-file hashes must agree with both the
+workload header and manifest; source stat identity is rechecked through the
+trials. Build compiler configuration and flags, source identity, CPU topology,
+affinity, NUMA policy and governor are included in provenance where available.
+Missing metadata is recorded explicitly. Each child has a one-hour deadline.
+`--batch-only` omits isolated trials.
+Representatives are chosen by workload order; their timings are not latency
+percentiles across all queries.
 
-Use the same queries for each storage placement. Put a byte-identical copy
-of `.fidx` on the SSD and run `indexed` against that path; the scan control
-only needs to run once per trial. If testing with tmpfs, report it as a
-memory-resident index rather than as SSD performance. Use `kernel_bytes`
-to check that cold samples caused storage reads.
+To measure any particular zero-based workload ordinal directly:
+
+```sh
+/tmp/fidx/replay/build/fidx-parquet-replay both data.parquet /tmp/fidx/replay/input \
+  --sidecar /tmp/fidx/replay/data.fidx --query 6
+```
+
+Use `scan` or `indexed` instead of `both` to run one arm. The digest retains
+the query's original workload ordinal. Replay time includes fresh file opens,
+footer read and metadata decoding, sidecar open, page-map copying, lookup and
+Parquet rechecking. Workload/oracle loading, eviction advice and final digest
+verification are outside the timer.
+
+`footer_bytes` and `footer_ranges` report EOF metadata requests;
+`parquet_bytes` and `ranges` report compressed data requests. `kernel_bytes`
+is the delta of Linux `/proc/self/io` storage bytes when available. Cold runs
+advise `POSIX_FADV_DONTNEED`; advice is best effort. Warm runs reopen the same
+files without eviction. The fixed scan-before-index arm order and shared host
+must be considered when interpreting timings. Do not label tmpfs as SSD.
+
+Run the preparation and native integration checks with:
+
+```sh
+cd bench
+FIDX_REPLAY=/tmp/fidx/replay/build/fidx-parquet-replay \
+  python -m unittest test_prepare_workload test_parquet_replay test_run_real_bench -v
+```
+
+Integration exercises four/six-column workloads, nullable dictionary/plain
+pages, short/empty IDs, shared-tail misses, prefix and small-group fallback,
+malformed inputs, isolated digests, and actual runner subprocesses.
