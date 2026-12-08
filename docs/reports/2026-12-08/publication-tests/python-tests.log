@@ -1,0 +1,13 @@
+test_four_column_workloads_remain_compatible (test_prepare_workload.PrepareWorkloadTest.test_four_column_workloads_remain_compatible) ... ok
+test_id_mode_rejects_missing_id_columns (test_prepare_workload.PrepareWorkloadTest.test_id_mode_rejects_missing_id_columns) ... ok
+test_six_columns_and_suffix_alias_misses_keep_full_key_equality (test_prepare_workload.PrepareWorkloadTest.test_six_columns_and_suffix_alias_misses_keep_full_key_equality) ... ok
+test_legacy_and_six_columns_with_nullable_dictionary_and_plain_pages (test_parquet_replay.ParquetReplayTest.test_legacy_and_six_columns_with_nullable_dictionary_and_plain_pages) ... ok
+test_runner_checks_real_subprocess_records (test_parquet_replay.ParquetReplayTest.test_runner_checks_real_subprocess_records) ... ok
+test_oracle_identity_order_and_counts_fail_closed (test_run_real_bench.RunRealBenchTest.test_oracle_identity_order_and_counts_fail_closed) ... ok
+test_replay_requires_four_correct_arms_and_original_ordinal (test_run_real_bench.RunRealBenchTest.test_replay_requires_four_correct_arms_and_original_ordinal) ... ok
+test_statistics_pair_trials_before_computing_speedup (test_run_real_bench.RunRealBenchTest.test_statistics_pair_trials_before_computing_speedup) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 1.553s
+
+OK

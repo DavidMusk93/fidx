@@ -1,0 +1,38 @@
+{
+  "schema": "fidx-report-publication-validation/v1",
+  "date": "2026-12-08",
+  "source_revision": "a18ba4a38746e454f316d98c96a6ebc74d3dca00",
+  "source_checkout": "separate local FIDX clone; no Flowkit harness imports",
+  "native_ctest": {
+    "passed": 5,
+    "failed": 0,
+    "log": "publication-tests/ctest.log"
+  },
+  "python_unittest": {
+    "passed": 8,
+    "failed": 0,
+    "log": "publication-tests/python-tests.log"
+  },
+  "smoke": {
+    "rows": 4096,
+    "row_groups": 2,
+    "queries": 50,
+    "trials": 1,
+    "cpu": 8,
+    "only_id_equality": true,
+    "tail_scan_index_exact_records": 36,
+    "controlled_exact_records": 54,
+    "synthetic_exact_records": 192,
+    "purpose": "reproduction correctness, not real-corpus performance",
+    "script_archive_member": "experiment/compare.py",
+    "unmodified_script_sha256": "3bd476a12c7b7a72f84fed74234a516d9f7652aadde224d0b107af2cdbe8efa0",
+    "baseline_replay_sha256": "8ff2bb9222a1d7d620979c03a93792ca902a63ae7d35b2157ef3f62d972ce692",
+    "full_replay_sha256": "081a17ad4e9c59f751b4022c0681fbb847ba04989ff62be9202bfafbdc74b8bb"
+  },
+  "log_sha256": {
+    "publication-tests/ctest.log": "566eff77a5d94977de1e8fc13f3280db35204b650585bead71515339d3e46ce0",
+    "publication-tests/python-tests.log": "bc15aee8fa30da88ac40987612c1038a28da6cda15311a25cf0b7ce95d519552"
+  },
+  "production_changed_lines": 0,
+  "actual_tide_bfi_measured": false
+}

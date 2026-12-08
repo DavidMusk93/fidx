@@ -50,6 +50,9 @@ node tools/explorer/test_parser.mjs
 
 ## Benchmarks & Feedback
 
+- Real-data ID point reports, full-ID versus tail-eight comparison, test
+  evidence and FIDX-only reproduction:
+  [docs/reports/2026-12-08/README.md](docs/reports/2026-12-08/README.md).
 - TPC-H SF1 Parquet benchmarks and exact-parity results:
   [docs/benchmark.md](docs/benchmark.md) (`bench/tpch_bench.py`).
 - Architectural RFCs and performance feedback log:

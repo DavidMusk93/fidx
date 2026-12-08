@@ -1,0 +1,91 @@
+{
+  "method": "GCC gcov intermediate line counts and Python trace; intersect executable lines with HEAD diff",
+  "production_covered": 351,
+  "production_executable_changed": 370,
+  "production_percent": 94.86486486486487,
+  "files": [
+    {
+      "file": "bench/parquet_bench.py",
+      "covered": 2,
+      "executable_changed": 2,
+      "uncovered_lines": []
+    },
+    {
+      "file": "bench/parquet_replay.cc",
+      "covered": 59,
+      "executable_changed": 59,
+      "uncovered_lines": []
+    },
+    {
+      "file": "bench/prepare_workload.py",
+      "covered": 72,
+      "executable_changed": 77,
+      "uncovered_lines": [
+        86,
+        136,
+        183,
+        184,
+        190
+      ]
+    },
+    {
+      "file": "bench/run_real_bench.py",
+      "covered": 210,
+      "executable_changed": 224,
+      "uncovered_lines": [
+        28,
+        29,
+        42,
+        78,
+        79,
+        80,
+        81,
+        93,
+        102,
+        196,
+        212,
+        239,
+        247,
+        253
+      ]
+    },
+    {
+      "file": "bench/test_parquet_replay.py",
+      "covered": 144,
+      "executable_changed": 145,
+      "uncovered_lines": [
+        165
+      ]
+    },
+    {
+      "file": "bench/test_prepare_workload.py",
+      "covered": 102,
+      "executable_changed": 105,
+      "uncovered_lines": [
+        23,
+        38,
+        121
+      ]
+    },
+    {
+      "file": "bench/test_run_real_bench.py",
+      "covered": 74,
+      "executable_changed": 75,
+      "uncovered_lines": [
+        85
+      ]
+    },
+    {
+      "file": "bench/test_workload.c",
+      "covered": 46,
+      "executable_changed": 46,
+      "uncovered_lines": []
+    },
+    {
+      "file": "bench/workload.c",
+      "covered": 8,
+      "executable_changed": 8,
+      "uncovered_lines": []
+    }
+  ]
+}

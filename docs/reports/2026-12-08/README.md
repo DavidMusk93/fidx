@@ -1,0 +1,45 @@
+# FIDX benchmark reports, 2026-12-08
+
+This directory contains the measured reports, raw results, test evidence and
+instructions needed to continue the work from a FIDX checkout. No Flowkit
+harness is needed. The same bundle is retained in Flowkit at
+`docs/reports/fidx/2026-12-08/`; its original `outputs/` reports also remain.
+
+| Report | Source revision | Corpus and scope | Exact replay records |
+| --- | --- | --- | ---: |
+| [Real baseline](real-baseline/report.md) | `bb9eb495d26b5b9ce750a6b86f3152133830a83d` | 14,132,412 rows; four columns; historical single predicates and conjunctions | 36 |
+| [ID tail-eight](id-tail8/report.md) | `a18ba4a38746e454f316d98c96a6ebc74d3dca00` | 14,051,789 rows; 113 independent ID equality queries | 300 |
+| [Full-ID versus tail-eight](id-hash-comparison/report.md) | Same ID revision and corpus | Same queries; only the two ID pipeline literals differ | 450, plus 192 synthetic |
+
+For the current task, use only independent `log_id = value` and
+`device_id = value` point queries. The older four-column baseline has different
+source-02/03 snapshots and predicates; its timings cannot establish an ID
+pipeline improvement.
+
+On the controlled ID corpus, full hashing is 4.74x faster warm and 1.86x faster
+cold for the measured one-hit log representatives. Device hit selections and
+page reads are identical between pipelines. Full hashing rejects suffix-sharing
+misses without Parquet data reads. Encoded tail-eight indexes are 0.021% larger
+for log IDs and 0.068% larger for device IDs. These observations favor `h(r)` on
+this corpus; the committed default at the measured revision still uses
+`h(sub(r,-8,8))`. The experiment did not change that default.
+
+Read [test details](test-details.md) for exact checks, coverage and sampling
+limits, [reproduction](reproduce.md) to run from FIDX alone, and
+[next iterations](next-iterations.md) for the continuation contract and actual
+Tide BFI comparison. **Tide BFI latency has not been measured in these reports.**
+The repository's generic Parquet split-block Bloom benchmark is a different
+implementation.
+
+Each report directory includes `results.json` and `evidence.tar.gz`. The ID
+directory also exposes coverage, review and final test logs. Source hashes,
+workload hashes, query ordinals and oracle digests are available without query
+values. Private Parquet data, workload binaries, oracle row files and sidecars
+are excluded; reproducing the exact corpus requires separately obtaining them.
+Fresh local datasets can use the same preparation and replay path.
+
+[manifest.json](manifest.json) identifies the original artifacts and measured
+revisions. Results and evidence archives are copied byte for byte. The
+full-versus-tail report's ASCII diagram was reformatted without changing its
+measurements. Verify the bundle with `sha256sum -c SHA256SUMS` from this
+directory. FIDX and Flowkit copies use the same checksums.

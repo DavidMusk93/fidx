@@ -1,0 +1,100 @@
+{
+  "schema": "fidx-benchmark-report-pack/v1",
+  "date": "2026-12-08",
+  "measured_id_source_revision": "a18ba4a38746e454f316d98c96a6ebc74d3dca00",
+  "measured_baseline_source_revision": "bb9eb495d26b5b9ce750a6b86f3152133830a83d",
+  "fidx_path": "docs/reports/2026-12-08",
+  "flowkit_mirror_path": "docs/reports/fidx/2026-12-08",
+  "original_outputs_retained": true,
+  "imports": [
+    {
+      "file": "real-baseline/evidence.tar.gz",
+      "flowkit_original": "outputs/fidx-real-bench-20261208/evidence.tar.gz",
+      "original_sha256": "f95e308ef9aabc5c3663e36f40f4f7239e30108a80a5a2054c1d5429c74bf88b",
+      "published_sha256": "f95e308ef9aabc5c3663e36f40f4f7239e30108a80a5a2054c1d5429c74bf88b",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "real-baseline/report.md",
+      "flowkit_original": "outputs/fidx-real-bench-20261208/report.md",
+      "original_sha256": "db775be42717d40797144481df9cecd0f515a5edaebbf6da678197ab89959552",
+      "published_sha256": "db775be42717d40797144481df9cecd0f515a5edaebbf6da678197ab89959552",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "real-baseline/results.json",
+      "flowkit_original": "outputs/fidx-real-bench-20261208/results.json",
+      "original_sha256": "41e63746ff8389f17ce2a1fbb9f37a3a4b21e316211bb3efe615173aa21137fb",
+      "published_sha256": "41e63746ff8389f17ce2a1fbb9f37a3a4b21e316211bb3efe615173aa21137fb",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "id-tail8/code-review.md",
+      "flowkit_original": "outputs/fidx-id-tail8-bench-20261208/code-review.md",
+      "original_sha256": "542037f8380a9a58affd00cf9f53d301089f605ba47f28e5080e91ab411beefb",
+      "published_sha256": "542037f8380a9a58affd00cf9f53d301089f605ba47f28e5080e91ab411beefb",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "id-tail8/coverage.json",
+      "flowkit_original": "outputs/fidx-id-tail8-bench-20261208/coverage.json",
+      "original_sha256": "7b7b99e0b6ac64af83df62dac1122fe251a70889230f3829e9dd4904b9286be0",
+      "published_sha256": "7b7b99e0b6ac64af83df62dac1122fe251a70889230f3829e9dd4904b9286be0",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "id-tail8/evidence.tar.gz",
+      "flowkit_original": "outputs/fidx-id-tail8-bench-20261208/evidence.tar.gz",
+      "original_sha256": "4fb9ad54895ffe2a6bdc4c27bbb58e84ddfec9fae796c17dcaa3c5aec6847850",
+      "published_sha256": "4fb9ad54895ffe2a6bdc4c27bbb58e84ddfec9fae796c17dcaa3c5aec6847850",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "id-tail8/report.md",
+      "flowkit_original": "outputs/fidx-id-tail8-bench-20261208/report.md",
+      "original_sha256": "ec69b5edb0ec530117458a9ebcfde60625825fa3899e5d7528f1da429e182442",
+      "published_sha256": "ec69b5edb0ec530117458a9ebcfde60625825fa3899e5d7528f1da429e182442",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "id-tail8/results.json",
+      "flowkit_original": "outputs/fidx-id-tail8-bench-20261208/results.json",
+      "original_sha256": "d9f8deef75f99e40a730cd56f803d3ee9a8d3f7f8ddf1e4ee32b8379c04e1a40",
+      "published_sha256": "d9f8deef75f99e40a730cd56f803d3ee9a8d3f7f8ddf1e4ee32b8379c04e1a40",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "id-hash-comparison/evidence.tar.gz",
+      "flowkit_original": "outputs/fidx-id-hash-comparison-20261208/evidence.tar.gz",
+      "original_sha256": "dc06e0598de7d6595262d10655b9327f9e7748ebb9af1e0f9a1695c62a7fd5a4",
+      "published_sha256": "dc06e0598de7d6595262d10655b9327f9e7748ebb9af1e0f9a1695c62a7fd5a4",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "id-hash-comparison/report.md",
+      "flowkit_original": "outputs/fidx-id-hash-comparison-20261208/report.md",
+      "original_sha256": "62d0b1ce46b1682f2d0cfea8fa70f4375067ca6db5efa0ced3325466e06aed5f",
+      "published_sha256": "7dac084b117eab478482accf72381f85f4fd8d519af736df30cafc9ed930bbfe",
+      "byte_identical": false,
+      "change": "ASCII diagram formatting only"
+    },
+    {
+      "file": "id-hash-comparison/results.json",
+      "flowkit_original": "outputs/fidx-id-hash-comparison-20261208/results.json",
+      "original_sha256": "a0fd69ca30aec2e878c69478afc763fadf3495bfce5328af24efa1c85bc24020",
+      "published_sha256": "a0fd69ca30aec2e878c69478afc763fadf3495bfce5328af24efa1c85bc24020",
+      "byte_identical": true,
+      "change": null
+    }
+  ],
+  "tide_bfi_comparison": "not measured in this pack"
+}

@@ -1,0 +1,20 @@
+Internal ctest changing into directory: /data00/agent-scratch/fidx/report-publication-20261208/standalone-native
+Test project /data00/agent-scratch/fidx/report-publication-20261208/standalone-native
+    Start 1: fidx.bench.workload
+1/5 Test #1: fidx.bench.workload ..............   Passed    0.00 sec
+    Start 2: fidx.dst.1
+2/5 Test #2: fidx.dst.1 .......................   Passed    0.03 sec
+    Start 3: fidx.dst.42
+3/5 Test #3: fidx.dst.42 ......................   Passed    0.03 sec
+    Start 4: fidx.dst.1592594996
+4/5 Test #4: fidx.dst.1592594996 ..............   Passed    0.03 sec
+    Start 5: fidx.dst.18446744073709551615
+5/5 Test #5: fidx.dst.18446744073709551615 ....   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 5
+
+Label Time Summary:
+dst     =   0.11 sec*proc (4 tests)
+fidx    =   0.11 sec*proc (4 tests)
+
+Total Test time (real) =   0.11 sec

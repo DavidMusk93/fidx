@@ -5,6 +5,11 @@ with a native full scan of the same predicates. Build requires Arrow/Parquet
 20 or later and OpenSSL; these dependencies are linked only to the benchmark.
 PyArrow is needed for workload preparation and integration tests.
 
+Measured ID point-query reports, test evidence and the full-ID/tail-eight
+comparison recipe are in
+[docs/reports/2026-12-08](../docs/reports/2026-12-08/README.md).
+That bundle also specifies the pending comparison with actual Tide BFI.
+
 ```sh
 mkdir -p /tmp/fidx/replay
 cmake -S . -B /tmp/fidx/replay/build -DCMAKE_BUILD_TYPE=Release -DFIDX_PARQUET_REPLAY=ON
