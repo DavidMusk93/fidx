@@ -1,4 +1,4 @@
-import { FidxFileView, u16 } from "./core.js";
+import { FidxFileView, get14, u32 } from "./core.js";
 import { DEMO_NAME, demoBytes } from "./demo.js";
 
 const $ = id => document.getElementById(id);
@@ -6,9 +6,9 @@ let state = { meta: null, hexBytes: new Uint8Array(0), hexBase: 0 };
 
 const VIEW_DOCS = {
   header: "<strong>Header (64 B) + Section Directory (S × 24 B):</strong> Self-describing container with fast EOF Parquet footer identity (&lt;1 ms) and single trailing HW CRC32C.",
-  columns: "<strong>Columns Catalog (Section 2):</strong> Sorted lexicographically. Each group stores two 3-wise Binary Fuse descriptors: <code>FUSE1</code> (primary <code>fp10|blk6</code>) and <code>FUSE2</code> (16-bit coarse mask for multi-block keys). <em>Click any column row to inspect its FUSE1 table.</em>",
-  fuse1: "<strong>Primary 3-Wise Binary Fuse (<code>FUSE1</code>, ~2.26 B/key):</strong> Lookup computes <code>A[h0] ^ A[h1] ^ A[h2]</code> (3 loads + 2 XORs = ~13 ns). Bits 6..15 = 10-bit fingerprint (0.097% FPR — 10× tighter than BFI5); bits 0..5 = exact block <code>0..61</code> (98.4% RG skip!), <code>62</code> = hot key, <code>63</code> = multi-block <code>FUSE2</code>.",
-  fuse2: "<strong>Secondary Multi-Block Fuse (<code>FUSE2</code>, ~2.26 B/key):</strong> Replaces 16-byte overflow tables with a second <code>u16</code> Binary Fuse storing a 16-bit coarse super-block bitmask — 7.1× smaller and pure O(1) 3-XOR lookup!",
+  columns: "<strong>Columns Catalog (Section 2):</strong> Sorted lexicographically. Each group stores two 4-wise Binary Fuse descriptors: <code>FUSE1</code> (14-bit packed <code>fp9|blk5</code>) and <code>FUSE2</code> (exact 30-block <code>u32</code> mask). <em>Click any column row to inspect its FUSE1 table.</em>",
+  fuse1: "<strong>Primary 4-Wise Binary Fuse (<code>FUSE1</code>, ~1.88 B/key):</strong> Lookup computes <code>A[h0] ^ A[h1] ^ A[h2] ^ A[h3]</code> (14-bit packed, ~24 ns). Bits 5..13 = 9-bit fingerprint (0.195% FPR — 5× tighter than BFI5); bits 0..4 = exact block <code>0..29</code> (96.7% RG skip!), <code>30</code> = hot key, <code>31</code> = multi-block <code>FUSE2</code>.",
+  fuse2: "<strong>Secondary Exact 30-Block Fuse (<code>FUSE2</code>, u32):</strong> Stores <code>(fp2 &lt;&lt; 30) | mask30</code> with zero coarse-block inflation — pure O(1) 4-XOR lookup!",
   pagemap: "<strong>Embedded Parquet PAGE_MAP (Section 6):</strong> Stored inside the same SSD-cached <code>.fidx</code> file so selective Parquet reads know exact page byte offsets in &lt;0.1 ms.",
 };
 
@@ -178,17 +178,28 @@ async function renderInspector() {
     const desc = isF1 ? gv.f1 : gv.f2;
     const off = isF1 ? gv.f1Off : gv.f2Off;
     const bytesLen = isF1 ? gv.b1 : gv.b2;
-    $("inspect-heading").textContent = `${isF1 ? "FUSE1 (fp10|blk6)" : "FUSE2 (16-bit coarse mask)"} · ${col.name} · Group ${grpIdx}`;
+    $("inspect-heading").textContent = `${isF1 ? "FUSE1 (4-wise 14-bit fp9|blk5)" : "FUSE2 (4-wise u32 exact 30-block mask)"} · ${col.name} · Group ${grpIdx}`;
     if (!desc.segLen) { pane.innerHTML = `<p class="muted">0 bytes in ${view.toUpperCase()} for this group${!isF1 ? " (all keys are single-block or hot!)" : ""}.</p>`; renderHex(new Uint8Array(0), 0); return; }
     const slice = await meta.view.read(off, Math.min(bytesLen, 512));
     renderHex(slice, off);
     let cells = "";
-    const showSlots = Math.min(32, slice.length / 2);
-    for (let i = 0; i < showSlots; i++) {
-      const v = u16(slice, i * 2);
-      cells += `<div class="slot-box" data-hi="${i * 2}:${i * 2 + 2}"><div class="muted">#${i}</div><div>0x${v.toString(16).padStart(4, "0")}</div></div>`;
+    const totalSlots = desc.segCount * desc.segLen;
+    if (isF1) {
+      const showSlots = Math.min(32, totalSlots, Math.floor(Math.max(0, slice.length - 2) * 8 / 14));
+      for (let i = 0; i < showSlots; i++) {
+        const v = get14(slice, i);
+        const boff = (i * 14) >>> 3;
+        cells += `<div class="slot-box" data-hi="${boff}:${boff + 3}"><div class="muted">#${i}</div><div>0x${v.toString(16).padStart(4, "0")}</div></div>`;
+      }
+      pane.innerHTML = `<div class="muted">4-Wise Segments: <b>${desc.segCount} × ${desc.segLen}</b> (${totalSlots.toLocaleString()} × 14-bit packed = <b>${fmtBytes(bytesLen)}</b>) · Peel seed: <code>${desc.seed}</code></div><div class="bucket-grid">${cells}</div>`;
+    } else {
+      const showSlots = Math.min(32, totalSlots, Math.floor(slice.length / 4));
+      for (let i = 0; i < showSlots; i++) {
+        const v = u32(slice, i * 4);
+        cells += `<div class="slot-box" data-hi="${i * 4}:${i * 4 + 4}"><div class="muted">#${i}</div><div>0x${v.toString(16).padStart(8, "0")}</div></div>`;
+      }
+      pane.innerHTML = `<div class="muted">4-Wise Segments: <b>${desc.segCount} × ${desc.segLen}</b> (${totalSlots.toLocaleString()} × u32 slots = <b>${fmtBytes(bytesLen)}</b>) · Peel seed: <code>${desc.seed}</code></div><div class="bucket-grid">${cells}</div>`;
     }
-    pane.innerHTML = `<div class="muted">Segments: <b>${desc.segCount} × ${desc.segLen}</b> (${(desc.segCount * desc.segLen).toLocaleString()} u16 slots = <b>${fmtBytes(bytesLen)}</b>) · Peel seed: <code>${desc.seed}</code></div><div class="bucket-grid">${cells}</div>`;
     bindHighlights(pane);
     return;
   }
@@ -209,17 +220,17 @@ async function runTrace() {
   const colIdx = Number($("trace-col").value), grpIdx = Number($("trace-group").value);
   const res = await meta.view.traceLookup(meta, colIdx, grpIdx, $("trace-key").value, $("trace-hex").checked);
   const cards = [];
-  cards.push(`<div class="step-card"><div class="step-title">1 · XXH3-64 Hash</div><div class="step-main">${res.hashHex}</div><div class="step-sub">fp10 = 0x${res.fp10.toString(16).padStart(3, "0")} (0.097% FPR)</div></div>`);
+  cards.push(`<div class="step-card"><div class="step-title">1 · XXH3-64 Hash</div><div class="step-main">${res.hashHex}</div><div class="step-sub">fp9 = 0x${res.fp9.toString(16).padStart(3, "0")} (0.195% FPR) · fp2 = ${res.fp2}</div></div>`);
   if (res.fuse1) {
     const f = res.fuse1;
-    cards.push(`<div class="step-card clickable ${f.match ? "hit" : "miss"}" id="trace-f1"><div class="step-title">2 · FUSE1 3-XOR (~13 ns) →</div><div class="step-main">${f.match ? `fp10 MATCH · blk6 = ${f.blk6}` : "DEFINITE MISS"}</div><div class="step-sub">A[${f.locs[0]}] ^ A[${f.locs[1]}] ^ A[${f.locs[2]}] = 0x${f.xor.toString(16).padStart(4, "0")}</div></div>`);
+    cards.push(`<div class="step-card clickable ${f.match ? "hit" : "miss"}" id="trace-f1"><div class="step-title">2 · FUSE1 4-XOR 14-bit (~24 ns) →</div><div class="step-main">${f.match ? `fp9 MATCH · blk5 = ${f.blk5}` : "DEFINITE MISS"}</div><div class="step-sub">A[${f.locs[0]}] ^ A[${f.locs[1]}] ^ A[${f.locs[2]}] ^ A[${f.locs[3]}] = 0x${f.xor.toString(16).padStart(4, "0")}</div></div>`);
   }
   if (res.fuse2) {
     const f2 = res.fuse2;
-    cards.push(`<div class="step-card clickable hit" id="trace-f2"><div class="step-title">3 · FUSE2 Coarse 16-bit Mask →</div><div class="step-main">0x${f2.coarse16.toString(16).padStart(4, "0")}</div><div class="step-sub">B[${f2.locs[0]}] ^ B[${f2.locs[1]}] ^ B[${f2.locs[2]}] (0 binary search!)</div></div>`);
+    cards.push(`<div class="step-card clickable ${f2.match ? "hit" : "miss"}" id="trace-f2"><div class="step-title">3 · FUSE2 Exact 30-Block u32 →</div><div class="step-main">${f2.match ? `0x${f2.mask30.toString(16).padStart(8, "0")}` : "FUSE2 FP2 MISS"}</div><div class="step-sub">B[${f2.locs[0]}] ^ B[${f2.locs[1]}] ^ B[${f2.locs[2]}] ^ B[${f2.locs[3]}] (zero coarse inflation!)</div></div>`);
   }
-  const skipPct = ((62 - res.blocks.length) / 62 * 100).toFixed(1);
-  cards.push(`<div class="step-card ${res.blocks.length ? "hit" : "miss"}"><div class="step-title">Result · ${res.outcome}</div><div class="step-main">${res.blocks.length} / 62 blocks (${skipPct}% RG skipped)</div><div class="step-sub">${res.blocks.length ? `Blocks: [${res.blocks.slice(0, 12).join(", ")}${res.blocks.length > 12 ? "…" : ""}]` : "Entire row group skipped (0 Parquet I/O)!"}</div></div>`);
+  const skipPct = ((30 - res.blocks.length) / 30 * 100).toFixed(1);
+  cards.push(`<div class="step-card ${res.blocks.length ? "hit" : "miss"}"><div class="step-title">Result · ${res.outcome}</div><div class="step-main">${res.blocks.length} / 30 blocks (${skipPct}% RG skipped)</div><div class="step-sub">${res.blocks.length ? `Blocks: [${res.blocks.slice(0, 12).join(", ")}${res.blocks.length > 12 ? "…" : ""}]` : "Entire row group skipped (0 Parquet I/O)!"}</div></div>`);
   $("trace-out").innerHTML = cards.join("");
   $("trace-f1")?.addEventListener("click", () => jumpTo("fuse1", colIdx, grpIdx));
   $("trace-f2")?.addEventListener("click", () => jumpTo("fuse2", colIdx, grpIdx));

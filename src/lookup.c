@@ -176,12 +176,12 @@ fidx_status fidx_open(fidx_file **out, const char *path,
             fx_fuse_desc d1 = {fx_u32(cp + 0), fx_u32(cp + 4), fx_u32(cp + 8)};
             fx_fuse_desc d2 = {fx_u32(cp + 12), fx_u32(cp + 16), fx_u32(cp + 20)};
             cp += FX_GROUP_DESC;
-            if ((d1.seg_len && ((d1.seg_len & (d1.seg_len - 1u)) != 0u || d1.seg_count < 3u)) ||
-                (d2.seg_len && ((d2.seg_len & (d2.seg_len - 1u)) != 0u || d2.seg_count < 3u))) {
+            if ((d1.seg_len && ((d1.seg_len & (d1.seg_len - 1u)) != 0u || d1.seg_count < 4u)) ||
+                (d2.seg_len && ((d2.seg_len & (d2.seg_len - 1u)) != 0u || d2.seg_count < 4u))) {
                 fidx_close(f); return FIDX_CORRUPT;
             }
-            uint64_t b1 = (uint64_t)d1.seg_len * d1.seg_count * 2u;
-            uint64_t b2 = (uint64_t)d2.seg_len * d2.seg_count * 2u;
+            uint64_t b1 = fx_fuse1_bytes((uint64_t)d1.seg_len * d1.seg_count);
+            uint64_t b2 = fx_fuse2_bytes((uint64_t)d2.seg_len * d2.seg_count);
             if (b1 > f1_end - f1_off || b2 > f2_end - f2_off) {
                 fidx_close(f); return FIDX_CORRUPT;
             }
@@ -261,37 +261,39 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
 
 void fidx_reader_close(fidx_reader *r) { free(r); }
 
-static inline uint16_t fuse_query16(const uint8_t *tbl, const fx_fuse_desc *d, uint64_t hash)
+static inline uint16_t fuse4_query14(const uint8_t *tbl, const fx_fuse_desc *d, uint64_t hash)
 {
-    uint32_t h0, h1, h2;
-    fx_fuse_locs(hash, d->fuse_seed, d->seg_len, d->seg_count, &h0, &h1, &h2);
-    return (uint16_t)(fx_u16(tbl + (size_t)h0 * 2u) ^
-                      fx_u16(tbl + (size_t)h1 * 2u) ^
-                      fx_u16(tbl + (size_t)h2 * 2u));
+    uint32_t h0, h1, h2, h3;
+    fx_fuse4_locs(hash, d->fuse_seed, d->seg_len, d->seg_count, &h0, &h1, &h2, &h3);
+    return (uint16_t)((fx_get14(tbl, h0) ^ fx_get14(tbl, h1) ^
+                       fx_get14(tbl, h2) ^ fx_get14(tbl, h3)) & 0x3fffu);
 }
 
-/* Dual 3-wise Binary Fuse Map probe: pure O(1) 3-XOR on BOTH single-block & multi-block keys! */
+static inline uint32_t fuse4_query32(const uint8_t *tbl, const fx_fuse_desc *d, uint64_t hash)
+{
+    uint32_t h0, h1, h2, h3;
+    fx_fuse4_locs(hash, d->fuse_seed, d->seg_len, d->seg_count, &h0, &h1, &h2, &h3);
+    return fx_u32(tbl + (size_t)h0 * 4u) ^ fx_u32(tbl + (size_t)h1 * 4u) ^
+           fx_u32(tbl + (size_t)h2 * 4u) ^ fx_u32(tbl + (size_t)h3 * 4u);
+}
+
+/* Dual 4-wise Binary Fuse Map probe: O(1) 4-XOR on 14-bit FUSE1 + exact 30-bit FUSE2! */
 static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t hash)
 {
     const fx_group_view *gv = &r->col->groups[group];
     if (!gv->f1.seg_len) return 0u;
 
-    uint16_t val = fuse_query16(r->file->base + gv->f1_off, &gv->f1, hash);
-    if ((val >> 6) != fx_fp10(hash)) return 0u; /* Definite miss (99.90% rejected!) */
-    uint32_t p6 = val & 63u;
-    if (p6 < FX_HOT_TAG) return UINT64_C(1) << p6;
-    if (p6 == FX_HOT_TAG) return FX_ALL_BLOCKS;
+    uint16_t val = fuse4_query14(r->file->base + gv->f1_off, &gv->f1, hash);
+    if ((val >> 5) != fx_fp9(hash)) return 0u; /* Definite miss (99.805% rejected!) */
+    uint32_t p5 = val & 31u;
+    if (p5 < FX_HOT_TAG) return UINT64_C(1) << p5;
+    if (p5 == FX_HOT_TAG) return FX_ALL_BLOCKS;
 
-    /* Multi-block key (p6 == 63): O(1) FUSE2 lookup -> expand 16-bit coarse mask to 62-bit fine mask! */
+    /* Multi-block key (p5 == 31): O(1) exact 30-bit FUSE2 lookup (zero coarse inflation!) */
     if (!gv->f2.seg_len) return 0u;
-    uint16_t c16 = fuse_query16(r->file->base + gv->f2_off, &gv->f2, hash);
-    uint64_t fine = 0;
-    while (c16) {
-        unsigned c = (unsigned)__builtin_ctz(c16);
-        c16 &= (uint16_t)(c16 - 1u);
-        fine |= UINT64_C(0xf) << (c * 4u);
-    }
-    return fine & FX_ALL_BLOCKS;
+    uint32_t v32 = fuse4_query32(r->file->base + gv->f2_off, &gv->f2, hash);
+    if ((v32 >> 30) != fx_fp2(hash)) return 0u;
+    return (uint64_t)(v32 & FX_ALL_BLOCKS);
 }
 
 fidx_status fidx_lookup_blocks(const fidx_reader *r, uint32_t group, uint32_t group_rows,
@@ -343,8 +345,8 @@ fidx_status fidx_and_blocks(uint32_t group, uint32_t group_rows, const fidx_term
 
     if (!narrowed) return FIDX_UNAVAILABLE;
     *out_mask = acc;
-    /* Above 50% of blocks (31/63), sequential scan wins over random page seeks. */
-    if (__builtin_popcountll(acc) > 31) return FIDX_UNAVAILABLE;
+    /* Above 50% of blocks (15/30), sequential scan wins over random page seeks. */
+    if (__builtin_popcountll(acc) > 15) return FIDX_UNAVAILABLE;
     return FIDX_OK;
 }
 

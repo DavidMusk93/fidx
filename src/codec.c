@@ -32,41 +32,39 @@ bool fx_buf_append(fx_buf *b, const void *src, size_t n)
     return true;
 }
 
-static uint32_t choose_seg_len(uint32_t n)
+static uint32_t choose_seg_len4(uint32_t n)
 {
     if (n <= 32u) return 4u;
-    double l = floor(log((double)n) / log(3.33) + 2.25);
+    double l = floor(log((double)n) / log(2.91) - 0.5);
     unsigned p = l < 2.0 ? 2u : (l > 18.0 ? 18u : (unsigned)l);
     return 1u << p;
 }
 
-static double size_factor(uint32_t n)
+static double size_factor4(uint32_t n)
 {
     if (n < 64u) return 1.35;
-    double f = 0.875 + 0.25 * (log(1000000.0) / log((double)n));
-    return f < 1.125 ? 1.125 : (f > 1.35 ? 1.35 : f);
+    double f = 0.77 + 0.305 * (log(600000.0) / log((double)n));
+    return f < 1.075 ? 1.075 : (f > 1.35 ? 1.35 : f);
 }
 
-/* Generic linear-time 3-wise Binary Fuse Map builder for any u16 payload (~2.25 B/key). */
-bool fx_fuse_build16(const fx_kv16 *kvs, uint32_t n, uint16_t **table_out, fx_fuse_desc *desc_out)
+static bool fuse4_peel(const void *kvs, size_t stride, uint32_t n,
+                       uint32_t **order_idx_out, uint32_t **order_pos_out,
+                       fx_fuse_desc *desc_out)
 {
-    *table_out = NULL;
-    *desc_out = (fx_fuse_desc){0};
-    if (!n) return true;
-
-    uint32_t seg_len = choose_seg_len(n);
-    uint32_t target = (uint32_t)((double)n * size_factor(n)) + 2u * seg_len;
+    uint32_t seg_len = choose_seg_len4(n);
+    uint32_t target = (uint32_t)ceil((double)n * size_factor4(n));
     uint32_t seg_count = (target + seg_len - 1u) / seg_len;
-    if (seg_count < 3u) seg_count = 3u;
+    if (seg_count < 4u) seg_count = 4u;
 
     uint32_t *order_idx = malloc((size_t)n * sizeof(*order_idx));
     uint32_t *order_pos = malloc((size_t)n * sizeof(*order_pos));
     if (!order_idx || !order_pos) { free(order_idx); free(order_pos); return false; }
 
+    const uint8_t *base = (const uint8_t *)kvs;
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
-        if (attempt > 0u && (attempt % 8u) == 0u) ++seg_count;
+        if (attempt > 0u && (attempt % 4u) == 0u) ++seg_count;
         uint32_t cap = seg_len * seg_count;
-        uint32_t *t2count = calloc(cap, sizeof(*t2count));
+        uint16_t *t2count = calloc(cap, sizeof(*t2count));
         uint32_t *t2xor   = calloc(cap, sizeof(*t2xor));
         uint32_t *alone   = malloc((size_t)cap * sizeof(*alone));
         if (!t2count || !t2xor || !alone) {
@@ -77,11 +75,14 @@ bool fx_fuse_build16(const fx_kv16 *kvs, uint32_t n, uint16_t **table_out, fx_fu
 
         uint32_t seed = attempt + 1u;
         for (uint32_t i = 0; i < n; ++i) {
-            uint32_t h0, h1, h2;
-            fx_fuse_locs(kvs[i].hash, seed, seg_len, seg_count, &h0, &h1, &h2);
+            uint64_t hash;
+            memcpy(&hash, base + (size_t)i * stride, sizeof(hash));
+            uint32_t h0, h1, h2, h3;
+            fx_fuse4_locs(hash, seed, seg_len, seg_count, &h0, &h1, &h2, &h3);
             ++t2count[h0]; t2xor[h0] ^= i;
             ++t2count[h1]; t2xor[h1] ^= i;
             ++t2count[h2]; t2xor[h2] ^= i;
+            ++t2count[h3]; t2xor[h3] ^= i;
         }
 
         uint32_t qsize = 0;
@@ -96,30 +97,25 @@ bool fx_fuse_build16(const fx_kv16 *kvs, uint32_t n, uint16_t **table_out, fx_fu
             order_idx[stack] = idx;
             order_pos[stack] = pos;
             ++stack;
-            uint32_t h0, h1, h2;
-            fx_fuse_locs(kvs[idx].hash, seed, seg_len, seg_count, &h0, &h1, &h2);
+            uint64_t hash;
+            memcpy(&hash, base + (size_t)idx * stride, sizeof(hash));
+            uint32_t h0, h1, h2, h3;
+            fx_fuse4_locs(hash, seed, seg_len, seg_count, &h0, &h1, &h2, &h3);
             if (--t2count[h0] == 1u) alone[qsize++] = h0;
             t2xor[h0] ^= idx;
             if (--t2count[h1] == 1u) alone[qsize++] = h1;
             t2xor[h1] ^= idx;
             if (--t2count[h2] == 1u) alone[qsize++] = h2;
             t2xor[h2] ^= idx;
+            if (--t2count[h3] == 1u) alone[qsize++] = h3;
+            t2xor[h3] ^= idx;
         }
 
         free(t2count); free(t2xor); free(alone);
 
         if (stack == n) {
-            uint16_t *tbl = calloc(cap, sizeof(*tbl));
-            if (!tbl) { free(order_idx); free(order_pos); return false; }
-            for (uint32_t s = n; s > 0u; --s) {
-                uint32_t idx = order_idx[s - 1u];
-                uint32_t pos = order_pos[s - 1u];
-                uint32_t h0, h1, h2;
-                fx_fuse_locs(kvs[idx].hash, seed, seg_len, seg_count, &h0, &h1, &h2);
-                tbl[pos] = (uint16_t)(kvs[idx].val ^ tbl[h0] ^ tbl[h1] ^ tbl[h2]);
-            }
-            free(order_idx); free(order_pos);
-            *table_out = tbl;
+            *order_idx_out = order_idx;
+            *order_pos_out = order_pos;
             *desc_out = (fx_fuse_desc){seg_len, seg_count, seed};
             return true;
         }
@@ -127,6 +123,74 @@ bool fx_fuse_build16(const fx_kv16 *kvs, uint32_t n, uint16_t **table_out, fx_fu
 
     free(order_idx); free(order_pos);
     return false;
+}
+
+/* 4-wise 14-bit bit-packed Binary Fuse Map builder (~1.88 B/key). */
+bool fx_fuse_build14(const fx_kv16 *kvs, uint32_t n, uint8_t **packed_out, fx_fuse_desc *desc_out)
+{
+    *packed_out = NULL;
+    *desc_out = (fx_fuse_desc){0};
+    if (!n) return true;
+
+    uint32_t *order_idx = NULL, *order_pos = NULL;
+    fx_fuse_desc d = {0};
+    if (!fuse4_peel(kvs, sizeof(*kvs), n, &order_idx, &order_pos, &d)) return false;
+
+    uint32_t cap = d.seg_len * d.seg_count;
+    uint16_t *tbl = calloc(cap, sizeof(*tbl));
+    if (!tbl) { free(order_idx); free(order_pos); return false; }
+
+    for (uint32_t s = n; s > 0u; --s) {
+        uint32_t idx = order_idx[s - 1u];
+        uint32_t pos = order_pos[s - 1u];
+        uint32_t h0, h1, h2, h3;
+        fx_fuse4_locs(kvs[idx].hash, d.fuse_seed, d.seg_len, d.seg_count, &h0, &h1, &h2, &h3);
+        tbl[pos] = (uint16_t)((kvs[idx].val ^ tbl[h0] ^ tbl[h1] ^ tbl[h2] ^ tbl[h3]) & 0x3fffu);
+    }
+    free(order_idx); free(order_pos);
+
+    size_t bytes = fx_fuse1_bytes(cap);
+    uint8_t *packed = calloc(bytes, 1u);
+    if (!packed) { free(tbl); return false; }
+    for (uint32_t i = 0; i < cap; ++i) {
+        size_t bit = (size_t)i * 14u;
+        size_t boff = bit >> 3;
+        unsigned sh = (unsigned)(bit & 7u);
+        uint32_t w = fx_u32(packed + boff) | ((uint32_t)(tbl[i] & 0x3fffu) << sh);
+        fx_put32(packed + boff, w);
+    }
+    free(tbl);
+    *packed_out = packed;
+    *desc_out = d;
+    return true;
+}
+
+/* 4-wise 32-bit Binary Fuse Map builder (exact 30-bit block mask + 2-bit fp). */
+bool fx_fuse_build32(const fx_kv32 *kvs, uint32_t n, uint32_t **table_out, fx_fuse_desc *desc_out)
+{
+    *table_out = NULL;
+    *desc_out = (fx_fuse_desc){0};
+    if (!n) return true;
+
+    uint32_t *order_idx = NULL, *order_pos = NULL;
+    fx_fuse_desc d = {0};
+    if (!fuse4_peel(kvs, sizeof(*kvs), n, &order_idx, &order_pos, &d)) return false;
+
+    uint32_t cap = d.seg_len * d.seg_count;
+    uint32_t *tbl = calloc(cap, sizeof(*tbl));
+    if (!tbl) { free(order_idx); free(order_pos); return false; }
+
+    for (uint32_t s = n; s > 0u; --s) {
+        uint32_t idx = order_idx[s - 1u];
+        uint32_t pos = order_pos[s - 1u];
+        uint32_t h0, h1, h2, h3;
+        fx_fuse4_locs(kvs[idx].hash, d.fuse_seed, d.seg_len, d.seg_count, &h0, &h1, &h2, &h3);
+        tbl[pos] = kvs[idx].val ^ tbl[h0] ^ tbl[h1] ^ tbl[h2] ^ tbl[h3];
+    }
+    free(order_idx); free(order_pos);
+    *table_out = tbl;
+    *desc_out = d;
+    return true;
 }
 
 /* ---- Standalone SHA-256 for fast Parquet EOF footer identity (<0.8 ms) ---- */
