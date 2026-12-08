@@ -16,8 +16,9 @@ struct fidx_built_group {
     uint32_t group;
     fx_group_layout layout;
     fidx_group_stats stats;
-    uint8_t *filters;
-    uint8_t *buckets;
+    uint8_t *tags;
+    uint8_t *refs;
+    size_t refs_bytes;
     uint8_t *postings;
 };
 
@@ -31,10 +32,9 @@ struct fidx_col_writer {
     uint32_t seen;
     uint32_t *rows;
     fx_group_layout *layouts;
-    fx_buf filters;
-    fx_buf buckets;
+    fx_buf tags;
+    fx_buf refs;
     fx_buf postings;
-    /* Reusable per-group ingest scratch */
     fx_entry *entries;
     size_t entries_cap;
     uint32_t entry_count;
@@ -50,7 +50,6 @@ static int cmp_entries(const void *a, const void *b)
     return (x->row > y->row) - (x->row < y->row);
 }
 
-/* Stable radix-partitioned sort by (hash, row): 2-pass 8-bit MSB radix + qsort small buckets. */
 static bool sort_entries(fx_entry *a, uint32_t n)
 {
     if (n <= 64u) {
@@ -62,50 +61,66 @@ static bool sort_entries(fx_entry *a, uint32_t n)
 
     uint32_t cnt[256] = {0};
     for (uint32_t i = 0; i < n; ++i) ++cnt[a[i].hash >> 56];
-    uint32_t off[256];
+    uint32_t off[256], cur[256];
     uint32_t sum = 0;
     for (unsigned b = 0; b < 256u; ++b) { off[b] = sum; sum += cnt[b]; }
-    uint32_t cur[256];
     memcpy(cur, off, sizeof(off));
     for (uint32_t i = 0; i < n; ++i) tmp[cur[a[i].hash >> 56]++] = a[i];
 
     for (unsigned b = 0; b < 256u; ++b) {
         uint32_t m = cnt[b];
         if (!m) continue;
-        fx_entry *src = tmp + off[b];
-        fx_entry *dst = a + off[b];
+        fx_entry *src = tmp + off[b], *dst = a + off[b];
         if (m <= 128u) {
             memcpy(dst, src, (size_t)m * sizeof(*dst));
             qsort(dst, m, sizeof(*dst), cmp_entries);
         } else {
             uint32_t c2[256] = {0};
             for (uint32_t i = 0; i < m; ++i) ++c2[(src[i].hash >> 48) & 255u];
-            uint32_t o2[256];
+            uint32_t o2[256], cur2[256];
             uint32_t s2 = 0;
             for (unsigned k = 0; k < 256u; ++k) { o2[k] = s2; s2 += c2[k]; }
-            uint32_t cur2[256];
             memcpy(cur2, o2, sizeof(o2));
             for (uint32_t i = 0; i < m; ++i) dst[cur2[(src[i].hash >> 48) & 255u]++] = src[i];
-            for (unsigned k = 0; k < 256u; ++k) {
+            for (unsigned k = 0; k < 256u; ++k)
                 if (c2[k] > 1u) qsort(dst + o2[k], c2[k], sizeof(*dst), cmp_entries);
-            }
         }
     }
     free(tmp);
     return true;
 }
 
-static bool bucket_insert(uint8_t *buckets, uint32_t bucket_cnt, uint64_t hash, uint32_t ref)
+static bool soa_insert32(uint8_t *tags, uint8_t *refs, uint32_t bcnt, uint64_t hash, uint32_t ref)
 {
-    uint32_t idx = fx_bucket_index(hash, bucket_cnt);
+    uint32_t idx = fx_bucket_index(hash, bcnt);
     uint16_t fp = fx_fingerprint(hash);
-    for (uint32_t step = 0; step < bucket_cnt; ++step) {
-        uint8_t *b = buckets + (size_t)((idx + step) & (bucket_cnt - 1u)) * FX_BUCKET_BYTES;
-        uint8_t *refs = b + 32u;
+    for (uint32_t step = 0; step < bcnt; ++step) {
+        uint32_t b = (idx + step) & (bcnt - 1u);
+        uint8_t *tb = tags + (size_t)b * FX_TAG_BLOCK;
+        uint8_t *rb = refs + (size_t)b * FX_REF32_BLOCK;
         for (unsigned s = 0; s < FX_BUCKET_SLOTS; ++s) {
-            if (fx_u32(refs + 4u * s) == 0u) {
-                fx_put16(b + 2u * s, fp);
-                fx_put32(refs + 4u * s, ref);
+            if (fx_u16(tb + 2u * s) == 0u) {
+                fx_put16(tb + 2u * s, fp);
+                fx_put32(rb + 4u * s, ref);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool soa_insert16(uint8_t *tags, uint8_t *refs, uint32_t bcnt, uint64_t hash, uint16_t row)
+{
+    uint32_t idx = fx_bucket_index(hash, bcnt);
+    uint16_t fp = fx_fingerprint(hash);
+    for (uint32_t step = 0; step < bcnt; ++step) {
+        uint32_t b = (idx + step) & (bcnt - 1u);
+        uint8_t *tb = tags + (size_t)b * FX_TAG_BLOCK;
+        uint8_t *rb = refs + (size_t)b * FX_REF16_BLOCK;
+        for (unsigned s = 0; s < FX_BUCKET_SLOTS; ++s) {
+            if (fx_u16(tb + 2u * s) == 0u) {
+                fx_put16(tb + 2u * s, fp);
+                fx_put16(rb + 2u * s, row);
                 return true;
             }
         }
@@ -115,74 +130,88 @@ static bool bucket_insert(uint8_t *buckets, uint32_t bucket_cnt, uint64_t hash, 
 
 static fidx_status encode_sorted_entries(fx_entry *entries, uint32_t count, uint32_t group_rows,
                                          fx_group_layout *layout, fidx_group_stats *stats,
-                                         uint8_t **out_filters, uint8_t **out_buckets,
-                                         fx_buf *out_postings)
+                                         uint8_t **out_tags, uint8_t **out_refs,
+                                         size_t *out_refs_bytes, fx_buf *out_postings)
 {
     *layout = (fx_group_layout){0};
     *stats = (fidx_group_stats){0};
-    *out_filters = NULL;
-    *out_buckets = NULL;
+    *out_tags = NULL;
+    *out_refs = NULL;
+    *out_refs_bytes = 0;
     if (!count) return FIDX_OK;
 
     if (!sort_entries(entries, count)) return FIDX_NOMEM;
 
     uint32_t distinct = 1u;
-    for (uint32_t i = 1; i < count; ++i)
-        distinct += (entries[i].hash != entries[i - 1u].hash);
+    bool all_unique = true;
+    for (uint32_t i = 1; i < count; ++i) {
+        if (entries[i].hash != entries[i - 1u].hash) ++distinct;
+        else all_unique = false;
+    }
 
     uint32_t bcnt = fx_bucket_count_for(distinct);
-    uint32_t fcnt = fx_filter_count_for(distinct);
-    uint8_t *filters = calloc((size_t)fcnt, FX_FILTER_BYTES);
-    uint8_t *buckets = calloc((size_t)bcnt, FX_BUCKET_BYTES);
-    uint32_t *row_buf = malloc((size_t)count * sizeof(*row_buf));
-    if (!filters || !buckets || !row_buf) {
-        free(filters); free(buckets); free(row_buf);
+    bool use_ref16 = all_unique && group_rows <= 65536u;
+    size_t ref_block = use_ref16 ? FX_REF16_BLOCK : FX_REF32_BLOCK;
+    uint8_t *tags = calloc((size_t)bcnt, FX_TAG_BLOCK);
+    uint8_t *refs = calloc((size_t)bcnt, ref_block);
+    uint32_t *row_buf = use_ref16 ? NULL : malloc((size_t)count * sizeof(*row_buf));
+    if (!tags || !refs || (!use_ref16 && !row_buf)) {
+        free(tags); free(refs); free(row_buf);
         return FIDX_NOMEM;
     }
 
     fidx_status st = FIDX_OK;
-    for (uint32_t i = 0; i < count;) {
-        uint64_t h = entries[i].hash;
-        uint32_t j = i + 1u;
-        while (j < count && entries[j].hash == h) ++j;
-        uint32_t k = j - i;
-        ++stats->occupied_slots;
-        if (k > stats->largest_slot) stats->largest_slot = k;
-
-        fx_filter_add(filters + (size_t)fx_filter_index(h, fcnt) * FX_FILTER_BYTES, h);
-
-        uint32_t ref = 0;
-        if (fx_omit(k, group_rows)) {
-            ++stats->omitted_slots;
-            stats->omitted_rows += k;
-            ref = FX_REF_OMIT;
-        } else if (k == 1u) {
-            ++stats->inline_slots;
-            ref = FX_REF_INLINE | entries[i].row;
-        } else {
-            for (uint32_t r = 0; r < k; ++r) row_buf[r] = entries[i + r].row;
-            if (!fx_encode_postings(out_postings, row_buf, k, &ref)) {
-                st = FIDX_NOMEM;
+    if (use_ref16) {
+        stats->occupied_slots = count;
+        stats->inline_slots = count;
+        stats->largest_slot = 1u;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!soa_insert16(tags, refs, bcnt, entries[i].hash, (uint16_t)entries[i].row)) {
+                st = FIDX_CORRUPT;
                 break;
             }
         }
-        if (!bucket_insert(buckets, bcnt, h, ref)) {
-            st = FIDX_CORRUPT;
-            break;
+    } else {
+        for (uint32_t i = 0; i < count;) {
+            uint64_t h = entries[i].hash;
+            uint32_t j = i + 1u;
+            while (j < count && entries[j].hash == h) ++j;
+            uint32_t k = j - i;
+            ++stats->occupied_slots;
+            if (k > stats->largest_slot) stats->largest_slot = k;
+
+            uint32_t ref = 0;
+            if (fx_omit(k, group_rows)) {
+                ++stats->omitted_slots;
+                stats->omitted_rows += k;
+                ref = FX_REF_OMIT;
+            } else if (k == 1u) {
+                ++stats->inline_slots;
+                ref = FX_REF_INLINE | entries[i].row;
+            } else {
+                for (uint32_t r = 0; r < k; ++r) row_buf[r] = entries[i + r].row;
+                if (!fx_encode_postings(out_postings, row_buf, k, &ref)) {
+                    st = FIDX_NOMEM;
+                    break;
+                }
+            }
+            if (!soa_insert32(tags, refs, bcnt, h, ref)) {
+                st = FIDX_CORRUPT;
+                break;
+            }
+            i = j;
         }
-        i = j;
     }
 
     free(row_buf);
-    if (st != FIDX_OK) {
-        free(filters); free(buckets);
-        return st;
-    }
+    if (st != FIDX_OK) { free(tags); free(refs); return st; }
+
     layout->buckets = bcnt;
-    layout->filters = fcnt;
+    layout->flags = use_ref16 ? FX_GFLAG_REF16 : 0u;
     layout->posting_bytes = (uint32_t)out_postings->n;
-    *out_filters = filters;
-    *out_buckets = buckets;
+    *out_tags = tags;
+    *out_refs = refs;
+    *out_refs_bytes = (size_t)bcnt * ref_block;
     return FIDX_OK;
 }
 
@@ -214,9 +243,8 @@ static bool ingest_batch_into(fx_entry *dst, uint32_t *dst_n, uint32_t *seen,
             for (size_t i = b->start; i < (size_t)end; ++i, ++row) {
                 int32_t next = offs[i + 1u];
                 if (next < prev || (uint64_t)next > b->data_size) return false;
-                if (b->validity[i >> 3] & (1u << (i & 7u))) {
+                if (b->validity[i >> 3] & (1u << (i & 7u)))
                     dst[n++] = (fx_entry){fx_hash(bytes + (size_t)prev, (size_t)(next - prev), pipe, seed), row};
-                }
                 prev = next;
             }
         }
@@ -227,9 +255,8 @@ static bool ingest_batch_into(fx_entry *dst, uint32_t *dst_n, uint32_t *seen,
         for (size_t i = b->start; i < (size_t)end; ++i, ++row) {
             int64_t next = offs[i + 1u];
             if (next < prev || (uint64_t)next > b->data_size) return false;
-            if (!b->validity || (b->validity[i >> 3] & (1u << (i & 7u)))) {
+            if (!b->validity || (b->validity[i >> 3] & (1u << (i & 7u))))
                 dst[n++] = (fx_entry){fx_hash(bytes + (size_t)prev, (size_t)(next - prev), pipe, seed), row};
-            }
             prev = next;
         }
     }
@@ -278,8 +305,8 @@ void fidx_col_writer_close(fidx_col_writer *w)
     free(w->pipe_text);
     free(w->rows);
     free(w->layouts);
-    free(w->filters.p);
-    free(w->buckets.p);
+    free(w->tags.p);
+    free(w->refs.p);
     free(w->postings.p);
     free(w->entries);
     free(w);
@@ -338,21 +365,20 @@ fidx_status fidx_col_writer_end(fidx_col_writer *w)
 {
     if (!w || w->poisoned || !w->active || w->seen != w->rows[w->next]) return FIDX_INVALID;
     w->active = false;
-    uint8_t *filters = NULL, *buckets = NULL;
+    uint8_t *tags = NULL, *refs = NULL;
+    size_t refs_bytes = 0;
     fx_buf posts = {0};
     fx_group_layout layout;
     fidx_status st = encode_sorted_entries(w->entries, w->entry_count, w->rows[w->next],
-                                           &layout, &w->stats, &filters, &buckets, &posts);
+                                           &layout, &w->stats, &tags, &refs, &refs_bytes, &posts);
     if (st == FIDX_OK) {
-        if (!fx_buf_append(&w->filters, filters, (size_t)layout.filters * FX_FILTER_BYTES) ||
-            !fx_buf_append(&w->buckets, buckets, (size_t)layout.buckets * FX_BUCKET_BYTES) ||
+        if (!fx_buf_append(&w->tags, tags, (size_t)layout.buckets * FX_TAG_BLOCK) ||
+            !fx_buf_append(&w->refs, refs, refs_bytes) ||
             !fx_buf_append(&w->postings, posts.p, posts.n)) {
             st = FIDX_NOMEM;
         }
     }
-    free(filters);
-    free(buckets);
-    free(posts.p);
+    free(tags); free(refs); free(posts.p);
     if (st != FIDX_OK) { w->poisoned = true; return st; }
     w->layouts[w->next++] = layout;
     return FIDX_OK;
@@ -383,13 +409,9 @@ fidx_status fidx_build_group(const fidx_col_writer *w, uint32_t group,
     bg->group = group;
     fx_buf posts = {0};
     fidx_status st = encode_sorted_entries(entries, n, rows, &bg->layout, &bg->stats,
-                                           &bg->filters, &bg->buckets, &posts);
+                                           &bg->tags, &bg->refs, &bg->refs_bytes, &posts);
     free(entries);
-    if (st != FIDX_OK) {
-        free(posts.p);
-        fidx_built_group_free(bg);
-        return st;
-    }
+    if (st != FIDX_OK) { free(posts.p); fidx_built_group_free(bg); return st; }
     bg->postings = posts.p;
     *out = bg;
     return FIDX_OK;
@@ -398,8 +420,8 @@ fidx_status fidx_build_group(const fidx_col_writer *w, uint32_t group,
 fidx_status fidx_col_writer_append_group(fidx_col_writer *w, const fidx_built_group *g)
 {
     if (!w || w->poisoned || w->active || !g || g->group != w->next) return FIDX_INVALID;
-    if (!fx_buf_append(&w->filters, g->filters, (size_t)g->layout.filters * FX_FILTER_BYTES) ||
-        !fx_buf_append(&w->buckets, g->buckets, (size_t)g->layout.buckets * FX_BUCKET_BYTES) ||
+    if (!fx_buf_append(&w->tags, g->tags, (size_t)g->layout.buckets * FX_TAG_BLOCK) ||
+        !fx_buf_append(&w->refs, g->refs, g->refs_bytes) ||
         !fx_buf_append(&w->postings, g->postings, g->layout.posting_bytes)) {
         w->poisoned = true;
         return FIDX_NOMEM;
@@ -412,9 +434,7 @@ fidx_status fidx_col_writer_append_group(fidx_col_writer *w, const fidx_built_gr
 void fidx_built_group_free(fidx_built_group *g)
 {
     if (!g) return;
-    free(g->filters);
-    free(g->buckets);
-    free(g->postings);
+    free(g->tags); free(g->refs); free(g->postings);
     free(g);
 }
 
@@ -422,8 +442,6 @@ fidx_group_stats fidx_col_writer_group_stats(const fidx_col_writer *w)
 {
     return w ? w->stats : (fidx_group_stats){0};
 }
-
-/* ---- Atomic single-file publisher with dynamic section directory ---- */
 
 static int cmp_cols(const void *a, const void *b)
 {
@@ -439,8 +457,7 @@ static bool write_all(int fd, const uint8_t *p, size_t n, uint32_t *crc)
         ssize_t w = write(fd, p, n);
         if (w < 0 && errno == EINTR) continue;
         if (w <= 0) return false;
-        p += (size_t)w;
-        n -= (size_t)w;
+        p += (size_t)w; n -= (size_t)w;
     }
     return true;
 }
@@ -477,10 +494,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     if (!sorted) return FIDX_NOMEM;
     for (size_t i = 0; i < column_count; ++i) {
         fidx_col_writer *w = columns[i];
-        if (!w || w->poisoned || w->active || w->next != w->groups) {
-            free(sorted);
-            return FIDX_INVALID;
-        }
+        if (!w || w->poisoned || w->active || w->next != w->groups) { free(sorted); return FIDX_INVALID; }
         sorted[i] = w;
     }
     qsort(sorted, column_count, sizeof(*sorted), cmp_cols);
@@ -496,9 +510,8 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         }
     }
 
-    /* Serialize dynamic COLUMNS section. */
     fx_buf col_sec = {0};
-    uint64_t f_total = 0, b_total = 0, p_total = 0;
+    uint64_t t_total = 0, r_total = 0, p_total = 0;
     for (size_t i = 0; i < column_count; ++i) {
         fidx_col_writer *w = sorted[i];
         size_t nlen = strlen(w->column), plen = strlen(w->pipe_text);
@@ -516,35 +529,29 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         for (uint32_t g = 0; g < groups; ++g) {
             uint8_t gd[FX_GROUP_DESC];
             fx_put32(gd + 0, w->layouts[g].buckets);
-            fx_put32(gd + 4, w->layouts[g].filters);
+            fx_put32(gd + 4, w->layouts[g].flags);
             fx_put32(gd + 8, w->layouts[g].posting_bytes);
             if (!fx_buf_append(&col_sec, gd, sizeof(gd))) {
                 free(col_sec.p); free(sorted); return FIDX_NOMEM;
             }
         }
-        f_total += w->filters.n;
-        b_total += w->buckets.n;
+        t_total += w->tags.n;
+        r_total += w->refs.n;
         p_total += w->postings.n;
     }
 
-    /* Assemble dynamic section directory. */
     fidx_section_info secs[6];
     uint32_t sc = 0;
     uint64_t rows_bytes = (uint64_t)groups * 4u;
     secs[sc++] = (fidx_section_info){FIDX_SEC_ROWS,     0, 0, rows_bytes};
     secs[sc++] = (fidx_section_info){FIDX_SEC_COLUMNS,  0, 0, col_sec.n};
-    secs[sc++] = (fidx_section_info){FIDX_SEC_FILTERS,  0, 0, f_total};
-    secs[sc++] = (fidx_section_info){FIDX_SEC_BUCKETS,  0, 0, b_total};
+    secs[sc++] = (fidx_section_info){FIDX_SEC_TAGS,     0, 0, t_total};
+    secs[sc++] = (fidx_section_info){FIDX_SEC_REFS,     0, 0, r_total};
     secs[sc++] = (fidx_section_info){FIDX_SEC_POSTINGS, 0, 0, p_total};
-    if (page_map_size) {
-        secs[sc++] = (fidx_section_info){FIDX_SEC_PAGE_MAP, 0, 0, page_map_size};
-    }
+    if (page_map_size) secs[sc++] = (fidx_section_info){FIDX_SEC_PAGE_MAP, 0, 0, page_map_size};
 
     uint64_t off = FX_HEADER_BYTES + (uint64_t)sc * FX_SEC_ENTRY;
-    for (uint32_t i = 0; i < sc; ++i) {
-        secs[i].offset = off;
-        off += secs[i].size;
-    }
+    for (uint32_t i = 0; i < sc; ++i) { secs[i].offset = off; off += secs[i].size; }
     uint64_t body_size = off;
 
     uint8_t hdr[FX_HEADER_BYTES] = {0};
@@ -586,10 +593,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         fd = openat(parent, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
         if (fd >= 0 || errno != EEXIST) break;
     }
-    if (fd < 0) {
-        close(parent); free(col_sec.p); free(sorted);
-        return FIDX_IO;
-    }
+    if (fd < 0) { close(parent); free(col_sec.p); free(sorted); return FIDX_IO; }
 
     uint32_t crc = 0;
     bool ok = write_all(fd, hdr, sizeof(hdr), &crc) &&
@@ -597,9 +601,9 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     if (ok && rows_bytes) ok = write_all(fd, (const uint8_t *)rows, (size_t)rows_bytes, &crc);
     if (ok && col_sec.n) ok = write_all(fd, col_sec.p, col_sec.n, &crc);
     for (size_t i = 0; ok && i < column_count; ++i)
-        if (sorted[i]->filters.n) ok = write_all(fd, sorted[i]->filters.p, sorted[i]->filters.n, &crc);
+        if (sorted[i]->tags.n) ok = write_all(fd, sorted[i]->tags.p, sorted[i]->tags.n, &crc);
     for (size_t i = 0; ok && i < column_count; ++i)
-        if (sorted[i]->buckets.n) ok = write_all(fd, sorted[i]->buckets.p, sorted[i]->buckets.n, &crc);
+        if (sorted[i]->refs.n) ok = write_all(fd, sorted[i]->refs.p, sorted[i]->refs.n, &crc);
     for (size_t i = 0; ok && i < column_count; ++i)
         if (sorted[i]->postings.n) ok = write_all(fd, sorted[i]->postings.p, sorted[i]->postings.n, &crc);
     if (ok && page_map_size) ok = write_all(fd, (const uint8_t *)page_map, page_map_size, &crc);
@@ -608,11 +612,8 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     fx_put32(trailer, crc);
     uint32_t dummy = 0;
     if (ok) ok = write_all(fd, trailer, sizeof(trailer), &dummy) && sync_fd(fd);
-
     close(fd);
-    if (ok) {
-        ok = (renameat(parent, tmp, parent, base) == 0) && sync_fd(parent);
-    }
+    if (ok) ok = (renameat(parent, tmp, parent, base) == 0) && sync_fd(parent);
     if (!ok) unlinkat(parent, tmp, 0);
     close(parent);
     free(col_sec.p);

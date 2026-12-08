@@ -8,11 +8,11 @@
 #include <unistd.h>
 
 typedef struct {
-    uint64_t filter_off;
-    uint64_t bucket_off;
+    uint64_t tag_off;
+    uint64_t ref_off;
     uint64_t post_off;
     uint32_t buckets;
-    uint32_t filters;
+    uint32_t flags;
     uint32_t post_bytes;
 } fx_group_view;
 
@@ -124,9 +124,7 @@ fidx_status fidx_open(fidx_file **out, const char *path,
         return FIDX_MISMATCH;
     }
 
-    uint32_t sc = fx_u32(p + 12);
-    uint32_t gc = fx_u32(p + 56);
-    uint32_t cc = fx_u32(p + 60);
+    uint32_t sc = fx_u32(p + 12), gc = fx_u32(p + 56), cc = fx_u32(p + 60);
     if (!sc || sc > 256u || gc > FIDX_MAX_GROUPS || !cc || cc > FIDX_MAX_COLUMNS ||
         FX_HEADER_BYTES + (uint64_t)sc * FX_SEC_ENTRY > body) {
         munmap(m, fsize);
@@ -152,47 +150,39 @@ fidx_status fidx_open(fidx_file **out, const char *path,
         f->sections[i].offset = fx_u64(e + 8);
         f->sections[i].size   = fx_u64(e + 16);
         if (f->sections[i].offset > body || f->sections[i].size > body - f->sections[i].offset) {
-            fidx_close(f);
-            return FIDX_CORRUPT;
+            fidx_close(f); return FIDX_CORRUPT;
         }
     }
 
     const fidx_section_info *s_rows = find_section(f, FIDX_SEC_ROWS);
     const fidx_section_info *s_cols = find_section(f, FIDX_SEC_COLUMNS);
-    const fidx_section_info *s_flt  = find_section(f, FIDX_SEC_FILTERS);
-    const fidx_section_info *s_bkt  = find_section(f, FIDX_SEC_BUCKETS);
+    const fidx_section_info *s_tags = find_section(f, FIDX_SEC_TAGS);
+    const fidx_section_info *s_refs = find_section(f, FIDX_SEC_REFS);
     const fidx_section_info *s_post = find_section(f, FIDX_SEC_POSTINGS);
     const fidx_section_info *s_pmap = find_section(f, FIDX_SEC_PAGE_MAP);
-    if (!s_rows || !s_cols || !s_flt || !s_bkt || !s_post ||
+    if (!s_rows || !s_cols || !s_tags || !s_refs || !s_post ||
         s_rows->size != (uint64_t)gc * 4u) {
-        fidx_close(f);
-        return FIDX_CORRUPT;
+        fidx_close(f); return FIDX_CORRUPT;
     }
 
     f->rows = (const uint32_t *)(const void *)(p + s_rows->offset);
-    if (s_pmap) {
-        f->page_map = p + s_pmap->offset;
-        f->page_map_size = (size_t)s_pmap->size;
-    }
+    if (s_pmap) { f->page_map = p + s_pmap->offset; f->page_map_size = (size_t)s_pmap->size; }
 
-    const uint8_t *cp = p + s_cols->offset;
-    const uint8_t *cend = cp + s_cols->size;
-    uint64_t f_off = s_flt->offset, b_off = s_bkt->offset, p_off = s_post->offset;
-    uint64_t f_end = s_flt->offset + s_flt->size;
-    uint64_t b_end = s_bkt->offset + s_bkt->size;
+    const uint8_t *cp = p + s_cols->offset, *cend = cp + s_cols->size;
+    uint64_t t_off = s_tags->offset, r_off = s_refs->offset, p_off = s_post->offset;
+    uint64_t t_end = s_tags->offset + s_tags->size;
+    uint64_t r_end = s_refs->offset + s_refs->size;
     uint64_t p_end = s_post->offset + s_post->size;
 
     for (uint32_t c = 0; c < cc; ++c) {
         if ((size_t)(cend - cp) < FX_COL_PREFIX) { fidx_close(f); return FIDX_CORRUPT; }
         uint64_t seed = fx_u64(cp + 0);
-        uint16_t nlen = fx_u16(cp + 8);
-        uint16_t plen = fx_u16(cp + 10);
+        uint16_t nlen = fx_u16(cp + 8), plen = fx_u16(cp + 10);
         cp += FX_COL_PREFIX;
         size_t need = (size_t)nlen + plen + (size_t)gc * FX_GROUP_DESC;
         if (!nlen || nlen > FX_COLUMN_MAX || !plen || plen > FX_PIPE_MAX ||
             (size_t)(cend - cp) < need) {
-            fidx_close(f);
-            return FIDX_CORRUPT;
+            fidx_close(f); return FIDX_CORRUPT;
         }
         char pipe_buf[FX_PIPE_MAX + 1];
         memcpy(pipe_buf, cp + nlen, plen);
@@ -210,32 +200,26 @@ fidx_status fidx_open(fidx_file **out, const char *path,
         cp += nlen + plen;
 
         for (uint32_t g = 0; g < gc; ++g) {
-            uint32_t bcnt = fx_u32(cp + 0);
-            uint32_t fcnt = fx_u32(cp + 4);
-            uint32_t pbytes = fx_u32(cp + 8);
+            uint32_t bcnt = fx_u32(cp + 0), gflags = fx_u32(cp + 4), pbytes = fx_u32(cp + 8);
             cp += FX_GROUP_DESC;
-            if (bcnt && (bcnt < FX_MIN_BUCKETS || (bcnt & (bcnt - 1u)) != 0u)) {
-                fidx_close(f);
-                return FIDX_CORRUPT;
+            if ((gflags & ~(uint32_t)FX_GFLAG_REF16) != 0u ||
+                (bcnt && (bcnt < FX_MIN_BUCKETS || (bcnt & (bcnt - 1u)) != 0u))) {
+                fidx_close(f); return FIDX_CORRUPT;
             }
-            uint64_t fb = (uint64_t)fcnt * FX_FILTER_BYTES;
-            uint64_t bb = (uint64_t)bcnt * FX_BUCKET_BYTES;
-            if (fb > f_end - f_off || bb > b_end - b_off || pbytes > p_end - p_off) {
-                fidx_close(f);
-                return FIDX_CORRUPT;
+            uint64_t tb = (uint64_t)bcnt * FX_TAG_BLOCK;
+            uint64_t rb = (uint64_t)bcnt * ((gflags & FX_GFLAG_REF16) ? FX_REF16_BLOCK : FX_REF32_BLOCK);
+            if (tb > t_end - t_off || rb > r_end - r_off || pbytes > p_end - p_off) {
+                fidx_close(f); return FIDX_CORRUPT;
             }
             f->cols[c].groups[g] = (fx_group_view){
-                .filter_off = f_off, .bucket_off = b_off, .post_off = p_off,
-                .buckets = bcnt, .filters = fcnt, .post_bytes = pbytes
+                .tag_off = t_off, .ref_off = r_off, .post_off = p_off,
+                .buckets = bcnt, .flags = gflags, .post_bytes = pbytes
             };
-            f_off += fb;
-            b_off += bb;
-            p_off += pbytes;
+            t_off += tb; r_off += rb; p_off += pbytes;
         }
     }
-    if (cp != cend || f_off != f_end || b_off != b_end || p_off != p_end) {
-        fidx_close(f);
-        return FIDX_CORRUPT;
+    if (cp != cend || t_off != t_end || r_off != r_end || p_off != p_end) {
+        fidx_close(f); return FIDX_CORRUPT;
     }
 
     *out = f;
@@ -273,8 +257,7 @@ fidx_status fidx_page_map(const fidx_file *f, const uint8_t **data, size_t *size
 {
     if (!f || !data || !size) return FIDX_INVALID;
     if (!f->page_map) return FIDX_UNAVAILABLE;
-    *data = f->page_map;
-    *size = f->page_map_size;
+    *data = f->page_map; *size = f->page_map_size;
     return FIDX_OK;
 }
 
@@ -283,7 +266,6 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
     if (!out) return FIDX_INVALID;
     *out = NULL;
     if (!f || !column || !*column) return FIDX_INVALID;
-    /* Columns are sorted lexicographically by name. */
     uint32_t lo = 0, hi = f->col_count;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2u;
@@ -291,13 +273,11 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
         if (cmp == 0) {
             fidx_reader *r = malloc(sizeof(*r));
             if (!r) return FIDX_NOMEM;
-            r->file = f;
-            r->col = &f->cols[mid];
+            r->file = f; r->col = &f->cols[mid];
             *out = r;
             return FIDX_OK;
         }
-        if (cmp < 0) lo = mid + 1u;
-        else hi = mid;
+        if (cmp < 0) lo = mid + 1u; else hi = mid;
     }
     return FIDX_MISMATCH;
 }
@@ -332,44 +312,41 @@ fidx_status fidx_scratch_reserve(fidx_scratch *s, uint32_t max_rows, size_t max_
 void fidx_scratch_close(fidx_scratch *s)
 {
     if (!s) return;
-    free(s->a);
-    free(s->b);
-    free(s->terms);
-    free(s);
+    free(s->a); free(s->b); free(s->terms); free(s);
 }
 
-/* Core zero-alloc Tier-0 + Tier-1 probe: returns ref (0=miss, FX_REF_OMIT=omitted,
- * bit31=inline row, else posting frame ref). Ambiguous fp collision -> UNAVAILABLE. */
+/* Entropy-optimal 1-cache-line SoA TAGS probe:
+ * - On MISS: touches ONLY the 32B tag block (never touches REFS, no Bloom needed!).
+ * - On HIT:  reads REFS[b][slot] directly (u16 if REF16 else u32). */
 static fidx_status probe_slot(const fidx_reader *r, uint32_t group, uint64_t hash, uint32_t *ref_out)
 {
     const fx_group_view *gv = &r->col->groups[group];
     *ref_out = 0u;
     if (!gv->buckets) return FIDX_OK;
 
-    const uint8_t *base = r->file->base;
-    const uint8_t *flt = base + gv->filter_off +
-                         (size_t)fx_filter_index(hash, gv->filters) * FX_FILTER_BYTES;
-    if (!fx_filter_test(flt, hash)) return FIDX_OK;
-
-    const uint8_t *buckets = base + gv->bucket_off;
+    const uint8_t *tags = r->file->base + gv->tag_off;
+    const uint8_t *refs = r->file->base + gv->ref_off;
+    bool is_ref16 = (gv->flags & FX_GFLAG_REF16) != 0u;
     uint32_t idx = fx_bucket_index(hash, gv->buckets);
     uint16_t fp = fx_fingerprint(hash);
     uint32_t found_ref = 0u;
 
     for (uint32_t step = 0; step < gv->buckets; ++step) {
-        const uint8_t *b = buckets + (size_t)((idx + step) & (gv->buckets - 1u)) * FX_BUCKET_BYTES;
-        const uint8_t *refs = b + 32u;
-        unsigned mask = fx_bucket_match_mask(b, fp);
-        while (mask) {
-            unsigned bit = (unsigned)__builtin_ctz(mask);
-            mask &= mask - 1u;
-            uint32_t ref = fx_u32(refs + 2u * bit); /* bit == 2 * slot */
-            if (!ref) continue;
-            if (found_ref) return FIDX_UNAVAILABLE; /* Two slots share fp: fail safe. */
-            found_ref = ref;
+        uint32_t b = (idx + step) & (gv->buckets - 1u);
+        const uint8_t *tb = tags + (size_t)b * FX_TAG_BLOCK;
+        unsigned mask = fx_tag_match_mask(tb, fp);
+        if (mask) {
+            /* Multiple matches in the same bucket or across buckets -> UNAVAILABLE. */
+            if (found_ref || (mask & (mask - 1u))) return FIDX_UNAVAILABLE;
+            unsigned slot = (unsigned)__builtin_ctz(mask) >> 1;
+            if (is_ref16) {
+                found_ref = FX_REF_INLINE | (uint32_t)fx_u16(refs + (size_t)b * FX_REF16_BLOCK + 2u * slot);
+            } else {
+                found_ref = fx_u32(refs + (size_t)b * FX_REF32_BLOCK + 4u * slot);
+            }
         }
-        /* Stop at first non-full bucket (slot 15 empty). */
-        if (fx_u32(refs + 4u * (FX_BUCKET_SLOTS - 1u)) == 0u) break;
+        /* Terminate inside the SAME 32B TAGS cache line if slot 15 is EMPTY (fp == 0)! */
+        if (fx_u16(tb + 30u) == 0u) break;
     }
     *ref_out = found_ref;
     return FIDX_OK;
@@ -385,8 +362,7 @@ static fidx_status decode_all_postings(const uint8_t *posts, size_t post_len, ui
         uint32_t take = 0;
         if (total + FX_FRAME_ROWS > cap) {
             uint32_t fcnt = 0;
-            if (!fx_read_frame_hdr(posts, post_len, ref, group_rows, &hdr, &fcnt))
-                return FIDX_CORRUPT;
+            if (!fx_read_frame_hdr(posts, post_len, ref, group_rows, &hdr, &fcnt)) return FIDX_CORRUPT;
             if (total + fcnt > cap) return FIDX_NOMEM;
         }
         if (!fx_decode_frame(posts, post_len, ref, group_rows, &hdr, dst + total, &take))
@@ -433,25 +409,19 @@ fidx_status fidx_lookup_into(const fidx_reader *r, uint32_t group, uint32_t grou
     return FIDX_OK;
 }
 
-/* Galloping binary search for sorted uint32_t array. */
 static uint32_t gallop_find(const uint32_t *arr, uint32_t lo, uint32_t n, uint32_t target)
 {
     if (lo >= n || arr[lo] >= target) return lo;
     uint32_t step = 1u;
-    while (lo + step < n && arr[lo + step] < target) {
-        lo += step;
-        step <<= 1;
-    }
+    while (lo + step < n && arr[lo + step] < target) { lo += step; step <<= 1; }
     uint32_t hi = (lo + step < n) ? (lo + step + 1u) : n;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2u;
-        if (arr[mid] < target) lo = mid + 1u;
-        else hi = mid;
+        if (arr[mid] < target) lo = mid + 1u; else hi = mid;
     }
     return lo;
 }
 
-/* Frame-skipping + galloping intersection of sorted `cand[0..cn)` with a posting stream. */
 static fidx_status intersect_stream(uint32_t *cand, uint32_t cn,
                                     const uint8_t *posts, size_t post_len, uint32_t ref,
                                     uint32_t group_rows, uint32_t *out_n)
@@ -461,27 +431,15 @@ static fidx_status intersect_stream(uint32_t *cand, uint32_t cn,
     while (ref && ci < cn) {
         fx_frame_hdr hdr;
         uint32_t fcnt = 0;
-        if (!fx_read_frame_hdr(posts, post_len, ref, group_rows, &hdr, &fcnt))
-            return FIDX_CORRUPT;
-        /* Skip entire compressed frame if its max row < smallest remaining candidate! */
-        if (hdr.last_row < cand[ci]) {
-            ref = hdr.next_ref;
-            continue;
-        }
-        if (!fx_decode_frame(posts, post_len, ref, group_rows, &hdr, frame, &fcnt))
-            return FIDX_CORRUPT;
+        if (!fx_read_frame_hdr(posts, post_len, ref, group_rows, &hdr, &fcnt)) return FIDX_CORRUPT;
+        if (!hdr.is_short && hdr.last_row < cand[ci]) { ref = hdr.next_ref; continue; }
+        if (!fx_decode_frame(posts, post_len, ref, group_rows, &hdr, frame, &fcnt)) return FIDX_CORRUPT;
         uint32_t fi = 0;
         while (ci < cn && fi < fcnt) {
             uint32_t x = cand[ci], y = frame[fi];
-            if (x == y) {
-                cand[wn++] = x;
-                ++ci;
-                ++fi;
-            } else if (x < y) {
-                ci = gallop_find(cand, ci + 1u, cn, y);
-            } else {
-                fi = gallop_find(frame, fi + 1u, fcnt, x);
-            }
+            if (x == y) { cand[wn++] = x; ++ci; ++fi; }
+            else if (x < y) ci = gallop_find(cand, ci + 1u, cn, y);
+            else fi = gallop_find(frame, fi + 1u, fcnt, x);
         }
         ref = hdr.next_ref;
     }
@@ -500,7 +458,6 @@ fidx_status fidx_and_into(uint32_t group, uint32_t group_rows, const fidx_term *
     const uint8_t *source = NULL;
     size_t usable = 0;
 
-    /* Phase 1: Metadata-only probe across all terms (0 posting decodes on miss!). */
     for (size_t i = 0; i < term_count; ++i) {
         const fidx_term *t = &terms[i];
         if (!t->index) continue;
@@ -516,7 +473,7 @@ fidx_status fidx_and_into(uint32_t group, uint32_t group_rows, const fidx_term *
         uint32_t ref = 0;
         fidx_status st = probe_slot(t->index, group, hash, &ref);
         if (st != FIDX_OK) continue;
-        if (!ref) return FIDX_OK; /* Definite miss -> 0 rows! */
+        if (!ref) return FIDX_OK;
         if (ref == FX_REF_OMIT) continue;
 
         uint32_t cnt = 1u;
@@ -537,25 +494,19 @@ fidx_status fidx_and_into(uint32_t group, uint32_t group_rows, const fidx_term *
 
     if (!usable) return FIDX_UNAVAILABLE;
 
-    /* Sort usable terms by ascending cardinality (smallest posting first). */
     for (size_t i = 1; i < usable; ++i) {
         fx_and_term key = s->terms[i];
         size_t j = i;
-        while (j > 0 && s->terms[j - 1].count > key.count) {
-            s->terms[j] = s->terms[j - 1];
-            --j;
-        }
+        while (j > 0 && s->terms[j - 1].count > key.count) { s->terms[j] = s->terms[j - 1]; --j; }
         s->terms[j] = key;
     }
 
-    /* Phase 2: Materialize smallest term, then frame-skip + gallop intersect remaining terms. */
     uint32_t cn = 0;
     if (s->terms[0].ref & FX_REF_INLINE) {
         if (s->cap < 1u) return FIDX_NOMEM;
         uint32_t row = s->terms[0].ref & ~FX_REF_INLINE;
         if (row >= group_rows) return FIDX_CORRUPT;
-        s->a[0] = row;
-        cn = 1u;
+        s->a[0] = row; cn = 1u;
     } else {
         fidx_status st = decode_all_postings(s->terms[0].posts, s->terms[0].post_bytes,
                                              s->terms[0].ref, group_rows, s->a, s->cap, &cn);
@@ -605,10 +556,7 @@ fidx_status fidx_probe_groups(const fidx_reader *r, const fidx_prepared_key *key
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t g = first_group + i;
         uint32_t grows = r->file->rows[g];
-        if (grows < FIDX_MIN_ROWS || !supported) {
-            out[i] = (fidx_group_probe){FIDX_UNAVAILABLE, 0u};
-            continue;
-        }
+        if (grows < FIDX_MIN_ROWS || !supported) { out[i] = (fidx_group_probe){FIDX_UNAVAILABLE, 0u}; continue; }
         uint32_t ref = 0;
         fidx_status st = probe_slot(r, g, key->hash, &ref);
         if (st != FIDX_OK) { out[i] = (fidx_group_probe){st, 0u}; continue; }
@@ -618,11 +566,10 @@ fidx_status fidx_probe_groups(const fidx_reader *r, const fidx_prepared_key *key
         const fx_group_view *gv = &r->col->groups[g];
         fx_frame_hdr hdr;
         uint32_t fcnt = 0;
-        if (!fx_read_frame_hdr(r->file->base + gv->post_off, gv->post_bytes, ref, grows, &hdr, &fcnt)) {
+        if (!fx_read_frame_hdr(r->file->base + gv->post_off, gv->post_bytes, ref, grows, &hdr, &fcnt))
             out[i] = (fidx_group_probe){FIDX_CORRUPT, 0u};
-        } else {
+        else
             out[i] = (fidx_group_probe){FIDX_OK, hdr.remaining};
-        }
     }
     return FIDX_OK;
 }

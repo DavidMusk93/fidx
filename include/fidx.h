@@ -16,14 +16,14 @@ extern "C" {
 #define FIDX_MAX_GROUPS    1048576u
 #define FIDX_MAX_COLUMNS   1024u
 
-/* Dynamic section types in the FIDX section directory. */
+/* Dynamic section types in the FIDX section directory (zero redundancy). */
 typedef enum {
     FIDX_SEC_ROWS     = 1, /* G * u32 Parquet row counts */
     FIDX_SEC_COLUMNS  = 2, /* C column descriptors + per-group layout table */
-    FIDX_SEC_FILTERS  = 3, /* Contiguous 32-byte Split-Block Bloom records */
-    FIDX_SEC_BUCKETS  = 4, /* Contiguous 96-byte 16-slot (fp16[16], ref32[16]) buckets */
-    FIDX_SEC_POSTINGS = 5, /* Contiguous StreamVByte / 4-lane BP128 posting frames */
-    FIDX_SEC_PAGE_MAP = 6  /* Optional binary Parquet page directory */
+    FIDX_SEC_TAGS     = 3, /* Contiguous 32B blocks: 16 * u16 fp16 (0 = EMPTY sentinel) */
+    FIDX_SEC_REFS     = 4, /* Parallel refs: 16*u16 (REF16 mode) or 16*u32 (REF32 mode) */
+    FIDX_SEC_POSTINGS = 5, /* Compact entropy-coded postings (1B short / 17B BP128 skip) */
+    FIDX_SEC_PAGE_MAP = 6  /* Optional embedded binary Parquet page directory */
 } fidx_section_type;
 
 typedef enum {
@@ -96,7 +96,7 @@ typedef struct {
     uint64_t size;
 } fidx_section_info;
 
-/* ---- Writer API (builds in-memory column builders, publishes one isolated .fidx) ---- */
+/* ---- Writer API ---- */
 
 fidx_status fidx_col_writer_open(fidx_col_writer **out, const char *column,
                                  const char *pipeline, uint64_t seed,
@@ -107,7 +107,6 @@ fidx_status fidx_col_writer_add(fidx_col_writer *writer, const void *key, size_t
 fidx_status fidx_col_writer_batch(fidx_col_writer *writer, const fidx_binary_batch *batch);
 fidx_status fidx_col_writer_end(fidx_col_writer *writer);
 
-/* Stateless parallel group builder: safe to call concurrently across groups. */
 fidx_status fidx_build_group(const fidx_col_writer *writer, uint32_t group,
                              const fidx_binary_batch *batches, size_t batch_count,
                              fidx_built_group **out);
@@ -117,13 +116,11 @@ void fidx_built_group_free(fidx_built_group *group);
 fidx_group_stats fidx_col_writer_group_stats(const fidx_col_writer *writer);
 void fidx_col_writer_close(fidx_col_writer *writer);
 
-/* Atomically publish 1..N column writers + optional embedded PAGE_MAP into one
- * standalone .fidx file (single fsync + rename + parent dir fsync). */
 fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTES],
                          fidx_col_writer *const *columns, size_t column_count,
                          const void *page_map, size_t page_map_size);
 
-/* ---- Reader API (zero-copy mmap, zero hot-path CRC, zero-alloc scratch) ---- */
+/* ---- Reader API ---- */
 
 fidx_status fidx_verify_file(const char *path);
 fidx_status fidx_open(fidx_file **out, const char *path,
@@ -137,11 +134,9 @@ uint32_t fidx_section_count(const fidx_file *file);
 fidx_status fidx_section_get(const fidx_file *file, uint32_t index, fidx_section_info *out);
 fidx_status fidx_page_map(const fidx_file *file, const uint8_t **data, size_t *size);
 
-/* Borrow a lightweight column reader (valid while fidx_file is open). */
 fidx_status fidx_column(const fidx_file *file, const char *column, fidx_reader **out);
 void fidx_reader_close(fidx_reader *reader);
 
-/* Reusable zero-alloc scratch workspace for hot lookups and conjunctions. */
 fidx_status fidx_scratch_open(fidx_scratch **out);
 fidx_status fidx_scratch_reserve(fidx_scratch *scratch, uint32_t max_rows, size_t max_terms);
 void fidx_scratch_close(fidx_scratch *scratch);
@@ -157,9 +152,7 @@ fidx_status fidx_key_prepare(const fidx_reader *reader, fidx_predicate predicate
 fidx_status fidx_probe_groups(const fidx_reader *reader, const fidx_prepared_key *key,
                               uint32_t first_group, uint32_t count, fidx_group_probe *out);
 
-/* Fast Parquet EOF footer identity: SHA-256(u64_le(file_size) || footer || u32_le(footer_len)). */
 fidx_status fidx_parquet_identity(const char *parquet_path, uint8_t out[FIDX_SOURCE_BYTES]);
-
 const char *fidx_status_string(fidx_status status);
 
 #ifdef __cplusplus
