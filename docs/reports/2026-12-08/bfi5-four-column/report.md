@@ -29,6 +29,10 @@ The indexed four-column Parquet chunks total **2765.415 MB** compressed. Index-t
 
 These are matched offline observations. BFI is smaller; any speed advantage below refers to this corpus, representative queries and reader path.
 
+The [BFI architecture](architecture.md) describes native payload construction,
+finalization and pruning. [Run details](run-details.md) expose the complete
+trial matrix, accepted and failed controls, test evidence and sanitized receipts.
+
 ## Current deployed version
 
 Read-only `tm_ops` SSH through `ssh -J j` identified four worker processes using Tide **1.1.0.8194**, StreamEngine `6225112be738776a8acb32875e0a6aa616dca8da`, and FringeDB `40547f42b157158fbe78597a7c032623e292e0e5`. The bounded census found **49 BFI5 version-2 headers and 7 unavailable files** among 56 selected paths. Selection is not a whole-fleet census. The common archive and 158 exported headers matched the immutable revision. Only `bfi5_writer.cc.o` was extracted from its native v2 archive.

@@ -1,0 +1,85 @@
+{
+  "schema": "fidx-bfi5-exposed-run-evidence/v1",
+  "archive": "../evidence.tar.gz",
+  "archive_sha256": "19ef15b65f9798dfd835fcb67c3925e4cc92b86b5f72346fafbd49345d4dbb76",
+  "disclosure": "Copied from the existing sanitized archive without transformation.",
+  "entries": [
+    {
+      "file": "build-final.json",
+      "archive_member": "build-final.json",
+      "bytes": 5432,
+      "sha256": "6a12460a835abc2f24dd76a1d586db926f4a3bdaad9ca5c5e40481984a29e959",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "run-accepted.json",
+      "archive_member": "run-accepted.json",
+      "bytes": 9892,
+      "sha256": "13b495cee061733847d093f7e59201609c1ada62c65d818e816b569f3cefad75",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "verification.json",
+      "archive_member": "verification.json",
+      "bytes": 111,
+      "sha256": "d74e1d4df2a702de0c5d6a409c6b3c24ece0a0baeda44a34f9567430c6ae7b0b",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "campaign.jsonl",
+      "archive_member": "campaign.jsonl",
+      "bytes": 962691,
+      "sha256": "93b7ed8c59c9d26758adbd2b32a98b5d9bdbd79c1f7e25fafca846848604e287",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "checks-final.json",
+      "archive_member": "checks-final.json",
+      "bytes": 5843,
+      "sha256": "01f0b5f61055c3119a3ea5dcbcc3104f4f51cee7f91bd22168c32a482454bee7",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "pipeline-current.json",
+      "archive_member": "pipeline-current.json",
+      "bytes": 5750,
+      "sha256": "b332a60ba56bb1adbe34e1a685d880d02c9bb13305069b93c7fd30e5d0376cea",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "merge-proof.json",
+      "archive_member": "merge-proof.json",
+      "bytes": 453,
+      "sha256": "0c3502c1a294115a332de97fdc6fdfc0e8bc80c6b0707ff3fd1e73a163f5e745",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "tests-safe.log",
+      "archive_member": "tests-safe.log",
+      "bytes": 6282,
+      "sha256": "368624602a0e5f64f8292e7fdfc8d009ca07da6049c734d6de17213093dbcd97",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "dev-check-final.log",
+      "archive_member": "dev-check-final.log",
+      "bytes": 452795,
+      "sha256": "aa4406ffc73a2b20ae3016fbda70f2306eafc748d11ee6b95806ab453209ac45",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "run-v2.log",
+      "archive_member": "run-v2.log",
+      "bytes": 852,
+      "sha256": "fabeda4d449de0deaefb3e91f90354e3fb1711a46df701d62f40c1df1807bcd6",
+      "byte_identical_to_archive_member": true
+    },
+    {
+      "file": "evidence-manifest.json",
+      "archive_member": "evidence-manifest.json",
+      "bytes": 6594,
+      "sha256": "fdfff817983d29d57e7ef27c4a51597d43f643d40582c0ee63a7b44626202f0d",
+      "byte_identical_to_archive_member": true
+    }
+  ]
+}

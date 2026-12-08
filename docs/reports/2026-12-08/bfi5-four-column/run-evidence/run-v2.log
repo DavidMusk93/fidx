@@ -1,0 +1,6 @@
+WARNING: Logging before InitGoogleLogging() is written to STDERR
+I1208 20:40:13.194473 1854122 bfi5_writer.cc:921] event=bfi5_summary_skipped tenant= table= block= column=domain reason=sbbf_column projected_summary_bytes=29544 detail_bytes=14368
+I1208 20:40:13.194730 1854122 bfi5_writer.cc:921] event=bfi5_summary_skipped tenant= table= block= column=url_uri reason=sbbf_column projected_summary_bytes=29512 detail_bytes=14336
+I1208 20:40:13.194813 1854122 bfi5_writer.cc:921] event=bfi5_summary_skipped tenant= table= block= column=log_id reason=sbbf_column projected_summary_bytes=29448 detail_bytes=14336
+I1208 20:40:13.194890 1854122 bfi5_writer.cc:921] event=bfi5_summary_skipped tenant= table= block= column=device_id reason=sbbf_column projected_summary_bytes=29736 detail_bytes=14400
+four-column-replay: four-column BFI has a NOT_BUILT column

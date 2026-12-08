@@ -1,0 +1,9 @@
+{
+  "status": "merged",
+  "source_commit": "a308cb4604bd4b7e7c67848b4d48bb67eb5c51fa",
+  "target_commit": "072b2461d24a0c036a5e6f6011d6f4da5e5fc662",
+  "mr": "https://code.byted.org/sunmingqiang/cmake-foundation/merge_requests/124",
+  "method": "task-owned branch, immediate SHA readback, exact merged parents/tree verified",
+  "already_merged_before_command": true,
+  "limitation": "Codebase merge API exposes no server-side expected-SHA parameter."
+}

@@ -1,0 +1,144 @@
+{
+  "artifacts": {
+    "campaign.jsonl": {
+      "bytes": 962691,
+      "sha256": "93b7ed8c59c9d26758adbd2b32a98b5d9bdbd79c1f7e25fafca846848604e287"
+    },
+    "contract.fidx": {
+      "bytes": 669628,
+      "sha256": "d9f4d81eb0a9210b2336d2948ef73ce9021f6ab8be7c54ccb22211d42304a483"
+    },
+    "verification.json": {
+      "bytes": 111,
+      "sha256": "d74e1d4df2a702de0c5d6a409c6b3c24ece0a0baeda44a34f9567430c6ae7b0b"
+    }
+  },
+  "build_sha256": "3e0292dfe6c2f19dd864c0d8e8bf426db0a8e7f7ade9dd09e6085e35847c4e12",
+  "duration_seconds": 812.019317127,
+  "input": "/work/input",
+  "input_files": {
+    "01/cases.json": "a22a3506a8576e2a9a1b7dffc492031118700aec74878c23494bce0cb5bb0712",
+    "01/oracle.rows": "9cac35e64982cb4f4efc5bc94f75ed0c4bb84bc77be8c244d2fd7dab6bac2600",
+    "01/workload.bin": "f9a107272e71421f716b2b446dfbd76cf3700e062f7279cac7a3b8dac001acbb",
+    "02/cases.json": "a10a24c56455d5f224b590d69e20711fecac6130037eec612927db6b6d62ec4f",
+    "02/oracle.rows": "d59ee7f7d7b5ea4082fbb26c63cd362ae08a36f4ecadaa8325f3de26af4d68bc",
+    "02/workload.bin": "4533584dc8cf551e2f5083cb1ce54a558915b9bcc03c8335c28d9bf2f38410a8",
+    "03/cases.json": "5f399d4d4076f38cd2de985b66651eb5aad6d5e89823c22ab7febd481f89ea64",
+    "03/oracle.rows": "6f0224adb30b69be20f6e04f9ee5c2920305d1ca62d55bfc7f3b67e63ddbbeba",
+    "03/workload.bin": "36d283632d735ec82c081b48d52d4043b78f96c9065afe0c16f898a150320b83",
+    "101/cases.json": "99b505b8eca0e0753ec8a4886b4b9a36ddfe48708a141cbebf175341253c1aec",
+    "101/data.parquet": "cbf6cde2f80a749d846adaed93f89fd5881561ec10fb28ca3ee83df7e0d09940",
+    "101/oracle.rows": "f65164b8db8c0536307b62f83a421c676a82fe99a1321483f7d8961206acaa30",
+    "101/workload.bin": "2cb174ef844a4c676c73d38db6b86cc56abc1aec9dde8967732b9867d5b909e5",
+    "102/cases.json": "aaa801bf64d6e9a6d9f5ff462f49e3198fdef5c290269b9d5bdeceac5c81987c",
+    "102/data.parquet": "c36852fb1f0e2a73ebfc0e4f3fdecebbfecdbd8725fcb1ed84cbfa053edd5cad",
+    "102/oracle.rows": "f65164b8db8c0536307b62f83a421c676a82fe99a1321483f7d8961206acaa30",
+    "102/workload.bin": "2cb174ef844a4c676c73d38db6b86cc56abc1aec9dde8967732b9867d5b909e5",
+    "datasets.txt": "0f216e7f874772396c59ab5a6159faf7030e93198e12c96daf85229d3b67d854"
+  },
+  "kind": "in-place-run",
+  "output": "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/runs/run-lGVmjp",
+  "plan_sha256": "9f894cf92731054a308fed11c474af24938645b6873ab630071de365ad1fe35a",
+  "status": "passed",
+  "steps": [
+    {
+      "audit": {
+        "command": [
+          "/work/bundle-current/lib/ld-linux-x86-64.so.2",
+          "--inhibit-cache",
+          "--library-path",
+          "/work/bundle-current/lib",
+          "--list",
+          "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build/replay"
+        ],
+        "loader_sha256": "3e7cb1a5fa4d540f582dddfdb0c69958eca738ba8d60c0bbb6719f091192f33f",
+        "providers": {
+          "/work/bundle-current/lib/ld-linux-x86-64.so.2": "3e7cb1a5fa4d540f582dddfdb0c69958eca738ba8d60c0bbb6719f091192f33f",
+          "/work/bundle-current/lib/libarrow.so.800": "3ff7984242cdac4ca0a439721d4324940f5f3df0b4c4adac67ce97361c92381a",
+          "/work/bundle-current/lib/libc.so.6": "dedb887a5c49294ecd850d86728a0744c0e7ea780be8de2d4fc89f6948386937",
+          "/work/bundle-current/lib/libcrypto.so.1.1": "041659188019a9c023c9046b0c1c30e9672de9c27d4d76da03b192954d55cecb",
+          "/work/bundle-current/lib/libdl.so.2": "c60003f02517b92fafa2b06a3c8a7b18dccc4c17f1ad76b30f41445ea92bf178",
+          "/work/bundle-current/lib/libgcc_s.so.1": "7557f83a5769d557bdf0bfd81220e4af0c7c5bb7a2a61daf3af66918fe077e7a",
+          "/work/bundle-current/lib/libgflags.so.2.2": "13b506ef37e58c14119bacacfd8a22e7811a4d2b155f4e09513ce78dacd8cf3a",
+          "/work/bundle-current/lib/libglog.so.0": "5f554acae5d1572d4bd517b672053eecdbe756d0df545900b19f5386ad02233f",
+          "/work/bundle-current/lib/libjemalloc.so.2": "e09ae02a3f059eaf0f035e919db1853fa6f3b8420b0a7e7959b623094d276b5a",
+          "/work/bundle-current/lib/liblz4.so.1": "a00b610e031a9687eb643ab64132a88afbd89cc6417efede4d02a52972fc4e3a",
+          "/work/bundle-current/lib/liblzma.so.5": "5b8415cf12090162ee1086681eb2183c509962ffafed315225780a49aa35a205",
+          "/work/bundle-current/lib/libm.so.6": "b086093ac75af8a01454d29a8fd6ee8b32881b72d9d458d4dfccc8d2b07433c4",
+          "/work/bundle-current/lib/libparquet.so.800": "f72b1695677294edb2924ad6f0e9e25e5ab3c2c77e98cffa677165e5bf53202e",
+          "/work/bundle-current/lib/libpthread.so.0": "41301d838040c1d334362417ddfeb068a21f56b807d9f3b0081aec9c1730f6cc",
+          "/work/bundle-current/lib/libre2.so.9": "ae0b93bbb77603c1e286a7a644fc873ebf706a48e5bf975304e4c0ba037387d8",
+          "/work/bundle-current/lib/librt.so.1": "11211055deebaec92ceb507ec8dc356e7225abd2914b1a8be2a7a0f284ac7c87",
+          "/work/bundle-current/lib/libsnappy.so.1": "26e3a52a5dfca48c472cc9d852cf315b44254dbaa2ae75ce3312dd38fdab87d2",
+          "/work/bundle-current/lib/libstdc++.so.6": "b62f36dd7e4926c64debe131d5bc55e32abfd9fe3f6306c08388fcc43b50cce0",
+          "/work/bundle-current/lib/libunwind.so.8": "07241711415e746d476486ff1e2afc81ec5ede2ec435ccabfaa7e4c1e28ef949",
+          "/work/bundle-current/lib/libzstd.so.1": "9ce4e577c43f112a7c8a7d4b702d11d09d09e900154cd11d12564dc90314d929"
+        }
+      },
+      "command": [
+        "/work/bundle-current/lib/ld-linux-x86-64.so.2",
+        "--inhibit-cache",
+        "--library-path",
+        "/work/bundle-current/lib",
+        "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build/replay",
+        "build",
+        "/work/input/101/data.parquet",
+        "/work/input/101",
+        "--sidecar",
+        "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/runs/run-lGVmjp/contract.fidx"
+      ],
+      "duration_seconds": 0.837211802,
+      "log": "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/runs/run-lGVmjp/step-0.log",
+      "status": "passed",
+      "udf": "replay"
+    },
+    {
+      "audit": {
+        "command": [
+          "/work/bundle-current/lib/ld-linux-x86-64.so.2",
+          "--inhibit-cache",
+          "--library-path",
+          "/work/bundle-current/lib",
+          "--list",
+          "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build/campaign"
+        ],
+        "loader_sha256": "3e7cb1a5fa4d540f582dddfdb0c69958eca738ba8d60c0bbb6719f091192f33f",
+        "providers": {
+          "/work/bundle-current/lib/ld-linux-x86-64.so.2": "3e7cb1a5fa4d540f582dddfdb0c69958eca738ba8d60c0bbb6719f091192f33f",
+          "/work/bundle-current/lib/libarrow.so.800": "3ff7984242cdac4ca0a439721d4324940f5f3df0b4c4adac67ce97361c92381a",
+          "/work/bundle-current/lib/libc.so.6": "dedb887a5c49294ecd850d86728a0744c0e7ea780be8de2d4fc89f6948386937",
+          "/work/bundle-current/lib/libcrypto.so.1.1": "041659188019a9c023c9046b0c1c30e9672de9c27d4d76da03b192954d55cecb",
+          "/work/bundle-current/lib/libdl.so.2": "c60003f02517b92fafa2b06a3c8a7b18dccc4c17f1ad76b30f41445ea92bf178",
+          "/work/bundle-current/lib/libgcc_s.so.1": "7557f83a5769d557bdf0bfd81220e4af0c7c5bb7a2a61daf3af66918fe077e7a",
+          "/work/bundle-current/lib/libgflags.so.2.2": "13b506ef37e58c14119bacacfd8a22e7811a4d2b155f4e09513ce78dacd8cf3a",
+          "/work/bundle-current/lib/libglog.so.0": "5f554acae5d1572d4bd517b672053eecdbe756d0df545900b19f5386ad02233f",
+          "/work/bundle-current/lib/libjemalloc.so.2": "e09ae02a3f059eaf0f035e919db1853fa6f3b8420b0a7e7959b623094d276b5a",
+          "/work/bundle-current/lib/liblz4.so.1": "a00b610e031a9687eb643ab64132a88afbd89cc6417efede4d02a52972fc4e3a",
+          "/work/bundle-current/lib/liblzma.so.5": "5b8415cf12090162ee1086681eb2183c509962ffafed315225780a49aa35a205",
+          "/work/bundle-current/lib/libm.so.6": "b086093ac75af8a01454d29a8fd6ee8b32881b72d9d458d4dfccc8d2b07433c4",
+          "/work/bundle-current/lib/libparquet.so.800": "f72b1695677294edb2924ad6f0e9e25e5ab3c2c77e98cffa677165e5bf53202e",
+          "/work/bundle-current/lib/libpthread.so.0": "41301d838040c1d334362417ddfeb068a21f56b807d9f3b0081aec9c1730f6cc",
+          "/work/bundle-current/lib/libre2.so.9": "ae0b93bbb77603c1e286a7a644fc873ebf706a48e5bf975304e4c0ba037387d8",
+          "/work/bundle-current/lib/librt.so.1": "11211055deebaec92ceb507ec8dc356e7225abd2914b1a8be2a7a0f284ac7c87",
+          "/work/bundle-current/lib/libsnappy.so.1": "26e3a52a5dfca48c472cc9d852cf315b44254dbaa2ae75ce3312dd38fdab87d2",
+          "/work/bundle-current/lib/libstdc++.so.6": "b62f36dd7e4926c64debe131d5bc55e32abfd9fe3f6306c08388fcc43b50cce0",
+          "/work/bundle-current/lib/libunwind.so.8": "07241711415e746d476486ff1e2afc81ec5ede2ec435ccabfaa7e4c1e28ef949",
+          "/work/bundle-current/lib/libzstd.so.1": "9ce4e577c43f112a7c8a7d4b702d11d09d09e900154cd11d12564dc90314d929"
+        }
+      },
+      "command": [
+        "/work/bundle-current/lib/ld-linux-x86-64.so.2",
+        "--inhibit-cache",
+        "--library-path",
+        "/work/bundle-current/lib",
+        "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build/campaign",
+        "/work/input",
+        "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/runs/run-lGVmjp"
+      ],
+      "duration_seconds": 807.689080869,
+      "log": "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/runs/run-lGVmjp/step-1.log",
+      "status": "passed",
+      "udf": "campaign"
+    }
+  ]
+}

@@ -15,6 +15,9 @@ verified_by:
 
 # Reproduce the four-column current-BFI comparison
 
+Read [run details](run-details.md) for the accepted matrix and receipt identities,
+and [architecture](architecture.md) for the native and offline build boundaries.
+
 Use the frozen sources in [code/](code/README.md) or the exact CF commit
 identified in [source-provenance.json](source-provenance.json). No Flowkit applet
 is needed for replay. The operator supplies the private native SDK archives,

@@ -1,0 +1,125 @@
+{
+  "artifacts": {
+    "build/campaign": "46e97c09bbe9f5c0c73446ac66b4a782cb58176bfaafac176869604403ff7359",
+    "build/replay": "fe1eef342bb41ddd07be941be2aea1ce82739156026c761c8c319bd23e3bfc15"
+  },
+  "commands": [
+    [
+      "/opt/cmake-foundation/state/tools/5f3c78134b02de8129ace8fb34d4b51159b1761818bdce3f707ccf41698bc813/venv/bin/cmake",
+      "-S",
+      "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/project",
+      "-B",
+      "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build",
+      "-G",
+      "Ninja",
+      "-DCMAKE_MAKE_PROGRAM=/opt/cmake-foundation/state/tools/5f3c78134b02de8129ace8fb34d4b51159b1761818bdce3f707ccf41698bc813/venv/bin/ninja",
+      "-DCMAKE_CXX_COMPILER=/usr/bin/g++",
+      "-DCMAKE_CXX_FLAGS=-B/opt/cmake-foundation/state/tools/5f3c78134b02de8129ace8fb34d4b51159b1761818bdce3f707ccf41698bc813/mold/libexec/mold",
+      "-DCMAKE_BUILD_TYPE=Release"
+    ],
+    [
+      "/opt/cmake-foundation/state/tools/5f3c78134b02de8129ace8fb34d4b51159b1761818bdce3f707ccf41698bc813/venv/bin/cmake",
+      "--build",
+      "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build",
+      "-j",
+      "2",
+      "--target",
+      "replay",
+      "campaign"
+    ]
+  ],
+  "duration_seconds": 16.426208838,
+  "environment": "00fc2651e746d46cb4dad177e2759d313b8851d42f37aba283753642d392a9b7",
+  "jobs": 2,
+  "kind": "in-place-build",
+  "logs": [
+    "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build-0.log",
+    "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build-1.log",
+    "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build-audit-replay.log",
+    "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/build-audit-campaign.log"
+  ],
+  "phase": "audit:campaign",
+  "plan_sha256": "9f894cf92731054a308fed11c474af24938645b6873ab630071de365ad1fe35a",
+  "reused": false,
+  "runtime": {
+    "attestation": {
+      "image": "hub.byted.org/compile/buster_cpp:1.0.0.32@sha256:77ed51ecf7c0ffebd92af57ec473d369dfec482f8b53b0f995c26c5c21ca9be7",
+      "image_id": "sha256:d36628662fddffd58109549f5ebe5a88c69f4bb510db0a6da55ca2d8bc2313f2",
+      "kind": "cmake-foundation-environment",
+      "lock_digest": "00fc2651e746d46cb4dad177e2759d313b8851d42f37aba283753642d392a9b7",
+      "platform": "linux/amd64",
+      "schema": 1
+    },
+    "container_runtime": "docker",
+    "forbidden_paths_checked": [
+      "/opt/tiger/typhoon-blade",
+      "/usr/bin/blade",
+      "/usr/local/bin/blade"
+    ],
+    "lock_digest": "00fc2651e746d46cb4dad177e2759d313b8851d42f37aba283753642d392a9b7",
+    "locked_image": "hub.byted.org/compile/buster_cpp:1.0.0.32@sha256:77ed51ecf7c0ffebd92af57ec473d369dfec482f8b53b0f995c26c5c21ca9be7",
+    "locked_image_id": "sha256:d36628662fddffd58109549f5ebe5a88c69f4bb510db0a6da55ca2d8bc2313f2",
+    "platform": "linux/amd64",
+    "required_paths_checked": [
+      "/bin/bash",
+      "/usr/bin/ar",
+      "/usr/bin/curl",
+      "/usr/bin/g++",
+      "/usr/bin/gcc",
+      "/usr/bin/gcc-ar",
+      "/usr/bin/gcc-ranlib",
+      "/usr/bin/git",
+      "/usr/bin/make",
+      "/usr/bin/pkg-config",
+      "/usr/bin/ranlib",
+      "/usr/bin/readelf",
+      "/bin/tar",
+      "/lib64/ld-linux-x86-64.so.2"
+    ],
+    "version_checks": [
+      {
+        "command": [
+          "/usr/bin/gcc",
+          "--version"
+        ],
+        "contains": "8.3.0",
+        "output": "gcc (Debian 8.3.0-6) 8.3.0\nCopyright (C) 2018 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+      },
+      {
+        "command": [
+          "/usr/bin/g++",
+          "--version"
+        ],
+        "contains": "8.3.0",
+        "output": "g++ (Debian 8.3.0-6) 8.3.0\nCopyright (C) 2018 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+      },
+      {
+        "command": [
+          "/usr/bin/getconf",
+          "GNU_LIBC_VERSION"
+        ],
+        "contains": "glibc 2.28",
+        "output": "glibc 2.28"
+      },
+      {
+        "command": [
+          "/usr/bin/git",
+          "--version"
+        ],
+        "contains": "git version 2.20.1",
+        "output": "git version 2.20.1"
+      },
+      {
+        "command": [
+          "/usr/bin/make",
+          "--version"
+        ],
+        "contains": "GNU Make 4.2.1",
+        "output": "GNU Make 4.2.1\nBuilt for x86_64-pc-linux-gnu\nCopyright (C) 1988-2016 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\nThis is free software: you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law."
+      }
+    ]
+  },
+  "status": "passed",
+  "tools": "5f3c78134b02de8129ace8fb34d4b51159b1761818bdce3f707ccf41698bc813",
+  "workspace": "/opt/cmake-foundation/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871"
+}

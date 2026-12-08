@@ -30,6 +30,11 @@ harness is needed. The same bundle is retained in Flowkit at
 
 The latest same-work comparison is [current BFI5 on four matched columns](bfi5-four-column/report.md). It uses the deployed BFI5 v2 implementation, four complete-value FIDX `h(r)` members and three paired generation/filter trials. The older reports remain historical evidence with their own corpus, query and coverage limits.
 
+Its dedicated [BFI architecture](bfi5-four-column/architecture.md) and
+[run details](bfi5-four-column/run-details.md) include native format and
+fallback behavior, the exact trial matrix, failed controls, and standalone
+sanitized [run evidence](bfi5-four-column/run-evidence/index.json).
+
 On the controlled ID corpus, full hashing is 4.74x faster warm and 1.86x faster
 cold for the measured one-hit log representatives. Device hit selections and
 page reads are identical between pipelines. Full hashing rejects suffix-sharing

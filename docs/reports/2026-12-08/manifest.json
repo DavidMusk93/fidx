@@ -146,8 +146,16 @@
     {
       "file": "bfi5-four-column/SHA256SUMS",
       "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/SHA256SUMS",
-      "original_sha256": "be5dea93ee03a7dcbed5385132f1d500e0d3bc78107c68c9758048f08d09fb31",
-      "published_sha256": "be5dea93ee03a7dcbed5385132f1d500e0d3bc78107c68c9758048f08d09fb31",
+      "original_sha256": "258cfd73a15314acd36e200439740e56d9a60564a75e1eed58d71157d350788d",
+      "published_sha256": "258cfd73a15314acd36e200439740e56d9a60564a75e1eed58d71157d350788d",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/architecture.md",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/architecture.md",
+      "original_sha256": "51472f8dcd13883986839e1a1c2f11b863227fac7491a47c610737e6ff8a9e04",
+      "published_sha256": "51472f8dcd13883986839e1a1c2f11b863227fac7491a47c610737e6ff8a9e04",
       "byte_identical": true,
       "change": null
     },
@@ -156,6 +164,14 @@
       "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/code/README.md",
       "original_sha256": "9d82f96a768c17d94078fea117742d49f441e7023e242be24bbcf50b79f95d3f",
       "published_sha256": "9d82f96a768c17d94078fea117742d49f441e7023e242be24bbcf50b79f95d3f",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/code/__pycache__/analyze.cpython-312.pyc",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/code/__pycache__/analyze.cpython-312.pyc",
+      "original_sha256": "22a92cf088fa53986ddacab2097b4f19b090eebe2e3aecea6cdfcc6285fd1aa2",
+      "published_sha256": "22a92cf088fa53986ddacab2097b4f19b090eebe2e3aecea6cdfcc6285fd1aa2",
       "byte_identical": true,
       "change": null
     },
@@ -290,16 +306,16 @@
     {
       "file": "bfi5-four-column/report.md",
       "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/report.md",
-      "original_sha256": "ea206b935aa8ceb2038d840932ff8deb26f9f92b0d3a272d9ef07ba8afba8199",
-      "published_sha256": "ea206b935aa8ceb2038d840932ff8deb26f9f92b0d3a272d9ef07ba8afba8199",
+      "original_sha256": "bc53d6607ac70e1d4800f89ab0aada74857873996a0440ba6f2037f328241794",
+      "published_sha256": "bc53d6607ac70e1d4800f89ab0aada74857873996a0440ba6f2037f328241794",
       "byte_identical": true,
       "change": null
     },
     {
       "file": "bfi5-four-column/reproduce.md",
       "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/reproduce.md",
-      "original_sha256": "66848c5ebf43397446ca93af084705a1e25d752fbb4576dde819d072c713b72a",
-      "published_sha256": "66848c5ebf43397446ca93af084705a1e25d752fbb4576dde819d072c713b72a",
+      "original_sha256": "b660e2d6bbcde92c6e8f16bde9a8fc66c1bfa99b4051e23d4b711abef0bb5cc4",
+      "published_sha256": "b660e2d6bbcde92c6e8f16bde9a8fc66c1bfa99b4051e23d4b711abef0bb5cc4",
       "byte_identical": true,
       "change": null
     },
@@ -308,6 +324,110 @@
       "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/results.json",
       "original_sha256": "ea33bc0d05d751997c5d69e08f7af99e6fc6249b849a7d59b8c26801642f222a",
       "published_sha256": "ea33bc0d05d751997c5d69e08f7af99e6fc6249b849a7d59b8c26801642f222a",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-details.md",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-details.md",
+      "original_sha256": "2a5feec9c7869341754e32bf5a5e1fa9c8d2e56296a8901bab14c72e58418373",
+      "published_sha256": "2a5feec9c7869341754e32bf5a5e1fa9c8d2e56296a8901bab14c72e58418373",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/build-final.json",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/build-final.json",
+      "original_sha256": "6a12460a835abc2f24dd76a1d586db926f4a3bdaad9ca5c5e40481984a29e959",
+      "published_sha256": "6a12460a835abc2f24dd76a1d586db926f4a3bdaad9ca5c5e40481984a29e959",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/campaign.jsonl",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/campaign.jsonl",
+      "original_sha256": "93b7ed8c59c9d26758adbd2b32a98b5d9bdbd79c1f7e25fafca846848604e287",
+      "published_sha256": "93b7ed8c59c9d26758adbd2b32a98b5d9bdbd79c1f7e25fafca846848604e287",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/checks-final.json",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/checks-final.json",
+      "original_sha256": "01f0b5f61055c3119a3ea5dcbcc3104f4f51cee7f91bd22168c32a482454bee7",
+      "published_sha256": "01f0b5f61055c3119a3ea5dcbcc3104f4f51cee7f91bd22168c32a482454bee7",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/dev-check-final.log",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/dev-check-final.log",
+      "original_sha256": "aa4406ffc73a2b20ae3016fbda70f2306eafc748d11ee6b95806ab453209ac45",
+      "published_sha256": "aa4406ffc73a2b20ae3016fbda70f2306eafc748d11ee6b95806ab453209ac45",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/evidence-manifest.json",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/evidence-manifest.json",
+      "original_sha256": "fdfff817983d29d57e7ef27c4a51597d43f643d40582c0ee63a7b44626202f0d",
+      "published_sha256": "fdfff817983d29d57e7ef27c4a51597d43f643d40582c0ee63a7b44626202f0d",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/index.json",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/index.json",
+      "original_sha256": "9572607b83193be06d22e240168054db36557f389ec519d8f1d84efdfbe75247",
+      "published_sha256": "9572607b83193be06d22e240168054db36557f389ec519d8f1d84efdfbe75247",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/merge-proof.json",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/merge-proof.json",
+      "original_sha256": "0c3502c1a294115a332de97fdc6fdfc0e8bc80c6b0707ff3fd1e73a163f5e745",
+      "published_sha256": "0c3502c1a294115a332de97fdc6fdfc0e8bc80c6b0707ff3fd1e73a163f5e745",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/pipeline-current.json",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/pipeline-current.json",
+      "original_sha256": "b332a60ba56bb1adbe34e1a685d880d02c9bb13305069b93c7fd30e5d0376cea",
+      "published_sha256": "b332a60ba56bb1adbe34e1a685d880d02c9bb13305069b93c7fd30e5d0376cea",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/run-accepted.json",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/run-accepted.json",
+      "original_sha256": "13b495cee061733847d093f7e59201609c1ada62c65d818e816b569f3cefad75",
+      "published_sha256": "13b495cee061733847d093f7e59201609c1ada62c65d818e816b569f3cefad75",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/run-v2.log",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/run-v2.log",
+      "original_sha256": "fabeda4d449de0deaefb3e91f90354e3fb1711a46df701d62f40c1df1807bcd6",
+      "published_sha256": "fabeda4d449de0deaefb3e91f90354e3fb1711a46df701d62f40c1df1807bcd6",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/tests-safe.log",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/tests-safe.log",
+      "original_sha256": "368624602a0e5f64f8292e7fdfc8d009ca07da6049c734d6de17213093dbcd97",
+      "published_sha256": "368624602a0e5f64f8292e7fdfc8d009ca07da6049c734d6de17213093dbcd97",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "bfi5-four-column/run-evidence/verification.json",
+      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/run-evidence/verification.json",
+      "original_sha256": "d74e1d4df2a702de0c5d6a409c6b3c24ece0a0baeda44a34f9567430c6ae7b0b",
+      "published_sha256": "d74e1d4df2a702de0c5d6a409c6b3c24ece0a0baeda44a34f9567430c6ae7b0b",
       "byte_identical": true,
       "change": null
     },
@@ -355,5 +475,7 @@
     "nmem": "nowledgemem://memory/47349bf6-9f13-4e00-a188-a01ea3d7eefb"
   },
   "current_four_column_cf_source": "a308cb4604bd4b7e7c67848b4d48bb67eb5c51fa",
-  "current_four_column_report": "bfi5-four-column/report.md"
+  "current_four_column_report": "bfi5-four-column/report.md",
+  "current_four_column_architecture": "bfi5-four-column/architecture.md",
+  "current_four_column_run_details": "bfi5-four-column/run-details.md"
 }
