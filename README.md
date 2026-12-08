@@ -7,20 +7,18 @@ local NVMe/SSD while Parquet stays on HDD or object storage.
 
 ## Design (First Principles, Final-Stage Only)
 
-- **Single dynamic-struct format (`FIDX` v1)**: 64-byte header + extensible
-  section directory (`ROWS`, `COLUMNS`, `FILTERS`, `BUCKETS`, `POSTINGS`,
-  `PAGE_MAP`) + single trailing hardware `CRC32C`. No legacy format baggage.
-- **Zero-copy `mmap`, zero hot-path CRC, zero allocations per query**:
-  `FIDX_OPEN_FAST` trusts immutable sidecars with structural bounds checks;
-  `FIDX_OPEN_VERIFY` / `fidx_verify_file()` validates the whole-file `CRC32C`
-  once on ingest/cache load.
-- **3-Tier x86_64 Lookup**:
-  - **Tier 0**: Contiguous 32-byte Split-Block Bloom filters (1 cache line/probe).
-  - **Tier 1**: Contiguous 96-byte 16-slot buckets probed with AVX2 `VPCMPEQW`
-    (SSE2 fallback), with unique `K == 1` row IDs **inlined directly in the
-    bucket** (zero posting I/O).
-  - **Tier 2**: Contiguous StreamVByte / 4-lane BP128 posting frames with
-    cost-ordered frame-skipping + galloping `fidx_and_into`.
+- **Entropy-optimal zero-redundancy layout (`FIDX` v1)**: 64-byte header +
+  dynamic section directory (`ROWS`, `COLUMNS`, `TAGS`, `REFS`, `POSTINGS`,
+  `PAGE_MAP`) + single trailing hardware `CRC32C`. No redundant Bloom filter
+  section and no legacy format baggage.
+- **1-cache-line miss, 2-cache-line inline hit**:
+  - **SoA `TAGS` (32 B / 16 × `u16` fp16, `0` = EMPTY sentinel)**: probed in 1
+    AVX2 `VPCMPEQW` (SSE2 fallback); misses terminate inside the same 32 B cache
+    line without touching `REFS` (**0.02% FPR**, 18.9–25.9 ns/group).
+  - **Entropy-adaptive `REFS`**: `REF16` (2 B/slot) when `rows <= 65,536` and
+    all keys are unique; `REF32` (4 B/slot) with `K == 1` inline rows otherwise.
+  - **Compact `POSTINGS`**: 1-byte header + StreamVByte for short postings
+    (`2 <= K < 128`), `0x80` + 16 B skip header + 4-lane BP128 for `K >= 128`.
 - **Single Hash (`XXH3-64`) & Fast EOF Parquet Identity (`< 1 ms`)**.
 
 See [docs/format.md](docs/format.md) and [include/fidx.h](include/fidx.h).
