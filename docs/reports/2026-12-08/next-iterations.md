@@ -1,7 +1,22 @@
+---
+doc_id: fidx-id-bench-next-iterations-2026-12-08
+kind: reference
+status: active
+authority: evidence
+applies_to:
+  - fidx-id-point-benchmarks
+depends_on:
+  - fidx-tide-bfi-2026-12-08
+supersedes: []
+verified_by:
+  - tide-bfi/results.json
+---
+
 # Continue the ID benchmark work
 
 Use the [controlled hash comparison](id-hash-comparison/report.md) as the
-pipeline-choice baseline. Keep each measured query a single full-value
+pipeline-choice baseline and the [CF Tide BFI3 report](tide-bfi/report.md) for
+the measured cross-index comparison. Keep each measured query a single full-value
 `log_id` or `device_id` equality predicate. Keep ordinary misses, suffix-sharing
 misses, one-hit and ten-hit cases separate; preserve case underfilling and
 source coverage.
@@ -10,9 +25,9 @@ source coverage.
 
 | Priority | Work | Evidence needed |
 | --- | --- | --- |
-| 1 | Compare FIDX with actual Tide BFI on identical ID keys | Exact oracle parity for every arm; BFI version/configuration/source identity; full recheck latency and read counters |
-| 2 | Evaluate making full-ID hashing the ID default | Same-corpus paired trials, suffix candidates, encoded per-ID bytes, null/empty/short/repeated IDs and fallback correctness |
-| 3 | Reduce device-hit page decode cost | Actual page/byte/decoded-row improvements; device hit selections already match between full and tail |
+| 1 | Evaluate making full-ID hashing the ID default | Same-corpus paired trials, suffix candidates, encoded per-ID bytes, null/empty/short/repeated IDs and fallback correctness |
+| 2 | Reduce device-hit page decode cost | Actual page/byte/decoded-row improvements; device hit selections already match between full and tail |
+| 3 | Explore the BFI storage/false-positive tradeoff | Vary bucket/hash policy with actual Tide code; measure candidate-group reads and complete recheck latency |
 | 4 | Broaden representative coverage | More preserved sources and keys; separate per-key distributions from the current representative totals |
 
 The source-01 one-hit log query is a useful regression case: full hashing
@@ -23,33 +38,38 @@ a selectivity benefit.
 
 ## Actual Tide BFI comparison
 
-**Status: not measured.** The FIDX `bench/bloom.py` implementation is Parquet
-split-block Bloom. It cannot stand in for Tide's BFI. Earlier Tide measurements
-on other workloads recorded candidate groups, storage and probe CPU; they did
-not provide this ID workload's end-to-end latency.
+**Status: completed through cf-framework.** All 600 real and 208 synthetic
+records match the ordered oracle. Warm BFI/full ratios are 15.62x for one-hit
+log representatives, 4.15x for one-hit device representatives, and 16.82x
+for the independent-point batch. BFI is faster on the sampled device
+suffix-sharing misses (0.43x). It occupies 70.255 MB for the two ID columns,
+versus 215.790 MB of full-ID FIDX column bytes. Ordinary absent BFI keys
+select false-positive groups and read Parquet data. Keep this case-specific
+evidence when choosing an index or changing bucket policy.
 
-The locally inspected current Tide/FringeDB source revision is
-`f35f61ea52c12973c7a10b12dad5cbf2831b5ba9`. Its BFI implementation is
+The measured Tide/FringeDB source revision is
+`40547f42b157158fbe78597a7c032623e292e0e5`. Its BFI implementation is
 `src/fringedb/common/block_filter_index.cc`, with the public internal interface
 in `src/fringedb/detail/block_filter_index.h` and the online builder in
 `src/fringedb/v2/storage/block_filter_index_builder.cc`.
-The older `src/fringedb/detail/block_filter_index.cc` path is obsolete at this
-revision. Source access and a matching Tide library/SDK are prerequisites for
-an actual BFI adapter; this public FIDX report pack does not distribute Tide
-source or that library.
+Source access and a matching Tide library/SDK remain prerequisites for
+rerunning the adapter; this public FIDX report pack does not distribute Tide
+source or that library. Follow [CF reproduction](tide-bfi/reproduce.md).
+FIDX's `bench/bloom.py` is a separate Parquet split-block Bloom implementation.
 
 BFI3's relevant API is `ConfigureHeader`, `StartNewRowGroup`,
 `UpdateHashSummaryForEach`, `WriteMerged`/`Read`, and
 `CandidateRowGroupsByHashSummary`. `AutoHashBucketCount(rows)` targets
 10 bits per row, rounds up to a power of two and clamps to `1 << 30`;
-single-hash operation is supported. Verify the online builder's effective
+the measured run uses one hash and the common bucket count based on the largest
+source row group. Verify the online builder's effective
 column policy, hash input and hash count instead of assuming those defaults
 describe every deployed index. BFI5 is a separate versioned path using
 `ConfigureBfi5`, `AddBfi5RowGroupPayload` and `ProbeBfi5`, with schema/name
 binding. Report the actual measured format and policy.
 
 Build each arm from the same preserved values, row-group boundaries, keys and
-ordered oracle. The proposed replay arms are native full scan, FIDX full hash,
+ordered oracle. The measured replay arms are native full scan, FIDX full hash,
 FIDX tail-eight and actual Tide BFI. For a BFI3 arm, turn its candidate-group
 bitmap into complete candidate row groups and recheck original values through
 the same native Parquet reader. A newer BFI path must use its actual selection
@@ -57,6 +77,7 @@ semantics. An unavailable or incomplete index must preserve exact results
 through fallback, rather than being treated as an empty match.
 
 ```text
+Layer 1: preserved inputs
 +-------------------------------------+
 | Parquet bytes, ID keys, exact oracle |
 +-------------------------------------+
@@ -94,7 +115,8 @@ identities, category counts, raw records, test details and limitations.
 Record failed hypotheses with their evidence so the next agent can avoid
 repeating them. Retain the same key-free report bundle in Flowkit.
 
-For the first Tide BFI report, completion means actual BFI code was built and
-run, every replay arm matched the same ordered oracle, and latency plus
-selection/read/storage counters were measured. Until then, keep its status
-as pending and avoid calling generic Bloom results a Tide comparison.
+The first Tide BFI3 report meets the comparison contract: actual BFI code
+was built and run, every arm matched the same ordered oracle, and latency
+plus selection/read/storage counters were measured. It measures the local
+candidate-group adapter, rather than Tide's full production planner.
+BFI5 and a production-reader comparison remain separate future experiments.

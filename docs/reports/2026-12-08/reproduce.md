@@ -1,5 +1,10 @@
 # Reproduce from a FIDX checkout
 
+For actual Tide BFI3 versus FIDX, use the separate
+[CF reproduction guide](tide-bfi/reproduce.md). It uses a matching Tide
+Arrow/Parquet 8 fork and fresh timings for every arm. The Arrow 20 instructions
+below reproduce the preceding FIDX-only experiments.
+
 All maintained preparation, replay and runner code is in FIDX's `bench/`
 directory. The full-versus-tail experiment script is included in this report's
 archive and imports only those FIDX modules. The original capture/publishing

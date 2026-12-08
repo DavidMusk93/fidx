@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "files": {
+    "bench/bfi_replay.cc": "b00babd5744c5d3b66f58460a7b6954c2dbdb8abc48b3be68563dde5ea5f1530",
+    "bench/parquet_replay.cc": "497e8097ece9dfeae2825afa809f807d3ec11d753bc00b3438fc3146d975dda9",
+    "bench/workload.h": "489e3b4d795b382130c2cd7b4c7d4e0bd545c4607ddfcc19295fe5140c5ca755",
+    "bench/workload.c": "49d2d0b57e0af8748653915c2a0e62262ec47e3f1e66e36ecaca1ddb0e21ca5d",
+    "include/fidx.h": "39df8c66690ce09560be2e001db5a1454752d46dfaef36dd853711c154cb5ac7"
+  },
+  "transitive_source_contract": "bfi_replay.cc includes parquet_replay.cc; workload.h includes fidx.h. These hashes supplement the explicit CF UDF source list.",
+  "production_library_changed": false,
+  "pipeline_variants": {
+    "full": "h(r)",
+    "tail8": "h(sub(r,-8,8))"
+  },
+  "c_library_sha256": "b0de3425b095a4b65f3ecd4e30ab7999a13e16d2b8dcf0665be12642b4191f0d",
+  "review": "code-review.md",
+  "fidx_base_revision": "cc0ac8d7a5b000cacae4cbcb3508e7a5b6659bb8",
+  "cf_auxiliary_files": {
+    "campaign.py": "25bb20873d0cfa3c879542b9a5e466e0bbcbecfff3264dfd405e100032c831ed",
+    "cf_campaign.cc": "6dd8401bdd351bf123cb9b89f62c7ee73a9a750d1676b594cdd60583b127b451",
+    "plugin-full.json": "9a9f1672043e013a86508baf798df6bc524c8577600e01315fa8e24ba5ef0867",
+    "plugin-tail8.json": "110e47fa011d6175c3556a372f397c45b4c2764a71ffe255df48d93111bcce1c"
+  }
+}

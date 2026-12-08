@@ -94,7 +94,63 @@
       "published_sha256": "a0fd69ca30aec2e878c69478afc763fadf3495bfce5328af24efa1c85bc24020",
       "byte_identical": true,
       "change": null
+    },
+    {
+      "file": "tide-bfi/code-review.md",
+      "flowkit_original": "outputs/fidx-tide-bfi-comparison-20261208/code-review.md",
+      "original_sha256": "9534ad764bc36f1ffe6f787529105df334891bb2eda9f147c3ca2ec39f70680f",
+      "published_sha256": "9534ad764bc36f1ffe6f787529105df334891bb2eda9f147c3ca2ec39f70680f",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "tide-bfi/evidence.tar.gz",
+      "flowkit_original": "outputs/fidx-tide-bfi-comparison-20261208/evidence.tar.gz",
+      "original_sha256": "8192e10c754a8294dbda33361f59d80fe62e090336790cca933922c508e932be",
+      "published_sha256": "8192e10c754a8294dbda33361f59d80fe62e090336790cca933922c508e932be",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "tide-bfi/report.md",
+      "flowkit_original": "outputs/fidx-tide-bfi-comparison-20261208/report.md",
+      "original_sha256": "6c17b038e6b10daa007f1c5f3ca80c32629e4aaf4ea36d1ac82fa4f1e750fe07",
+      "published_sha256": "6c17b038e6b10daa007f1c5f3ca80c32629e4aaf4ea36d1ac82fa4f1e750fe07",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "tide-bfi/reproduce.md",
+      "flowkit_original": "outputs/fidx-tide-bfi-comparison-20261208/reproduce.md",
+      "original_sha256": "588ea4f2f95c01a24e8f6aa7ce42e201ed933b20891049b0584fb1f371453223",
+      "published_sha256": "588ea4f2f95c01a24e8f6aa7ce42e201ed933b20891049b0584fb1f371453223",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "tide-bfi/results.json",
+      "flowkit_original": "outputs/fidx-tide-bfi-comparison-20261208/results.json",
+      "original_sha256": "ce032262ede6cbde84cd35d5259e74aff089fa83840f8ba7cfce3029ce9fe18f",
+      "published_sha256": "ce032262ede6cbde84cd35d5259e74aff089fa83840f8ba7cfce3029ce9fe18f",
+      "byte_identical": true,
+      "change": null
+    },
+    {
+      "file": "tide-bfi/source-provenance.json",
+      "flowkit_original": "outputs/fidx-tide-bfi-comparison-20261208/source-provenance.json",
+      "original_sha256": "46ffd9d3cf784ad4c4e869f81d4fc679ad855eb7b7d140e8fa3adeea04241152",
+      "published_sha256": "46ffd9d3cf784ad4c4e869f81d4fc679ad855eb7b7d140e8fa3adeea04241152",
+      "byte_identical": true,
+      "change": null
     }
   ],
-  "tide_bfi_comparison": "not measured in this pack"
+  "tide_bfi_comparison": {
+    "status": "measured",
+    "report": "tide-bfi/report.md",
+    "tide_revision": "40547f42b157158fbe78597a7c032623e292e0e5",
+    "real_records": 600,
+    "synthetic_records": 208,
+    "runtime": "cf-framework in-place; matching Arrow/Parquet 8 fork",
+    "original_outputs": "outputs/fidx-tide-bfi-comparison-20261208"
+  }
 }

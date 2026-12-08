@@ -8,6 +8,9 @@
 #include <parquet/column_reader.h>
 #include <parquet/encoding.h>
 #include <parquet/file_reader.h>
+#ifdef FIDX_TIDE_ARROW8
+#include <parquet/page_index.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -260,14 +263,20 @@ Buffer read(File &file, Range range, Metrics &io) {
 std::unique_ptr<parquet::PageReader>
 pager(const std::shared_ptr<arrow::io::BufferReader> &input, const Chunk &chunk,
       uint32_t rows) {
+#ifdef FIDX_TIDE_ARROW8
+  return parquet::PageReader::Open(input, rows, chunk.codec);
+#else
   parquet::ReaderProperties props;
+#if ARROW_VERSION_MAJOR >= 16
   props.set_page_checksum_verification(true);
+#endif
   return parquet::PageReader::Open(input, rows, chunk.codec, props
 #if ARROW_VERSION_MAJOR >= 25
                                    ,
                                    *chunk.descriptor
 #endif
   );
+#endif
 }
 
 /* PageReader peeks before consuming the header. Remember that position
@@ -278,7 +287,8 @@ public:
   int64_t pageStart() const { return page_start_; }
 
 protected:
-  arrow::Result<std::string_view> DoPeek(int64_t size) override {
+  auto DoPeek(int64_t size) -> decltype(
+      std::declval<arrow::io::BufferReader &>().Peek(size)) override {
     ARROW_ASSIGN_OR_RAISE(page_start_, DoTell());
     return BufferReader::DoPeek(size);
   }
@@ -296,6 +306,22 @@ public:
   void set_max_page_header_size(uint32_t size) override {
     reader_->set_max_page_header_size(size);
   }
+
+#ifdef FIDX_TIDE_ARROW8
+  bool Eof() override { return reader_->Eof(); }
+  bool is_aligned() override { return reader_->is_aligned(); }
+  std::shared_ptr<parquet::Page>
+  NextPage(int64_t, const std::shared_ptr<parquet::SelectContext> &selection,
+           int64_t *skip_values, int64_t *revert_values) override {
+    require(!selection,
+            "page recording requires an unselected sequential read");
+    if (skip_values)
+      *skip_values = 0;
+    if (revert_values)
+      *revert_values = 0;
+    return NextPage();
+  }
+#endif
 
   std::shared_ptr<parquet::Page> NextPage() override {
     auto page = reader_->NextPage();

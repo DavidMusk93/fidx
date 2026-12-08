@@ -8,7 +8,10 @@ PyArrow is needed for workload preparation and integration tests.
 Measured ID point-query reports, test evidence and the full-ID/tail-eight
 comparison recipe are in
 [docs/reports/2026-12-08](../docs/reports/2026-12-08/README.md).
-That bundle also specifies the pending comparison with actual Tide BFI.
+That bundle includes the completed [actual Tide BFI3 comparison](../docs/reports/2026-12-08/tide-bfi/report.md)
+and [CF build/replay instructions](../docs/reports/2026-12-08/tide-bfi/reproduce.md).
+`bfi_replay.cc` requires the matching private Tide SDK; it reuses
+`parquet_replay.cc` for exact full-ID Parquet rechecking.
 
 ```sh
 mkdir -p /tmp/fidx/replay

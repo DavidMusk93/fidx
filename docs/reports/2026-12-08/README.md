@@ -10,6 +10,7 @@ harness is needed. The same bundle is retained in Flowkit at
 | [Real baseline](real-baseline/report.md) | `bb9eb495d26b5b9ce750a6b86f3152133830a83d` | 14,132,412 rows; four columns; historical single predicates and conjunctions | 36 |
 | [ID tail-eight](id-tail8/report.md) | `a18ba4a38746e454f316d98c96a6ebc74d3dca00` | 14,051,789 rows; 113 independent ID equality queries | 300 |
 | [Full-ID versus tail-eight](id-hash-comparison/report.md) | Same ID revision and corpus | Same queries; only the two ID pipeline literals differ | 450, plus 192 synthetic |
+| [FIDX versus actual Tide BFI3](tide-bfi/report.md) | FIDX benchmark adapter on this branch; Tide `40547f42b157158fbe78597a7c032623e292e0e5` | Same ID corpus and queries; fresh CF Arrow/Parquet 8 scan/full/tail/BFI arms | 600, plus 208 synthetic |
 
 For the current task, use only independent `log_id = value` and
 `device_id = value` point queries. The older four-column baseline has different
@@ -27,7 +28,13 @@ this corpus; the committed default at the measured revision still uses
 Read [test details](test-details.md) for exact checks, coverage and sampling
 limits, [reproduction](reproduce.md) to run from FIDX alone, and
 [next iterations](next-iterations.md) for the continuation contract and actual
-Tide BFI comparison. **Tide BFI latency has not been measured in these reports.**
+Tide BFI comparison. **The CF Tide BFI3 comparison is complete.** Full-ID FIDX
+is 15.62x faster warm for sampled one-hit log representatives and 4.15x faster
+for sampled one-hit device representatives. BFI uses 70.255 MB for both ID
+columns versus FIDX's 215.790 MB of ID-column bytes. BFI is faster for sampled
+device suffix-sharing misses; read the case table and timing limits before
+generalizing. [CF reproduction](tide-bfi/reproduce.md) requires the private
+Tide SDK and corpus, but no Flowkit harness.
 The repository's generic Parquet split-block Bloom benchmark is a different
 implementation.
 

@@ -1,8 +1,9 @@
 # Benchmark test details
 
-The reports record three separate runs. Counts below describe the named
+The reports record four separate runs. Counts below describe the named
 revision and preserved evidence. This publication adds documentation and copies
-of evidence; no production line changes.
+of evidence. The CF comparison adds benchmark adapter compatibility and an
+actual Tide BFI3 benchmark; no production FIDX library line changes.
 
 The publication recipe was also verified from a separate local FIDX checkout:
 native 5/5, Python 8/8, and the unmodified archived comparison script passed
@@ -103,6 +104,9 @@ denominator.
 
 ## Timing boundaries
 
+The following Arrow 20 boundaries apply to the preceding FIDX-only reports.
+The CF BFI3 comparison uses the separate environment described below.
+
 Runs use CPU 8 on Intel Xeon Platinum 8457C, native Release `-O3 -DNDEBUG`,
 Arrow/Parquet 20 and GCC 8.3.0. Cold runs advise file eviction; warm runs reopen
 without eviction. The shared host, default NUMA policy and unavailable governor
@@ -122,3 +126,35 @@ source/category. These are representative costs, not workload-wide latency
 percentiles. Batch replay shares page reads across independent point queries.
 Build timings have one observation per source/arm. ID storage excludes shared
 sidecar metadata and the page map. The six-column sidecar totals include them.
+
+## CF Tide BFI3 comparison
+
+Actual Tide revision `40547f42b157158fbe78597a7c032623e292e0e5` builds BFI3
+for original `log_id` and `device_id` bytes with one hash and
+`AutoHashBucketCount(max row-group rows)`. Every selected group is decoded
+through the common native Parquet full-value recheck. Full/tail FIDX use
+row selections and the same decoder's page path.
+
+All 600 real records (`25 * 3 * 4 * 2`) and 208 synthetic records match exact
+ordered oracle rows/counts/digests. Synthetic dictionary/plain fixtures include
+empty, short, null, repeated and suffix-sharing values, a 64-row fallback
+group, and an all-null group. The campaign rejects prefixes, conjunctions and
+non-ID real queries.
+
+The CF in-place builds and run use the pinned Arrow/Parquet 8 fork, GCC 8.3.0,
+an explicit 20-DSO loader closure, CPU 8, two-CPU quota and 4 GiB memory.
+Every arm, including scan, is fresh. Three trials rotate arm/source order.
+Independent validation rechecks all 600 scope signatures and oracle digests,
+recomputes pooled ratios, checks generated index hashes, and verifies unchanged
+non-ID FIDX column bytes and shared page-map bytes.
+
+This change has no production-line coverage denominator: only benchmark
+adapters and evidence change. The prior 94.9% result applies to the earlier
+ID implementation, not this new adapter. Current compatibility checks pass
+native 5/5 and Python 8/8. The published preparation blocks and standalone
+campaign pass a separate 208-record synthetic reproduction smoke; its timings
+are excluded from the real report. See [CF report](tide-bfi/report.md),
+[raw results](tide-bfi/results.json), [source identities](tide-bfi/source-provenance.json)
+and [reproduction](tide-bfi/reproduce.md). BFI's two-column build and FIDX's
+six-column/page-map build have unequal scope; their build times are observations,
+not an equal-work speedup.
