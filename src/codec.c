@@ -47,13 +47,11 @@ static double size_factor(uint32_t n)
     return f < 1.125 ? 1.125 : (f > 1.35 ? 1.35 : f);
 }
 
-/* Linear-time 3-wise Binary Fuse Map builder:
- * Stores (fp10 << 6) | payload6 in u16[capacity] (~2.25 B/distinct key!). */
-bool fx_fuse_build(const fx_kv *kvs, uint32_t n, uint16_t **table_out,
-                   uint32_t *seg_len_out, uint32_t *seg_count_out, uint32_t *seed_out)
+/* Generic linear-time 3-wise Binary Fuse Map builder for any u16 payload (~2.25 B/key). */
+bool fx_fuse_build16(const fx_kv16 *kvs, uint32_t n, uint16_t **table_out, fx_fuse_desc *desc_out)
 {
     *table_out = NULL;
-    *seg_len_out = *seg_count_out = *seed_out = 0u;
+    *desc_out = (fx_fuse_desc){0};
     if (!n) return true;
 
     uint32_t seg_len = choose_seg_len(n);
@@ -116,20 +114,13 @@ bool fx_fuse_build(const fx_kv *kvs, uint32_t n, uint16_t **table_out,
             for (uint32_t s = n; s > 0u; --s) {
                 uint32_t idx = order_idx[s - 1u];
                 uint32_t pos = order_pos[s - 1u];
-                uint64_t m = kvs[idx].mask;
-                uint32_t p6 = (__builtin_popcountll(m) == 1)
-                                  ? (uint32_t)__builtin_ctzll(m)
-                                  : FX_OVERFLOW_TAG;
-                uint16_t val = (uint16_t)((fx_fp10(kvs[idx].hash) << 6) | (p6 & 63u));
                 uint32_t h0, h1, h2;
                 fx_fuse_locs(kvs[idx].hash, seed, seg_len, seg_count, &h0, &h1, &h2);
-                tbl[pos] = (uint16_t)(val ^ tbl[h0] ^ tbl[h1] ^ tbl[h2]);
+                tbl[pos] = (uint16_t)(kvs[idx].val ^ tbl[h0] ^ tbl[h1] ^ tbl[h2]);
             }
             free(order_idx); free(order_pos);
             *table_out = tbl;
-            *seg_len_out = seg_len;
-            *seg_count_out = seg_count;
-            *seed_out = seed;
+            *desc_out = (fx_fuse_desc){seg_len, seg_count, seed};
             return true;
         }
     }

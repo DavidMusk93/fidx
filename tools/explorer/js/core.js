@@ -1,5 +1,4 @@
-// Bit-exact entropy-optimal FIDX v1 parser (SoA TAGS/REFS, REF16, 1B short postings),
-// XXH3-64, CRC32C, BP128/StreamVByte decoder & lookup tracer.
+// Bit-exact Dual 3-Wise Binary Fuse 62-Block FIDX v1 parser, XXH3-64, CRC32C & tracer.
 
 const MASK64 = (1n << 64n) - 1n;
 const MASK32 = 0xffffffffn;
@@ -23,12 +22,11 @@ const SECRET = new Uint8Array([
 ]);
 
 export const SECTION_META = {
-  1: { name: "ROWS",     label: "Row Counts",       color: "#38bdf8" },
-  2: { name: "COLUMNS",  label: "Columns",          color: "#818cf8" },
-  3: { name: "TAGS",     label: "SoA Tags (fp16)",  color: "#10b981" },
-  4: { name: "REFS",     label: "SoA Refs (16/32)", color: "#f59e0b" },
-  5: { name: "POSTINGS", label: "Compact Postings", color: "#f43f5e" },
-  6: { name: "PAGE_MAP", label: "Parquet Map",      color: "#a855f7" },
+  1: { name: "ROWS",     label: "Row Counts",         color: "#38bdf8" },
+  2: { name: "COLUMNS",  label: "Columns Catalog",    color: "#818cf8" },
+  3: { name: "FUSE1",    label: "Primary Fuse (fp10|blk6)", color: "#10b981" },
+  4: { name: "FUSE2",    label: "Multi-Block Fuse (c16)",   color: "#f59e0b" },
+  6: { name: "PAGE_MAP", label: "Parquet Page Map",   color: "#a855f7" },
 };
 
 const td = new TextDecoder();
@@ -132,6 +130,22 @@ export function crc32c(bytes, crc = 0) {
   return (~c) >>> 0;
 }
 
+export function mix64(x) {
+  x = ((x ^ (x >> 30n)) * 0xbf58476d1ce4e5b9n) & MASK64;
+  x = ((x ^ (x >> 27n)) * 0x94d049bb133111ebn) & MASK64;
+  return (x ^ (x >> 31n)) & MASK64;
+}
+
+export function fuseLocs(hash, seed, segLen, segCount) {
+  const x = mix64(hash ^ ((BigInt(seed) * 0x9e3779b97f4a7c15n) & MASK64));
+  const mask = BigInt(segLen - 1);
+  const seg = Number((x * BigInt(segCount - 2)) >> 64n);
+  const h0 = seg * segLen + Number(x & mask);
+  const h1 = (seg + 1) * segLen + Number((x >> 16n) & mask);
+  const h2 = (seg + 2) * segLen + Number((x >> 32n) & mask);
+  return [h0, h1, h2];
+}
+
 export function parsePipeline(text) {
   const m = text.trim().match(/^h\s*\(\s*(?:r|sub\s*\(\s*r\s*,\s*(-?\d+)\s*,\s*(\d+)\s*\))\s*\)$/);
   if (!m || m[1] === undefined) return { sliced: false, offset: 0, length: 0 };
@@ -142,59 +156,6 @@ export function applyPipeline(bytes, pipe) {
   if (!pipe.sliced) return bytes;
   const start = pipe.offset < 0 ? Math.max(0, bytes.length + pipe.offset) : Math.min(bytes.length, pipe.offset);
   return bytes.subarray(start, Math.min(bytes.length, start + pipe.length));
-}
-
-export function decodePostingFrame(bytes, relOff) {
-  const tag = bytes[relOff];
-  let isShort = tag >= 2 && tag < 128;
-  let remaining, lastRow, prevRow, nextRef, p;
-  if (isShort) {
-    remaining = tag; prevRow = 0; nextRef = 0; p = relOff + 1;
-  } else if (tag === 0x80) {
-    remaining = u32(bytes, relOff + 1);
-    lastRow = u32(bytes, relOff + 5);
-    prevRow = u32(bytes, relOff + 9);
-    nextRef = u32(bytes, relOff + 13);
-    p = relOff + 17;
-  } else {
-    throw new Error(`Invalid posting tag 0x${tag.toString(16)}`);
-  }
-  const take = Math.min(remaining, 128);
-  const isFirst = prevRow === 0;
-  let row = prevRow;
-  const rows = [];
-  let encoding = (!isShort && take === 128) ? "BP128" : (isShort ? "ShortSVB (1B hdr)" : "SVB Tail");
-  let width = 0;
-
-  if (!isShort && take === 128) {
-    width = bytes[p++];
-    const lanes = [new Uint32Array(32), new Uint32Array(32), new Uint32Array(32), new Uint32Array(32)];
-    for (let wi = 0; wi < width; wi++) for (let l = 0; l < 4; l++) { lanes[l][wi] = u32(bytes, p); p += 4; }
-    const mask = ((1 << width) - 1) >>> 0;
-    for (let i = 0; i < 32; i++) {
-      const bit = i * width, word = bit >>> 5, shift = bit & 31;
-      for (let l = 0; l < 4; l++) {
-        let d = (lanes[l][word] >>> shift) & mask;
-        if (shift + width > 32) d |= (lanes[l][word + 1] << (32 - shift)) & mask;
-        const idx = i * 4 + l;
-        row = (idx === 0 && isFirst) ? d : (row + d);
-        rows.push(row);
-      }
-    }
-  } else {
-    const ctrlLen = Math.ceil(take / 4);
-    const ctrl = bytes.subarray(p, p + ctrlLen);
-    p += ctrlLen;
-    for (let i = 0; i < take; i++) {
-      const len = ((ctrl[i >>> 2] >>> ((i & 3) * 2)) & 3) + 1;
-      let d = 0;
-      for (let b = 0; b < len; b++) d |= bytes[p++] << (8 * b);
-      row = (i === 0 && isFirst) ? d : (row + d);
-      rows.push(row);
-    }
-  }
-  if (isShort) lastRow = rows[rows.length - 1];
-  return { remaining, lastRow, prevRow, nextRef, take, encoding, width, isShort, byteLen: p - relOff, rows };
 }
 
 export class FidxFileView {
@@ -223,14 +184,14 @@ export class FidxFileView {
       sections.push(s); byType.set(s.type, s);
     }
 
-    const sRows = byType.get(1), sCols = byType.get(2), sTags = byType.get(3), sRefs = byType.get(4), sPost = byType.get(5);
+    const sRows = byType.get(1), sCols = byType.get(2), sF1 = byType.get(3), sF2 = byType.get(4);
     const rowBytes = sRows ? await this.read(sRows.offset, sRows.size) : new Uint8Array(0);
     const rows = [];
     for (let g = 0; g < groupCount; g++) rows.push(u32(rowBytes, g * 4));
 
     const colBytes = sCols ? await this.read(sCols.offset, sCols.size) : new Uint8Array(0);
     const columns = [];
-    let cp = 0, tOff = sTags ? sTags.offset : 0, rOff = sRefs ? sRefs.offset : 0, pOff = sPost ? sPost.offset : 0;
+    let cp = 0, f1Off = sF1 ? sF1.offset : 0, f2Off = sF2 ? sF2.offset : 0;
     for (let c = 0; c < colCount; c++) {
       const seed = u64(colBytes, cp), nlen = u16(colBytes, cp + 8), plen = u16(colBytes, cp + 10), cflags = u32(colBytes, cp + 12);
       cp += 24;
@@ -238,17 +199,16 @@ export class FidxFileView {
       const pipelineText = td.decode(colBytes.subarray(cp, cp + plen)); cp += plen;
       const pipeline = parsePipeline(pipelineText);
       const groups = [];
-      let colTags = 0, colRefs = 0, colPostBytes = 0;
+      let colF1 = 0, colF2 = 0;
       for (let g = 0; g < groupCount; g++) {
-        const buckets = u32(colBytes, cp), gflags = u32(colBytes, cp + 4), postBytes = u32(colBytes, cp + 8);
-        cp += 12;
-        const ref16 = (gflags & 1) !== 0;
-        const refBlock = ref16 ? 32 : 64;
-        groups.push({ group: g, rows: rows[g], buckets, flags: gflags, ref16, postBytes, tagOff: tOff, refOff: rOff, postOff: pOff });
-        tOff += buckets * 32; rOff += buckets * refBlock; pOff += postBytes;
-        colTags += buckets * 32; colRefs += buckets * refBlock; colPostBytes += postBytes;
+        const f1 = { segLen: u32(colBytes, cp), segCount: u32(colBytes, cp + 4), seed: u32(colBytes, cp + 8) };
+        const f2 = { segLen: u32(colBytes, cp + 12), segCount: u32(colBytes, cp + 16), seed: u32(colBytes, cp + 20) };
+        cp += 24;
+        const b1 = f1.segLen * f1.segCount * 2, b2 = f2.segLen * f2.segCount * 2;
+        groups.push({ group: g, rows: rows[g], f1, f2, f1Off, f2Off, b1, b2 });
+        f1Off += b1; f2Off += b2; colF1 += b1; colF2 += b2;
       }
-      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colTags, colRefs, colPostBytes });
+      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2 });
     }
     return { name: this.name, size: this.size, magic, version, flags, secCount, sourceId,
              bodySize, groupCount, colCount, expectedCrc, sections, byType, rows, columns, view: this };
@@ -270,57 +230,34 @@ export class FidxFileView {
     const sliced = applyPipeline(rawKey, col.pipeline);
     const hash = xxh3_64(sliced, col.seed);
     const hashHex = "0x" + hash.toString(16).padStart(16, "0");
-    const hashLow32 = Number(hash & MASK32);
-    const rawFp = Number((hash >> 48n) & 0xffffn);
-    const fp = rawFp === 0 ? 1 : rawFp;
-    const steps = { col: col.name, group: groupIdx, groupRows: gv.rows, ref16: gv.ref16, rawKey, sliced, hash, hashHex, fp };
+    const fp10 = Number((hash >> 54n) & 0x3ffn);
+    const res = { col: col.name, group: groupIdx, groupRows: gv.rows, hash, hashHex, fp10, blocks: [] };
+    if (!gv.f1.segLen) return { ...res, outcome: "EMPTY_OR_SKIPPED" };
 
-    if (!gv.buckets) return { ...steps, outcome: "EMPTY_OR_SKIPPED", candidates: [] };
+    const [h0, h1, h2] = fuseLocs(hash, gv.f1.seed, gv.f1.segLen, gv.f1.segCount);
+    const v0 = u16(await this.read(gv.f1Off + h0 * 2, 2), 0);
+    const v1 = u16(await this.read(gv.f1Off + h1 * 2, 2), 0);
+    const v2 = u16(await this.read(gv.f1Off + h2 * 2, 2), 0);
+    const val = (v0 ^ v1 ^ v2) & 0xffff;
+    const gotFp = val >>> 6, blk6 = val & 63;
+    res.fuse1 = { locs: [h0, h1, h2], vals: [v0, v1, v2], xor: val, gotFp, blk6, match: gotFp === fp10 };
+    if (gotFp !== fp10) return { ...res, outcome: "FUSE1_MISS" };
+    if (blk6 < 62) return { ...res, outcome: "SINGLE_BLOCK_HIT", blocks: [blk6] };
+    if (blk6 === 62) return { ...res, outcome: "HOT_KEY_SCAN_RG", blocks: Array.from({ length: 62 }, (_, i) => i) };
 
-    const homeBucket = hashLow32 & (gv.buckets - 1);
-    const probed = [];
-    let foundRef = 0, ambiguous = false, refsTouched = false;
-
-    for (let step = 0; step < gv.buckets; step++) {
-      const bIdx = (homeBucket + step) & (gv.buckets - 1);
-      const tBytes = await this.read(gv.tagOff + bIdx * 32, 32);
-      const matches = [];
-      for (let s = 0; s < 16; s++) if (u16(tBytes, s * 2) === fp) matches.push(s);
-      probed.push({ bucketIdx: bIdx, matches, stoppedAtEmpty: u16(tBytes, 30) === 0 });
-      if (matches.length > 0) {
-        if (foundRef || matches.length > 1) { ambiguous = true; break; }
-        refsTouched = true;
-        const slot = matches[0];
-        if (gv.ref16) {
-          const rBytes = await this.read(gv.refOff + bIdx * 32 + slot * 2, 2);
-          foundRef = (0x80000000 | u16(rBytes, 0)) >>> 0;
-        } else {
-          const rBytes = await this.read(gv.refOff + bIdx * 64 + slot * 4, 4);
-          foundRef = u32(rBytes, 0);
-        }
+    if (!gv.f2.segLen) return { ...res, outcome: "FUSE1_MISS" };
+    const [g0, g1, g2] = fuseLocs(hash, gv.f2.seed, gv.f2.segLen, gv.f2.segCount);
+    const w0 = u16(await this.read(gv.f2Off + g0 * 2, 2), 0);
+    const w1 = u16(await this.read(gv.f2Off + g1 * 2, 2), 0);
+    const w2 = u16(await this.read(gv.f2Off + g2 * 2, 2), 0);
+    const coarse16 = (w0 ^ w1 ^ w2) & 0xffff;
+    const blocks = [];
+    for (let c = 0; c < 16; c++) {
+      if ((coarse16 >>> c) & 1) {
+        for (let f = 0; f < 4; f++) if (c * 4 + f < 62) blocks.push(c * 4 + f);
       }
-      if (u16(tBytes, 30) === 0) break;
     }
-    steps.probe = { homeBucket, probed, foundRef, ambiguous, refsTouched };
-    if (ambiguous) return { ...steps, outcome: "UNAVAILABLE_FP_COLLISION", candidates: [] };
-    if (!foundRef) return { ...steps, outcome: "TAG_MISS", candidates: [] };
-    if ((foundRef & 0x40000000) !== 0 && (foundRef & 0x80000000) === 0) {
-      return { ...steps, outcome: "OMITTED_HOT_KEY", omittedCount: (foundRef & 0x3fffffff) >>> 0, candidates: [] };
-    }
-    if ((foundRef & 0x80000000) !== 0) {
-      return { ...steps, outcome: gv.ref16 ? "INLINE_REF16_HIT" : "INLINE_HIT", candidates: [(foundRef & 0x7fffffff) >>> 0] };
-    }
-
-    const postBytes = await this.read(gv.postOff, gv.postBytes);
-    const frames = [], candidates = [];
-    let ref = foundRef;
-    while (ref) {
-      const fr = decodePostingFrame(postBytes, ref - 1);
-      frames.push({ ref, ...fr });
-      for (const r of fr.rows) candidates.push(r);
-      ref = fr.nextRef;
-    }
-    steps.postings = { frames };
-    return { ...steps, outcome: "POSTING_HIT", candidates };
+    res.fuse2 = { locs: [g0, g1, g2], vals: [w0, w1, w2], coarse16 };
+    return { ...res, outcome: "MULTI_BLOCK_FUSE2_HIT", blocks };
   }
 }

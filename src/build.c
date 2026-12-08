@@ -16,8 +16,8 @@ struct fidx_built_group {
     uint32_t group;
     fx_group_layout layout;
     fidx_group_stats stats;
-    uint16_t *fuse;
-    uint8_t *overflow;
+    uint16_t *fuse1;
+    uint16_t *fuse2;
 };
 
 struct fidx_col_writer {
@@ -30,8 +30,8 @@ struct fidx_col_writer {
     uint32_t seen;
     uint32_t *rows;
     fx_group_layout *layouts;
-    fx_buf fuse;
-    fx_buf overflow;
+    fx_buf fuse1;
+    fx_buf fuse2;
     fx_entry *entries;
     size_t entries_cap;
     uint32_t entry_count;
@@ -87,20 +87,32 @@ static bool sort_entries(fx_entry *a, uint32_t n)
     return true;
 }
 
+static uint16_t to_coarse16(uint64_t fine_mask)
+{
+    uint16_t c = 0;
+    while (fine_mask) {
+        unsigned b = (unsigned)__builtin_ctzll(fine_mask);
+        fine_mask &= fine_mask - 1u;
+        c |= (uint16_t)(1u << (b >> 2));
+    }
+    return c;
+}
+
 static fidx_status encode_sorted_entries(fx_entry *entries, uint32_t count, uint32_t group_rows,
                                          fx_group_layout *layout, fidx_group_stats *stats,
-                                         uint16_t **out_fuse, uint8_t **out_overflow)
+                                         uint16_t **out_fuse1, uint16_t **out_fuse2)
 {
     *layout = (fx_group_layout){0};
     *stats = (fidx_group_stats){0};
-    *out_fuse = NULL;
-    *out_overflow = NULL;
+    *out_fuse1 = NULL;
+    *out_fuse2 = NULL;
     if (!count) return FIDX_OK;
 
     if (!sort_entries(entries, count)) return FIDX_NOMEM;
 
-    fx_kv *kvs = malloc((size_t)count * sizeof(*kvs));
-    if (!kvs) return FIDX_NOMEM;
+    fx_kv16 *kv1 = malloc((size_t)count * sizeof(*kv1));
+    fx_kv16 *kv2 = malloc((size_t)count * sizeof(*kv2));
+    if (!kv1 || !kv2) { free(kv1); free(kv2); return FIDX_NOMEM; }
 
     uint32_t distinct = 0, multi = 0;
     for (uint32_t i = 0; i < count;) {
@@ -111,47 +123,39 @@ static fidx_status encode_sorted_entries(fx_entry *entries, uint32_t count, uint
             mask |= UINT64_C(1) << fx_row_block(entries[j].row, group_rows);
             ++j;
         }
-        int bits = __builtin_popcountll(mask);
-        if (bits > 31) {
-            mask = FX_ALL_BLOCKS;
-            ++stats->hot_omitted_keys;
+        uint32_t tag6;
+        if (__builtin_popcountll(mask) == 1) {
+            tag6 = (uint32_t)__builtin_ctzll(mask);
+            ++stats->single_block_keys;
+        } else {
+            uint16_t c16 = to_coarse16(mask);
+            if (__builtin_popcount(c16) > 8) {
+                /* Hot key spanning >50% of coarse super-blocks: 0 bytes in FUSE2! */
+                tag6 = FX_HOT_TAG;
+                ++stats->hot_omitted_keys;
+            } else {
+                tag6 = FX_MULTI_TAG;
+                kv2[multi++] = (fx_kv16){h, c16};
+                ++stats->multi_block_keys;
+            }
         }
-        if (bits == 1) ++stats->single_block_keys;
-        else { ++stats->multi_block_keys; ++multi; }
-        kvs[distinct++] = (fx_kv){h, mask};
+        kv1[distinct++] = (fx_kv16){h, (uint16_t)((fx_fp10(h) << 6) | (tag6 & 63u))};
         i = j;
     }
     stats->distinct_keys = distinct;
 
-    uint16_t *fuse = NULL;
-    uint32_t seg_len = 0, seg_count = 0, seed = 0;
-    if (!fx_fuse_build(kvs, distinct, &fuse, &seg_len, &seg_count, &seed)) {
-        free(kvs);
-        return FIDX_NOMEM;
-    }
+    uint16_t *f1 = NULL, *f2 = NULL;
+    fx_fuse_desc d1 = {0}, d2 = {0};
+    bool ok = fx_fuse_build16(kv1, distinct, &f1, &d1);
+    if (ok && multi) ok = fx_fuse_build16(kv2, multi, &f2, &d2);
+    free(kv1); free(kv2);
+    if (!ok) { free(f1); free(f2); return FIDX_NOMEM; }
 
-    uint8_t *ov = NULL;
-    if (multi) {
-        ov = malloc((size_t)multi * FX_OVERFLOW_ENTRY);
-        if (!ov) { free(fuse); free(kvs); return FIDX_NOMEM; }
-        uint32_t w = 0;
-        for (uint32_t i = 0; i < distinct; ++i) {
-            if (__builtin_popcountll(kvs[i].mask) != 1) {
-                fx_put64(ov + (size_t)w * FX_OVERFLOW_ENTRY, kvs[i].hash);
-                fx_put64(ov + (size_t)w * FX_OVERFLOW_ENTRY + 8u, kvs[i].mask);
-                ++w;
-            }
-        }
-    }
-
-    free(kvs);
-    layout->seg_len = seg_len;
-    layout->seg_count = seg_count;
-    layout->overflow_cnt = multi;
-    layout->fuse_seed = seed;
-    stats->fuse_slots = seg_len * seg_count;
-    *out_fuse = fuse;
-    *out_overflow = ov;
+    layout->f1 = d1;
+    layout->f2 = d2;
+    stats->fuse_slots = d1.seg_len * d1.seg_count + d2.seg_len * d2.seg_count;
+    *out_fuse1 = f1;
+    *out_fuse2 = f2;
     return FIDX_OK;
 }
 
@@ -242,7 +246,7 @@ void fidx_col_writer_close(fidx_col_writer *w)
 {
     if (!w) return;
     free(w->column); free(w->pipe_text); free(w->rows); free(w->layouts);
-    free(w->fuse.p); free(w->overflow.p); free(w->entries);
+    free(w->fuse1.p); free(w->fuse2.p); free(w->entries);
     free(w);
 }
 
@@ -297,18 +301,17 @@ fidx_status fidx_col_writer_end(fidx_col_writer *w)
 {
     if (!w || w->poisoned || !w->active || w->seen != w->rows[w->next]) return FIDX_INVALID;
     w->active = false;
-    uint16_t *fuse = NULL;
-    uint8_t *ov = NULL;
+    uint16_t *f1 = NULL, *f2 = NULL;
     fx_group_layout layout;
     fidx_status st = encode_sorted_entries(w->entries, w->entry_count, w->rows[w->next],
-                                           &layout, &w->stats, &fuse, &ov);
+                                           &layout, &w->stats, &f1, &f2);
     if (st == FIDX_OK) {
-        size_t fbytes = (size_t)layout.seg_len * layout.seg_count * 2u;
-        size_t obytes = (size_t)layout.overflow_cnt * FX_OVERFLOW_ENTRY;
-        if (!fx_buf_append(&w->fuse, fuse, fbytes) || !fx_buf_append(&w->overflow, ov, obytes))
+        size_t b1 = (size_t)layout.f1.seg_len * layout.f1.seg_count * 2u;
+        size_t b2 = (size_t)layout.f2.seg_len * layout.f2.seg_count * 2u;
+        if (!fx_buf_append(&w->fuse1, f1, b1) || !fx_buf_append(&w->fuse2, f2, b2))
             st = FIDX_NOMEM;
     }
-    free(fuse); free(ov);
+    free(f1); free(f2);
     if (st != FIDX_OK) { w->poisoned = true; return st; }
     w->layouts[w->next++] = layout;
     return FIDX_OK;
@@ -337,7 +340,7 @@ fidx_status fidx_build_group(const fidx_col_writer *w, uint32_t group,
     if (!bg) { free(entries); return FIDX_NOMEM; }
     bg->group = group;
     fidx_status st = encode_sorted_entries(entries, n, rows, &bg->layout, &bg->stats,
-                                           &bg->fuse, &bg->overflow);
+                                           &bg->fuse1, &bg->fuse2);
     free(entries);
     if (st != FIDX_OK) { fidx_built_group_free(bg); return st; }
     *out = bg;
@@ -347,10 +350,9 @@ fidx_status fidx_build_group(const fidx_col_writer *w, uint32_t group,
 fidx_status fidx_col_writer_append_group(fidx_col_writer *w, const fidx_built_group *g)
 {
     if (!w || w->poisoned || w->active || !g || g->group != w->next) return FIDX_INVALID;
-    size_t fbytes = (size_t)g->layout.seg_len * g->layout.seg_count * 2u;
-    size_t obytes = (size_t)g->layout.overflow_cnt * FX_OVERFLOW_ENTRY;
-    if (!fx_buf_append(&w->fuse, g->fuse, fbytes) ||
-        !fx_buf_append(&w->overflow, g->overflow, obytes)) {
+    size_t b1 = (size_t)g->layout.f1.seg_len * g->layout.f1.seg_count * 2u;
+    size_t b2 = (size_t)g->layout.f2.seg_len * g->layout.f2.seg_count * 2u;
+    if (!fx_buf_append(&w->fuse1, g->fuse1, b1) || !fx_buf_append(&w->fuse2, g->fuse2, b2)) {
         w->poisoned = true; return FIDX_NOMEM;
     }
     w->layouts[w->next++] = g->layout;
@@ -361,7 +363,7 @@ fidx_status fidx_col_writer_append_group(fidx_col_writer *w, const fidx_built_gr
 void fidx_built_group_free(fidx_built_group *g)
 {
     if (!g) return;
-    free(g->fuse); free(g->overflow); free(g);
+    free(g->fuse1); free(g->fuse2); free(g);
 }
 
 fidx_group_stats fidx_col_writer_group_stats(const fidx_col_writer *w)
@@ -453,16 +455,18 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         }
         for (uint32_t g = 0; g < groups; ++g) {
             uint8_t gd[FX_GROUP_DESC];
-            fx_put32(gd + 0, w->layouts[g].seg_len);
-            fx_put32(gd + 4, w->layouts[g].seg_count);
-            fx_put32(gd + 8, w->layouts[g].overflow_cnt);
-            fx_put32(gd + 12, w->layouts[g].fuse_seed);
+            fx_put32(gd + 0,  w->layouts[g].f1.seg_len);
+            fx_put32(gd + 4,  w->layouts[g].f1.seg_count);
+            fx_put32(gd + 8,  w->layouts[g].f1.fuse_seed);
+            fx_put32(gd + 12, w->layouts[g].f2.seg_len);
+            fx_put32(gd + 16, w->layouts[g].f2.seg_count);
+            fx_put32(gd + 20, w->layouts[g].f2.fuse_seed);
             if (!fx_buf_append(&col_sec, gd, sizeof(gd))) {
                 free(col_sec.p); free(sorted); return FIDX_NOMEM;
             }
         }
-        f_total += w->fuse.n;
-        o_total += w->overflow.n;
+        f_total += w->fuse1.n;
+        o_total += w->fuse2.n;
     }
 
     fidx_section_info secs[5];
@@ -470,8 +474,8 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     uint64_t rows_bytes = (uint64_t)groups * 4u;
     secs[sc++] = (fidx_section_info){FIDX_SEC_ROWS,     0, 0, rows_bytes};
     secs[sc++] = (fidx_section_info){FIDX_SEC_COLUMNS,  0, 0, col_sec.n};
-    secs[sc++] = (fidx_section_info){FIDX_SEC_FUSE,     0, 0, f_total};
-    secs[sc++] = (fidx_section_info){FIDX_SEC_OVERFLOW, 0, 0, o_total};
+    secs[sc++] = (fidx_section_info){FIDX_SEC_FUSE1,    0, 0, f_total};
+    secs[sc++] = (fidx_section_info){FIDX_SEC_FUSE2,    0, 0, o_total};
     if (page_map_size) secs[sc++] = (fidx_section_info){FIDX_SEC_PAGE_MAP, 0, 0, page_map_size};
 
     uint64_t off = FX_HEADER_BYTES + (uint64_t)sc * FX_SEC_ENTRY;
@@ -524,9 +528,9 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     if (ok && rows_bytes) ok = write_all(fd, (const uint8_t *)rows, (size_t)rows_bytes, &crc);
     if (ok && col_sec.n) ok = write_all(fd, col_sec.p, col_sec.n, &crc);
     for (size_t i = 0; ok && i < column_count; ++i)
-        if (sorted[i]->fuse.n) ok = write_all(fd, sorted[i]->fuse.p, sorted[i]->fuse.n, &crc);
+        if (sorted[i]->fuse1.n) ok = write_all(fd, sorted[i]->fuse1.p, sorted[i]->fuse1.n, &crc);
     for (size_t i = 0; ok && i < column_count; ++i)
-        if (sorted[i]->overflow.n) ok = write_all(fd, sorted[i]->overflow.p, sorted[i]->overflow.n, &crc);
+        if (sorted[i]->fuse2.n) ok = write_all(fd, sorted[i]->fuse2.p, sorted[i]->fuse2.n, &crc);
     if (ok && page_map_size) ok = write_all(fd, (const uint8_t *)page_map, page_map_size, &crc);
 
     uint8_t trailer[FX_CRC_BYTES];

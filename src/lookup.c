@@ -8,12 +8,10 @@
 #include <unistd.h>
 
 typedef struct {
-    uint64_t fuse_off;
-    uint64_t ov_off;
-    uint32_t seg_len;
-    uint32_t seg_count;
-    uint32_t ov_cnt;
-    uint32_t fuse_seed;
+    uint64_t f1_off;
+    uint64_t f2_off;
+    fx_fuse_desc f1;
+    fx_fuse_desc f2;
 } fx_group_view;
 
 typedef struct {
@@ -134,10 +132,10 @@ fidx_status fidx_open(fidx_file **out, const char *path,
 
     const fidx_section_info *s_rows = find_section(f, FIDX_SEC_ROWS);
     const fidx_section_info *s_cols = find_section(f, FIDX_SEC_COLUMNS);
-    const fidx_section_info *s_fuse = find_section(f, FIDX_SEC_FUSE);
-    const fidx_section_info *s_ov   = find_section(f, FIDX_SEC_OVERFLOW);
+    const fidx_section_info *s_f1   = find_section(f, FIDX_SEC_FUSE1);
+    const fidx_section_info *s_f2   = find_section(f, FIDX_SEC_FUSE2);
     const fidx_section_info *s_pmap = find_section(f, FIDX_SEC_PAGE_MAP);
-    if (!s_rows || !s_cols || !s_fuse || !s_ov || s_rows->size != (uint64_t)gc * 4u) {
+    if (!s_rows || !s_cols || !s_f1 || !s_f2 || s_rows->size != (uint64_t)gc * 4u) {
         fidx_close(f); return FIDX_CORRUPT;
     }
 
@@ -145,9 +143,9 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     if (s_pmap) { f->page_map = p + s_pmap->offset; f->page_map_size = (size_t)s_pmap->size; }
 
     const uint8_t *cp = p + s_cols->offset, *cend = cp + s_cols->size;
-    uint64_t f_off = s_fuse->offset, o_off = s_ov->offset;
-    uint64_t f_end = s_fuse->offset + s_fuse->size;
-    uint64_t o_end = s_ov->offset + s_ov->size;
+    uint64_t f1_off = s_f1->offset, f2_off = s_f2->offset;
+    uint64_t f1_end = s_f1->offset + s_f1->size;
+    uint64_t f2_end = s_f2->offset + s_f2->size;
 
     for (uint32_t c = 0; c < cc; ++c) {
         if ((size_t)(cend - cp) < FX_COL_PREFIX) { fidx_close(f); return FIDX_CORRUPT; }
@@ -175,25 +173,23 @@ fidx_status fidx_open(fidx_file **out, const char *path,
         cp += nlen + plen;
 
         for (uint32_t g = 0; g < gc; ++g) {
-            uint32_t slen = fx_u32(cp + 0), scnt = fx_u32(cp + 4);
-            uint32_t ocnt = fx_u32(cp + 8), fseed = fx_u32(cp + 12);
+            fx_fuse_desc d1 = {fx_u32(cp + 0), fx_u32(cp + 4), fx_u32(cp + 8)};
+            fx_fuse_desc d2 = {fx_u32(cp + 12), fx_u32(cp + 16), fx_u32(cp + 20)};
             cp += FX_GROUP_DESC;
-            if (slen && ((slen & (slen - 1u)) != 0u || scnt < 3u)) {
+            if ((d1.seg_len && ((d1.seg_len & (d1.seg_len - 1u)) != 0u || d1.seg_count < 3u)) ||
+                (d2.seg_len && ((d2.seg_len & (d2.seg_len - 1u)) != 0u || d2.seg_count < 3u))) {
                 fidx_close(f); return FIDX_CORRUPT;
             }
-            uint64_t fb = (uint64_t)slen * scnt * 2u;
-            uint64_t ob = (uint64_t)ocnt * FX_OVERFLOW_ENTRY;
-            if (fb > f_end - f_off || ob > o_end - o_off) {
+            uint64_t b1 = (uint64_t)d1.seg_len * d1.seg_count * 2u;
+            uint64_t b2 = (uint64_t)d2.seg_len * d2.seg_count * 2u;
+            if (b1 > f1_end - f1_off || b2 > f2_end - f2_off) {
                 fidx_close(f); return FIDX_CORRUPT;
             }
-            f->cols[c].groups[g] = (fx_group_view){
-                .fuse_off = f_off, .ov_off = o_off,
-                .seg_len = slen, .seg_count = scnt, .ov_cnt = ocnt, .fuse_seed = fseed
-            };
-            f_off += fb; o_off += ob;
+            f->cols[c].groups[g] = (fx_group_view){.f1_off = f1_off, .f2_off = f2_off, .f1 = d1, .f2 = d2};
+            f1_off += b1; f2_off += b2;
         }
     }
-    if (cp != cend || f_off != f_end || o_off != o_end) {
+    if (cp != cend || f1_off != f1_end || f2_off != f2_end) {
         fidx_close(f); return FIDX_CORRUPT;
     }
 
@@ -265,33 +261,37 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
 
 void fidx_reader_close(fidx_reader *r) { free(r); }
 
-/* 3-wise Binary Fuse Map probe: 3 loads + 2 XORs (~10 ns!). */
+static inline uint16_t fuse_query16(const uint8_t *tbl, const fx_fuse_desc *d, uint64_t hash)
+{
+    uint32_t h0, h1, h2;
+    fx_fuse_locs(hash, d->fuse_seed, d->seg_len, d->seg_count, &h0, &h1, &h2);
+    return (uint16_t)(fx_u16(tbl + (size_t)h0 * 2u) ^
+                      fx_u16(tbl + (size_t)h1 * 2u) ^
+                      fx_u16(tbl + (size_t)h2 * 2u));
+}
+
+/* Dual 3-wise Binary Fuse Map probe: pure O(1) 3-XOR on BOTH single-block & multi-block keys! */
 static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t hash)
 {
     const fx_group_view *gv = &r->col->groups[group];
-    if (!gv->seg_len) return 0u;
+    if (!gv->f1.seg_len) return 0u;
 
-    uint32_t h0, h1, h2;
-    fx_fuse_locs(hash, gv->fuse_seed, gv->seg_len, gv->seg_count, &h0, &h1, &h2);
-    const uint8_t *tbl = r->file->base + gv->fuse_off;
-    uint16_t val = (uint16_t)(fx_u16(tbl + (size_t)h0 * 2u) ^
-                              fx_u16(tbl + (size_t)h1 * 2u) ^
-                              fx_u16(tbl + (size_t)h2 * 2u));
+    uint16_t val = fuse_query16(r->file->base + gv->f1_off, &gv->f1, hash);
     if ((val >> 6) != fx_fp10(hash)) return 0u; /* Definite miss (99.90% rejected!) */
     uint32_t p6 = val & 63u;
-    if (p6 < FX_OVERFLOW_TAG) return UINT64_C(1) << p6;
+    if (p6 < FX_HOT_TAG) return UINT64_C(1) << p6;
+    if (p6 == FX_HOT_TAG) return FX_ALL_BLOCKS;
 
-    /* Multi-block key: binary search sorted (u64 hash, u64 mask) overflow table. */
-    const uint8_t *ov = r->file->base + gv->ov_off;
-    uint32_t lo = 0, hi = gv->ov_cnt;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2u;
-        uint64_t mh = fx_u64(ov + (size_t)mid * FX_OVERFLOW_ENTRY);
-        if (mh == hash) return fx_u64(ov + (size_t)mid * FX_OVERFLOW_ENTRY + 8u);
-        if (mh < hash) lo = mid + 1u; else hi = mid;
+    /* Multi-block key (p6 == 63): O(1) FUSE2 lookup -> expand 16-bit coarse mask to 62-bit fine mask! */
+    if (!gv->f2.seg_len) return 0u;
+    uint16_t c16 = fuse_query16(r->file->base + gv->f2_off, &gv->f2, hash);
+    uint64_t fine = 0;
+    while (c16) {
+        unsigned c = (unsigned)__builtin_ctz(c16);
+        c16 &= (uint16_t)(c16 - 1u);
+        fine |= UINT64_C(0xf) << (c * 4u);
     }
-    /* False-positive fp10 collision on tag 63: safe empty return (hash not in overflow). */
-    return 0u;
+    return fine & FX_ALL_BLOCKS;
 }
 
 fidx_status fidx_lookup_blocks(const fidx_reader *r, uint32_t group, uint32_t group_rows,

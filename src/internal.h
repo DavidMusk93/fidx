@@ -10,12 +10,12 @@ enum {
     FX_HEADER_BYTES   = 64,
     FX_SEC_ENTRY      = 24,
     FX_COL_PREFIX     = 24,
-    FX_GROUP_DESC     = 16, /* u32 seg_len, u32 seg_count, u32 overflow_cnt, u32 fuse_seed */
+    FX_GROUP_DESC     = 24, /* fuse1(seg_len, seg_count, seed) + fuse2(seg_len, seg_count, seed) */
     FX_CRC_BYTES      = 4,
     FX_COLUMN_MAX     = 4096,
     FX_PIPE_MAX       = 64,
-    FX_OVERFLOW_ENTRY = 16, /* u64 hash, u64 block_mask */
-    FX_OVERFLOW_TAG   = 63u
+    FX_HOT_TAG        = 62u,
+    FX_MULTI_TAG      = 63u
 };
 
 #define FX_ALL_BLOCKS ((UINT64_C(1) << FIDX_BLOCKS) - UINT64_C(1))
@@ -33,16 +33,20 @@ typedef struct {
 } fx_buf;
 
 typedef struct {
-    uint32_t seg_len;      /* Power-of-2 segment length (0 = empty/skipped group) */
-    uint32_t seg_count;    /* >= 3; fuse slots = seg_len * seg_count */
-    uint32_t overflow_cnt; /* Sorted (u64 hash, u64 mask) entries for multi-block keys */
-    uint32_t fuse_seed;    /* Peeling seed */
+    uint32_t seg_len;
+    uint32_t seg_count;
+    uint32_t fuse_seed;
+} fx_fuse_desc;
+
+typedef struct {
+    fx_fuse_desc f1; /* Primary u16 Binary Fuse (fp10 | blk6) */
+    fx_fuse_desc f2; /* Secondary u16 Binary Fuse (16-bit coarse block mask for multi-block keys) */
 } fx_group_layout;
 
 typedef struct {
     uint64_t hash;
-    uint64_t mask; /* 63-bit block mask */
-} fx_kv;
+    uint16_t val;
+} fx_kv16;
 
 static inline uint16_t fx_u16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static inline uint32_t fx_u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -92,8 +96,7 @@ uint64_t fx_hash(const void *key, size_t size, fx_pipeline p, uint64_t seed);
 
 uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n);
 
-/* Binary Fuse 3-wise builder (in fuse.c). */
-bool fx_fuse_build(const fx_kv *kvs, uint32_t n, uint16_t **table_out,
-                   uint32_t *seg_len_out, uint32_t *seg_count_out, uint32_t *seed_out);
+/* Generic 16-bit 3-wise Binary Fuse Map builder (in codec.c). */
+bool fx_fuse_build16(const fx_kv16 *kvs, uint32_t n, uint16_t **table_out, fx_fuse_desc *desc_out);
 
 #endif

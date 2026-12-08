@@ -1,15 +1,15 @@
-import { FidxFileView, u16, u32, decodePostingFrame } from "./core.js";
+import { FidxFileView, u16 } from "./core.js";
 import { DEMO_NAME, demoBytes } from "./demo.js";
 
 const $ = id => document.getElementById(id);
-let state = { meta: null, hexBytes: new Uint8Array(0), hexBase: 0, highlightSlot: -1, highlightPostOff: -1 };
+let state = { meta: null, hexBytes: new Uint8Array(0), hexBase: 0 };
 
 const VIEW_DOCS = {
-  header: "<strong>Header (64 B) + Section Directory (S × 24 B):</strong> Self-describing container. The 32-byte Source Identity hashes only Parquet's EOF footer (&lt;1 ms even on 25 GB files). Hover any row to highlight its exact bytes.",
-  columns: "<strong>Columns Catalog (Section 2):</strong> Sorted lexicographically for O(log C) binary search. Each column stores its pipeline DSL, XXH3-64 seed, and per-group layout (adaptive <code>REF16</code> vs <code>REF32</code>). <em>Click any column row to jump into its TAGS/REFS buckets.</em>",
-  bucket: "<strong>SoA TAGS (32 B) || REFS (32 B or 64 B):</strong> Zero Bloom filter! <code>fp == 0</code> is reserved as the EMPTY sentinel. A miss probes 1 cache line (32 B TAGS) via AVX2 <code>VPCMPEQW</code> and stops at <code>slot[15] == 0</code> without touching REFS. <em>Click any POST slot to jump straight to its posting frame.</em>",
-  posting: "<strong>Compact Entropy-Coded Postings (Section 5):</strong> Unique keys (<code>K=1</code>) are inlined in REFS (0 posting bytes). Short lists (<code>2..127</code>) use a 1-byte header + StreamVByte; long lists (<code>≥128</code>) use <code>0x80</code> + 16 B skip header + 4-lane BP128 for frame-skipping <code>fidx_and</code>.",
-  pagemap: "<strong>Embedded Parquet PAGE_MAP (Section 6):</strong> Stored inside the same SSD-cached <code>.fidx</code> file so selective Parquet reads know exact page byte offsets in &lt;0.1 ms with zero upfront Parquet scanning.",
+  header: "<strong>Header (64 B) + Section Directory (S × 24 B):</strong> Self-describing container with fast EOF Parquet footer identity (&lt;1 ms) and single trailing HW CRC32C.",
+  columns: "<strong>Columns Catalog (Section 2):</strong> Sorted lexicographically. Each group stores two 3-wise Binary Fuse descriptors: <code>FUSE1</code> (primary <code>fp10|blk6</code>) and <code>FUSE2</code> (16-bit coarse mask for multi-block keys). <em>Click any column row to inspect its FUSE1 table.</em>",
+  fuse1: "<strong>Primary 3-Wise Binary Fuse (<code>FUSE1</code>, ~2.26 B/key):</strong> Lookup computes <code>A[h0] ^ A[h1] ^ A[h2]</code> (3 loads + 2 XORs = ~13 ns). Bits 6..15 = 10-bit fingerprint (0.097% FPR — 10× tighter than BFI5); bits 0..5 = exact block <code>0..61</code> (98.4% RG skip!), <code>62</code> = hot key, <code>63</code> = multi-block <code>FUSE2</code>.",
+  fuse2: "<strong>Secondary Multi-Block Fuse (<code>FUSE2</code>, ~2.26 B/key):</strong> Replaces 16-byte overflow tables with a second <code>u16</code> Binary Fuse storing a 16-bit coarse super-block bitmask — 7.1× smaller and pure O(1) 3-XOR lookup!",
+  pagemap: "<strong>Embedded Parquet PAGE_MAP (Section 6):</strong> Stored inside the same SSD-cached <code>.fidx</code> file so selective Parquet reads know exact page byte offsets in &lt;0.1 ms.",
 };
 
 function fmtBytes(n) {
@@ -19,8 +19,7 @@ function fmtBytes(n) {
 }
 
 function renderHex(bytes, baseOff, hiStart = -1, hiEnd = -1) {
-  state.hexBytes = bytes;
-  state.hexBase = baseOff;
+  state.hexBytes = bytes; state.hexBase = baseOff;
   const maxShow = Math.min(bytes.length, 1024);
   $("hex-range").textContent = `Bytes 0x${baseOff.toString(16)}..0x${(baseOff + maxShow).toString(16)} (${bytes.length} B)`;
   let html = "";
@@ -50,13 +49,10 @@ function bindHighlights(container) {
   });
 }
 
-async function jumpTo(view, colIdx = null, grpIdx = null, ord = null, highlightSlot = -1, highlightPostOff = -1) {
+async function jumpTo(view, colIdx = null, grpIdx = null) {
   $("nav-view").value = view;
   if (colIdx !== null) $("nav-col").value = String(colIdx);
   if (grpIdx !== null) $("nav-group").value = String(grpIdx);
-  if (ord !== null) $("nav-ord").value = String(ord);
-  state.highlightSlot = highlightSlot;
-  state.highlightPostOff = highlightPostOff;
   await renderInspector();
   $("inspect-heading").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -76,14 +72,13 @@ async function openSource(source, name, size) {
     $("verify-pill").textContent = `FAST mode · Trailer 0x${meta.expectedCrc.toString(16).padStart(8, "0")}`;
 
     const totalRows = meta.rows.reduce((a, b) => a + b, 0);
-    const ref16Groups = meta.columns.reduce((acc, c) => acc + c.groups.filter(g => g.ref16).length, 0);
     const kpis = [
-      ["Format", `FIDX v${meta.version} (SoA)`],
+      ["Format", `FIDX v${meta.version} (Dual Fuse)`],
       ["File Size", fmtBytes(meta.size)],
       ["Columns", meta.colCount],
       ["Row Groups", `${meta.groupCount} (${totalRows.toLocaleString()} rows)`],
-      ["REF16 Groups", `${ref16Groups} (2 B/ref)`],
-      ["Bytes / Row", `${(meta.size / Math.max(1, totalRows * meta.colCount)).toFixed(2)} B/col-row`],
+      ["Granularity", "62 Blocks / RG (98.4% skip)"],
+      ["Bytes / Col-Row", `${(meta.size / Math.max(1, totalRows * meta.colCount)).toFixed(2)} B`],
     ];
     $("kpi-grid").innerHTML = kpis.map(([l, v]) =>
       `<div class="kpi"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div></div>`
@@ -93,7 +88,7 @@ async function openSource(source, name, size) {
       { label: "HDR", color: "#6366f1", size: 64 + meta.secCount * 24, view: "header" },
       ...meta.sections.map(s => ({
         label: s.meta.name, color: s.meta.color, size: s.size,
-        view: s.type === 2 ? "columns" : (s.type === 3 || s.type === 4) ? "bucket" : s.type === 5 ? "posting" : s.type === 6 ? "pagemap" : "header",
+        view: s.type === 2 ? "columns" : s.type === 3 ? "fuse1" : s.type === 4 ? "fuse2" : s.type === 6 ? "pagemap" : "header",
       })),
       { label: "CRC", color: "#64748b", size: 4, view: "header" },
     ];
@@ -108,10 +103,8 @@ async function openSource(source, name, size) {
 
     const colOpts = meta.columns.map(c => `<option value="${c.index}">${c.name} (${c.pipelineText})</option>`).join("");
     const grpOpts = meta.rows.map((r, g) => `<option value="${g}">Group ${g} (${r.toLocaleString()} rows)</option>`).join("");
-    $("trace-col").innerHTML = colOpts;
-    $("trace-group").innerHTML = grpOpts;
-    $("nav-col").innerHTML = colOpts;
-    $("nav-group").innerHTML = grpOpts;
+    $("trace-col").innerHTML = colOpts; $("trace-group").innerHTML = grpOpts;
+    $("nav-col").innerHTML = colOpts; $("nav-group").innerHTML = grpOpts;
 
     const isDemo = meta.columns.some(c => c.name === "o_orderkey") && meta.columns.some(c => c.name === "o_clerk");
     $("trace-presets").hidden = !isDemo;
@@ -119,8 +112,6 @@ async function openSource(source, name, size) {
       $("trace-col").value = String(meta.columns.findIndex(c => c.name === "o_orderkey"));
       $("trace-key").value = "42";
       await runTrace();
-    } else {
-      $("trace-out").innerHTML = `<div class="step-card"><div class="step-title">Ready</div><div class="step-sub">Enter any key above to trace XXH3-64 → 32B SoA TAGS → REFS → Postings.</div></div>`;
     }
     await jumpTo("header");
   } catch (err) {
@@ -133,14 +124,13 @@ async function renderInspector() {
   if (!meta) return;
   const view = $("nav-view").value;
   $("view-explainer").innerHTML = VIEW_DOCS[view] || "";
-  const needsCol = view === "bucket" || view === "posting";
+  const needsCol = view === "fuse1" || view === "fuse2";
   $("nav-col").hidden = !needsCol;
   $("nav-group").hidden = !needsCol;
-  $("ord-stepper").hidden = view !== "bucket";
+  $("ord-stepper").hidden = true;
 
   const colIdx = Number($("nav-col").value || 0);
   const grpIdx = Number($("nav-group").value || 0);
-  const ord = Math.max(0, Number($("nav-ord").value || 0));
   const pane = $("decoded-pane");
 
   if (view === "header") {
@@ -158,7 +148,7 @@ async function renderInspector() {
     html += `</tbody></table><table class="kv-table"><thead><tr><th>Section (click to inspect)</th><th>Type</th><th>Offset</th><th>Size</th></tr></thead><tbody>`;
     for (const s of meta.sections) {
       const sOff = 64 + s.index * 24;
-      const target = s.type === 2 ? "columns" : (s.type === 3 || s.type === 4) ? "bucket" : s.type === 5 ? "posting" : s.type === 6 ? "pagemap" : "header";
+      const target = s.type === 2 ? "columns" : s.type === 3 ? "fuse1" : s.type === 4 ? "fuse2" : s.type === 6 ? "pagemap" : "header";
       html += `<tr class="kv-row" data-hi="${sOff}:${sOff + 24}" data-sec-jump="${target}"><td><span class="leg-dot" style="display:inline-block;background:${s.meta.color};margin-right:6px"></span><b>${s.meta.name}</b> <span class="muted">(${s.meta.label})</span></td><td class="mono">${s.type}</td><td class="mono">0x${s.offset.toString(16)}</td><td class="mono">${fmtBytes(s.size)}</td></tr>`;
     }
     html += `</tbody></table>`;
@@ -172,71 +162,33 @@ async function renderInspector() {
     $("inspect-heading").textContent = "Columns Catalog (Section 2)";
     const sec = meta.byType.get(2);
     renderHex(await meta.view.read(sec.offset, Math.min(sec.size, 1024)), sec.offset);
-    let html = `<table class="kv-table"><thead><tr><th>Column (click to inspect)</th><th>Pipeline</th><th>Mode</th><th>TAGS</th><th>REFS</th><th>POSTINGS</th></tr></thead><tbody>`;
+    let html = `<table class="kv-table"><thead><tr><th>Column (click)</th><th>Pipeline</th><th>FUSE1</th><th>FUSE2</th><th>Total</th></tr></thead><tbody>`;
     for (const c of meta.columns) {
-      const r16 = c.groups.filter(g => g.ref16).length;
-      html += `<tr class="kv-row" data-col-jump="${c.index}"><td class="mono"><b>${c.name}</b></td><td class="mono">${c.pipelineText}</td><td class="mono">${r16 ? `REF16 (${r16}/${c.groups.length})` : "REF32"}</td><td class="mono">${fmtBytes(c.colTags)}</td><td class="mono">${fmtBytes(c.colRefs)}</td><td class="mono">${fmtBytes(c.colPostBytes)}</td></tr>`;
+      html += `<tr class="kv-row" data-col-jump="${c.index}"><td class="mono"><b>${c.name}</b></td><td class="mono">${c.pipelineText}</td><td class="mono">${fmtBytes(c.colF1)}</td><td class="mono">${fmtBytes(c.colF2)}</td><td class="mono"><b>${fmtBytes(c.colF1 + c.colF2)}</b></td></tr>`;
     }
     html += `</tbody></table>`;
     pane.innerHTML = html;
-    pane.querySelectorAll("[data-col-jump]").forEach(r => r.addEventListener("click", () => jumpTo("bucket", Number(r.dataset.colJump), 0, 0)));
+    pane.querySelectorAll("[data-col-jump]").forEach(r => r.addEventListener("click", () => jumpTo("fuse1", Number(r.dataset.colJump), 0)));
     return;
   }
 
   const col = meta.columns[colIdx], gv = col.groups[grpIdx];
-
-  if (view === "bucket") {
-    $("inspect-heading").textContent = `SoA TAGS (32B) + REFS (${gv.ref16 ? "32B REF16" : "64B REF32"}) · ${col.name} · Group ${grpIdx} · Bucket #${ord}`;
-    if (!gv.buckets) { pane.innerHTML = `<p class="muted">No buckets in this group.</p>`; renderHex(new Uint8Array(0), 0); return; }
-    const idx = Math.min(ord, gv.buckets - 1);
-    $("nav-ord").max = gv.buckets - 1; $("nav-ord").value = idx;
-    const tBytes = await meta.view.read(gv.tagOff + idx * 32, 32);
-    const refLen = gv.ref16 ? 32 : 64;
-    const rBytes = await meta.view.read(gv.refOff + idx * refLen, refLen);
-    renderHex(tBytes, gv.tagOff + idx * 32, state.highlightSlot >= 0 ? state.highlightSlot * 2 : -1, state.highlightSlot >= 0 ? state.highlightSlot * 2 + 2 : -1);
-    let boxes = "", used = 0, inl = 0;
-    for (let s = 0; s < 16; s++) {
-      const fp = u16(tBytes, s * 2);
-      let cls = s === state.highlightSlot ? " selected" : "", tag = `<span class="slot-tag tag-empty">EMPTY</span>`, val = "fp=0 sentinel", postAttr = "";
-      if (fp !== 0) {
-        used++;
-        if (gv.ref16) {
-          inl++; cls += " inline"; tag = `<span class="slot-tag tag-inline">REF16</span>`; val = `row ${u16(rBytes, s * 2)}`;
-        } else {
-          const ref = u32(rBytes, s * 4);
-          if ((ref & 0x40000000) !== 0 && (ref & 0x80000000) === 0) { cls += " omit"; tag = `<span class="slot-tag tag-omit">OMIT</span>`; val = `cnt=${(ref & 0x3fffffff) >>> 0}`; }
-          else if ((ref & 0x80000000) !== 0) { inl++; cls += " inline"; tag = `<span class="slot-tag tag-inline">INLINE</span>`; val = `row ${(ref & 0x7fffffff) >>> 0}`; }
-          else { cls += " posting"; tag = `<span class="slot-tag tag-post">POST</span>`; val = `off ${ref - 1} →`; postAttr = ` data-post-jump="${ref - 1}"`; }
-        }
-      }
-      boxes += `<div class="slot-box${cls}" data-hi="${s * 2}:${s * 2 + 2}"${postAttr}>${tag}<div>#${s} fp=0x${fp.toString(16).padStart(4, "0")}</div><div class="muted">${val}</div></div>`;
+  if (view === "fuse1" || view === "fuse2") {
+    const isF1 = view === "fuse1";
+    const desc = isF1 ? gv.f1 : gv.f2;
+    const off = isF1 ? gv.f1Off : gv.f2Off;
+    const bytesLen = isF1 ? gv.b1 : gv.b2;
+    $("inspect-heading").textContent = `${isF1 ? "FUSE1 (fp10|blk6)" : "FUSE2 (16-bit coarse mask)"} · ${col.name} · Group ${grpIdx}`;
+    if (!desc.segLen) { pane.innerHTML = `<p class="muted">0 bytes in ${view.toUpperCase()} for this group${!isF1 ? " (all keys are single-block or hot!)" : ""}.</p>`; renderHex(new Uint8Array(0), 0); return; }
+    const slice = await meta.view.read(off, Math.min(bytesLen, 512));
+    renderHex(slice, off);
+    let cells = "";
+    const showSlots = Math.min(32, slice.length / 2);
+    for (let i = 0; i < showSlots; i++) {
+      const v = u16(slice, i * 2);
+      cells += `<div class="slot-box" data-hi="${i * 2}:${i * 2 + 2}"><div class="muted">#${i}</div><div>0x${v.toString(16).padStart(4, "0")}</div></div>`;
     }
-    pane.innerHTML = `<div class="muted">Bucket ${idx}/${gv.buckets - 1} · Occupancy: <b>${used}/16</b> (${inl} inline) · Misses stop at slot 15 == 0 inside this 32 B cache line</div><div class="bucket-grid">${boxes}</div>`;
-    bindHighlights(pane);
-    pane.querySelectorAll("[data-post-jump]").forEach(el => el.addEventListener("click", () => {
-      jumpTo("posting", colIdx, grpIdx, 0, -1, Number(el.dataset.postJump));
-    }));
-    return;
-  }
-
-  if (view === "posting") {
-    $("inspect-heading").textContent = `Compact Postings · ${col.name} · Group ${grpIdx}`;
-    if (!gv.postBytes) { pane.innerHTML = `<p class="muted">0 posting bytes — every unique key in this group is inlined directly in REFS!</p>`; renderHex(new Uint8Array(0), 0); return; }
-    const startOff = state.highlightPostOff >= 0 ? state.highlightPostOff : 0;
-    const readLen = Math.min(gv.postBytes - startOff, 4096);
-    const bytes = await meta.view.read(gv.postOff + startOff, readLen);
-    renderHex(bytes, gv.postOff + startOff);
-    let html = `<table class="kv-table"><thead><tr><th>Rel Offset</th><th>Encoding</th><th>Rows</th><th>Row Range</th><th>Decoded Row IDs</th></tr></thead><tbody>`;
-    let pos = 0, shown = 0;
-    while (pos < bytes.length && shown < 24) {
-      try {
-        const fr = decodePostingFrame(bytes, pos);
-        html += `<tr class="kv-row" data-hi="${pos}:${pos + fr.byteLen}"><td class="mono">${startOff + pos}</td><td class="mono">${fr.encoding}${fr.width ? ` (w=${fr.width})` : ""}</td><td class="mono">${fr.take}</td><td class="mono">${fr.rows[0]}..${fr.lastRow}</td><td class="mono">${fr.rows.slice(0, 8).join(", ")}${fr.rows.length > 8 ? "…" : ""}</td></tr>`;
-        pos += fr.byteLen; shown++;
-      } catch { break; }
-    }
-    html += `</tbody></table>`;
-    pane.innerHTML = html;
+    pane.innerHTML = `<div class="muted">Segments: <b>${desc.segCount} × ${desc.segLen}</b> (${(desc.segCount * desc.segLen).toLocaleString()} u16 slots = <b>${fmtBytes(bytesLen)}</b>) · Peel seed: <code>${desc.seed}</code></div><div class="bucket-grid">${cells}</div>`;
     bindHighlights(pane);
     return;
   }
@@ -244,7 +196,7 @@ async function renderInspector() {
   if (view === "pagemap") {
     $("inspect-heading").textContent = "Embedded Parquet PAGE_MAP (Section 6)";
     const sec = meta.byType.get(6);
-    if (!sec || !sec.size) { pane.innerHTML = `<p class="muted">No embedded PAGE_MAP section in this file.</p>`; renderHex(new Uint8Array(0), 0); return; }
+    if (!sec || !sec.size) { pane.innerHTML = `<p class="muted">No embedded PAGE_MAP section.</p>`; renderHex(new Uint8Array(0), 0); return; }
     const bytes = await meta.view.read(sec.offset, Math.min(sec.size, 4096));
     renderHex(bytes, sec.offset);
     pane.innerHTML = `<div class="muted">Size: <b>${fmtBytes(sec.size)}</b> @ <code>0x${sec.offset.toString(16)}</code></div><pre class="step-card mono" style="overflow:auto;max-height:360px">${new TextDecoder().decode(bytes).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
@@ -257,47 +209,30 @@ async function runTrace() {
   const colIdx = Number($("trace-col").value), grpIdx = Number($("trace-group").value);
   const res = await meta.view.traceLookup(meta, colIdx, grpIdx, $("trace-key").value, $("trace-hex").checked);
   const cards = [];
-  cards.push(`<div class="step-card"><div class="step-title">1 · Pipeline &amp; XXH3-64</div><div class="step-main">${res.hashHex}</div><div class="step-sub">fp16 = 0x${res.fp.toString(16).padStart(4, "0")} (non-zero sentinel)</div></div>`);
-  if (res.probe) {
-    const p = res.probe;
-    const matchedBucket = p.probed.find(b => b.matches.length > 0) || p.probed[0];
-    const matchedSlot = matchedBucket.matches.length === 1 ? matchedBucket.matches[0] : -1;
-    cards.push(`<div class="step-card clickable ${p.foundRef ? "hit" : "miss"}" id="trace-jump-bucket"><div class="step-title">2 · SoA TAGS Probe (click to inspect →)</div><div class="step-main">${p.foundRef ? "TAG HIT" : "DEFINITE MISS (1 cache line)"}</div><div class="step-sub">Home #${p.homeBucket} · probed ${p.probed.length} block(s) · REFS touched: <b>${p.refsTouched ? "YES" : "NO (0 B!)"}</b></div></div>`);
-    const postOff = (p.foundRef && !(p.foundRef & 0xc0000000)) ? (p.foundRef - 1) : -1;
-    const subMsg = res.outcome === "OMITTED_HOT_KEY"
-      ? `Omitted (>3% of group): exact count=${res.omittedCount} stored in REF32 with 0 posting bytes!`
-      : res.outcome.includes("INLINE")
-      ? `Inlined K=1 in ${res.ref16 ? "REF16 (2 B)" : "REF32 (4 B)"} — 0 posting I/O!`
-      : res.postings
-      ? `Decoded ${res.postings.frames.length} compact frame(s) (click to inspect →)`
-      : "Parquet row group skipped completely!";
-    cards.push(`<div class="step-card ${postOff >= 0 ? "clickable " : ""}${res.candidates.length ? "hit" : "miss"}" id="trace-jump-post"><div class="step-title">3 · Selection Pushdown Result</div><div class="step-main">${res.outcome}: ${res.candidates.length ? res.candidates.slice(0, 10).join(", ") + (res.candidates.length > 10 ? "…" : "") : (res.omittedCount ? `${res.omittedCount} rows (scan RG)` : "0 rows")}</div><div class="step-sub">${subMsg}</div></div>`);
-    $("trace-out").innerHTML = cards.join("");
-    $("trace-jump-bucket")?.addEventListener("click", () => jumpTo("bucket", colIdx, grpIdx, matchedBucket.bucketIdx, matchedSlot));
-    if (postOff >= 0) $("trace-jump-post")?.addEventListener("click", () => jumpTo("posting", colIdx, grpIdx, 0, -1, postOff));
-  } else {
-    $("trace-out").innerHTML = cards.join("");
+  cards.push(`<div class="step-card"><div class="step-title">1 · XXH3-64 Hash</div><div class="step-main">${res.hashHex}</div><div class="step-sub">fp10 = 0x${res.fp10.toString(16).padStart(3, "0")} (0.097% FPR)</div></div>`);
+  if (res.fuse1) {
+    const f = res.fuse1;
+    cards.push(`<div class="step-card clickable ${f.match ? "hit" : "miss"}" id="trace-f1"><div class="step-title">2 · FUSE1 3-XOR (~13 ns) →</div><div class="step-main">${f.match ? `fp10 MATCH · blk6 = ${f.blk6}` : "DEFINITE MISS"}</div><div class="step-sub">A[${f.locs[0]}] ^ A[${f.locs[1]}] ^ A[${f.locs[2]}] = 0x${f.xor.toString(16).padStart(4, "0")}</div></div>`);
   }
+  if (res.fuse2) {
+    const f2 = res.fuse2;
+    cards.push(`<div class="step-card clickable hit" id="trace-f2"><div class="step-title">3 · FUSE2 Coarse 16-bit Mask →</div><div class="step-main">0x${f2.coarse16.toString(16).padStart(4, "0")}</div><div class="step-sub">B[${f2.locs[0]}] ^ B[${f2.locs[1]}] ^ B[${f2.locs[2]}] (0 binary search!)</div></div>`);
+  }
+  const skipPct = ((62 - res.blocks.length) / 62 * 100).toFixed(1);
+  cards.push(`<div class="step-card ${res.blocks.length ? "hit" : "miss"}"><div class="step-title">Result · ${res.outcome}</div><div class="step-main">${res.blocks.length} / 62 blocks (${skipPct}% RG skipped)</div><div class="step-sub">${res.blocks.length ? `Blocks: [${res.blocks.slice(0, 12).join(", ")}${res.blocks.length > 12 ? "…" : ""}]` : "Entire row group skipped (0 Parquet I/O)!"}</div></div>`);
+  $("trace-out").innerHTML = cards.join("");
+  $("trace-f1")?.addEventListener("click", () => jumpTo("fuse1", colIdx, grpIdx));
+  $("trace-f2")?.addEventListener("click", () => jumpTo("fuse2", colIdx, grpIdx));
 }
 
 function updatePushdownSim() {
-  const N = 65536;
-  const K = Number($("sim-k").value);
-  const M = Number($("sim-m").value);
-  const p = K / N;
-  const rowsPerPage = N / M;
-  const hitFrac = 1 - Math.pow(1 - p, rowsPerPage);
-  const estPages = Math.min(M, Math.round(hitFrac * M));
-  const push = (K * 100 <= M * 69); // Bernoulli ln(2) crossover
-  $("sim-k-val").textContent = String(K);
-  $("sim-pct").textContent = `${(p * 100).toFixed(3)}%`;
-  $("sim-m-val").textContent = String(M);
+  const N = 65536, K = Number($("sim-k").value), M = Number($("sim-m").value);
+  const p = K / N, hitFrac = 1 - Math.pow(1 - p, N / M), estPages = Math.min(M, Math.round(hitFrac * M));
+  const push = K * 100 <= M * 69;
+  $("sim-k-val").textContent = String(K); $("sim-pct").textContent = `${(p * 100).toFixed(3)}%`; $("sim-m-val").textContent = String(M);
   $("sim-verdict").className = `pill ${push ? "pill-ok" : "pill-err"}`;
   $("sim-verdict").textContent = push ? `PUSH DOWN (${(1 / Math.max(0.01, hitFrac)).toFixed(1)}× I/O reduction)` : "FALL BACK TO SEQUENTIAL SCAN";
-  $("sim-out").innerHTML =
-    `Pages touched: <b>${estPages} / ${M} (${(hitFrac * 100).toFixed(1)}%)</b><br>` +
-    `1/1000 rule:   ${K * 1000 <= N ? "<span style='color:var(--green)'>PASS (≤ 0.10%)</span>" : "<span style='color:var(--rose)'>SKIP (&gt; 0.10%)</span>"}<br>` +
-    `Bernoulli M:   ${push ? "<span style='color:var(--green)'>PASS (K/M ≤ 0.69)</span>" : "<span style='color:var(--rose)'>SCAN (K/M &gt; 0.69)</span>"}`;
+  $("sim-out").innerHTML = `Pages touched: <b>${estPages} / ${M} (${(hitFrac * 100).toFixed(1)}%)</b><br>1/1000 rule: ${K * 1000 <= N ? "<span style='color:var(--green)'>PASS</span>" : "<span style='color:var(--rose)'>SKIP</span>"} · Bernoulli M: ${push ? "<span style='color:var(--green)'>PUSH</span>" : "<span style='color:var(--rose)'>SCAN</span>"}`;
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -322,18 +257,11 @@ window.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-preset]").forEach(btn => btn.addEventListener("click", async () => {
     if (!state.meta) return;
     const findCol = name => state.meta.columns.findIndex(c => c.name === name);
-    const map = {
-      inline: [findCol("o_orderkey"), "42"],
-      miss: [findCol("o_orderkey"), "99999999"],
-      posting: [findCol("o_clerk"), "Clerk#000000007"],
-      omit: [findCol("o_orderpriority"), "1-URGENT"],
-    };
+    const map = { inline: [findCol("o_orderkey"), "42"], miss: [findCol("o_orderkey"), "99999999"], posting: [findCol("o_clerk"), "Clerk#000000007"], omit: [findCol("o_orderpriority"), "1-URGENT"] };
     const [ci, key] = map[btn.dataset.preset];
     if (ci >= 0) { $("trace-col").value = String(ci); $("trace-group").value = "0"; $("trace-key").value = key; $("trace-hex").checked = false; await runTrace(); }
   }));
-  ["nav-view", "nav-col", "nav-group", "nav-ord"].forEach(id => $(id).addEventListener("change", () => { state.highlightSlot = -1; state.highlightPostOff = -1; renderInspector(); }));
-  $("ord-prev").addEventListener("click", () => { const v = Math.max(0, Number($("nav-ord").value) - 1); $("nav-ord").value = String(v); state.highlightSlot = -1; renderInspector(); });
-  $("ord-next").addEventListener("click", () => { const mx = Number($("nav-ord").max || 999999); const v = Math.min(mx, Number($("nav-ord").value) + 1); $("nav-ord").value = String(v); state.highlightSlot = -1; renderInspector(); });
+  ["nav-view", "nav-col", "nav-group"].forEach(id => $(id).addEventListener("change", renderInspector));
   $("sim-k").addEventListener("input", updatePushdownSim);
   $("sim-m").addEventListener("input", updatePushdownSim);
   updatePushdownSim();

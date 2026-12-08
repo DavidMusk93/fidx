@@ -10,32 +10,30 @@ assert.equal(meta.magic, "FIDX");
 assert.equal(meta.version, 1);
 assert.equal(meta.colCount, 3);
 assert.equal(meta.groupCount, 3);
-assert.equal(meta.secCount, 6);
+assert.equal(meta.secCount, 5);
 
 const crc = await view.verifyCrc(meta);
 assert.equal(crc.ok, true, `CRC32C mismatch: got ${crc.computed.toString(16)} want ${crc.expected.toString(16)}`);
 assert.deepEqual(meta.columns.map(c => c.name), ["o_clerk", "o_orderkey", "o_orderpriority"]);
 
-// Trace 1: Unique o_orderkey uses REF16 (2 B/ref) + 0 posting bytes!
+// Trace 1: Unique o_orderkey ("42" -> row 41 -> single block 1 in FUSE1, 0 FUSE2!)
 const t1 = await view.traceLookup(meta, 1, 0, "42");
-assert.equal(t1.outcome, "INLINE_REF16_HIT");
-assert.deepEqual(t1.candidates, [41]);
+assert.equal(t1.outcome, "SINGLE_BLOCK_HIT");
+assert.equal(t1.blocks.length, 1);
+assert.equal(t1.blocks[0], Math.floor((41 * 62) / 2048));
 
-// Trace 2: Definite 1-cache-line TAG_MISS (0 REFS touched!)
+// Trace 2: Definite FUSE1 miss (3 loads + 2 XORs!)
 const t2 = await view.traceLookup(meta, 1, 0, "99999999");
-assert.equal(t2.outcome, "TAG_MISS");
-assert.equal(t2.probe.refsTouched, false);
-assert.deepEqual(t2.candidates, []);
+assert.equal(t2.outcome, "FUSE1_MISS");
+assert.equal(t2.blocks.length, 0);
 
-// Trace 3: Multi-hit 1B-header short StreamVByte posting on o_clerk
+// Trace 3: Multi-block o_clerk ("Clerk#000000007" -> FUSE2 16-bit coarse mask!)
 const t3 = await view.traceLookup(meta, 0, 0, "Clerk#000000007");
-assert.equal(t3.outcome, "POSTING_HIT");
-assert.equal(t3.candidates.length, 8);
-assert.equal(t3.candidates[0], 6);
+assert.equal(t3.outcome, "MULTI_BLOCK_FUSE2_HIT");
+assert.ok(t3.blocks.includes(Math.floor((6 * 62) / 2048)));
 
-// Trace 4: Omitted high-frequency key on o_orderpriority (>3% stores exact row_count!)
+// Trace 4: Hot key o_orderpriority ("1-URGENT" -> blk6=62 HOT_KEY_SCAN_RG, 0 FUSE2 bytes!)
 const t4 = await view.traceLookup(meta, 2, 0, "1-URGENT");
-assert.equal(t4.outcome, "OMITTED_HOT_KEY");
-assert.equal(t4.omittedCount, 410);
+assert.equal(t4.outcome, "HOT_KEY_SCAN_RG");
 
 console.log(`explorer parity OK: ${DEMO_NAME} (${bytes.length} B, CRC32C 0x${crc.computed.toString(16).padStart(8, "0")})`);

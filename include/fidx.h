@@ -16,14 +16,14 @@ extern "C" {
 #define FIDX_MAX_ROWS      16777216u
 #define FIDX_MAX_GROUPS    1048576u
 #define FIDX_MAX_COLUMNS   1024u
-#define FIDX_BLOCKS        63u /* 63 sub-row-group blocks per RG (bits 0..62) */
+#define FIDX_BLOCKS        62u /* 62 sub-row-group blocks per RG (bits 0..61) */
 
 /* Dynamic section types in the FIDX section directory. */
 typedef enum {
     FIDX_SEC_ROWS     = 1, /* G * u32 Parquet row counts */
-    FIDX_SEC_COLUMNS  = 2, /* C sorted column descriptors + G * 16B layouts */
-    FIDX_SEC_FUSE     = 3, /* Contiguous u16 3-wise Binary Fuse tables (fp10 | blk6) */
-    FIDX_SEC_OVERFLOW = 4, /* Contiguous sorted (u64 hash, u64 block_mask) for multi-block keys */
+    FIDX_SEC_COLUMNS  = 2, /* C sorted column descriptors + G * 24B dual-fuse layouts */
+    FIDX_SEC_FUSE1    = 3, /* Primary u16 Binary Fuse: (fp10 << 6) | blk6 (0..61, 62=hot, 63=FUSE2) */
+    FIDX_SEC_FUSE2    = 4, /* Secondary u16 Binary Fuse: 16-bit coarse block mask (2.26 B/key!) */
     FIDX_SEC_PAGE_MAP = 6  /* Optional embedded binary Parquet page directory */
 } fidx_section_type;
 
