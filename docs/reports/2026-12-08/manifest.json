@@ -146,8 +146,8 @@
     {
       "file": "bfi5-four-column/SHA256SUMS",
       "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/SHA256SUMS",
-      "original_sha256": "258cfd73a15314acd36e200439740e56d9a60564a75e1eed58d71157d350788d",
-      "published_sha256": "258cfd73a15314acd36e200439740e56d9a60564a75e1eed58d71157d350788d",
+      "original_sha256": "39013b6ee6d8878a81cebf39902525ca33c52d2b37c2e5d1015cbdfd2ff59ac4",
+      "published_sha256": "39013b6ee6d8878a81cebf39902525ca33c52d2b37c2e5d1015cbdfd2ff59ac4",
       "byte_identical": true,
       "change": null
     },
@@ -164,14 +164,6 @@
       "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/code/README.md",
       "original_sha256": "9d82f96a768c17d94078fea117742d49f441e7023e242be24bbcf50b79f95d3f",
       "published_sha256": "9d82f96a768c17d94078fea117742d49f441e7023e242be24bbcf50b79f95d3f",
-      "byte_identical": true,
-      "change": null
-    },
-    {
-      "file": "bfi5-four-column/code/__pycache__/analyze.cpython-312.pyc",
-      "flowkit_original": "docs/reports/fidx/2026-12-08/bfi5-four-column/code/__pycache__/analyze.cpython-312.pyc",
-      "original_sha256": "22a92cf088fa53986ddacab2097b4f19b090eebe2e3aecea6cdfcc6285fd1aa2",
-      "published_sha256": "22a92cf088fa53986ddacab2097b4f19b090eebe2e3aecea6cdfcc6285fd1aa2",
       "byte_identical": true,
       "change": null
     },
