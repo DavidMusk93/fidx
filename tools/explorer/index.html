@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FIDX Format Explorer</title>
+  <title>FIDX Format Explorer — Interactive Internals</title>
   <link rel="stylesheet" href="./styles.css">
   <script type="module" src="./js/app.js"></script>
 </head>
@@ -13,7 +13,7 @@
       <div class="brand">
         <span class="brand-badge">FIDX</span>
         <span class="brand-title">Format Explorer</span>
-        <span class="brand-ver">v1 · Dynamic Struct</span>
+        <span class="brand-ver">v1 · Entropy-Optimal SoA</span>
       </div>
       <div class="topbar-actions">
         <label class="btn btn-primary" for="file-input">Open .fidx</label>
@@ -29,8 +29,13 @@
     <section id="empty-state" class="hero">
       <div class="hero-card" id="dropzone">
         <div class="hero-icon">◈</div>
-        <h1>Inspect FIDX Internals</h1>
-        <p>Drop any standalone <code>.fidx</code> sidecar here to explore its dynamic section directory, 32B Split-Block Bloom filters, 96B AVX2 fingerprint buckets, BP128/StreamVByte postings, and live lookup traces. 100% client-side — reads via lazy <code>Blob.slice</code>.</p>
+        <h1>Understand FIDX Internals Visually</h1>
+        <p>FIDX is an isolated, SSD-cacheable <strong>selection-pushdown index</strong> for immutable Parquet files. Drop any <code>.fidx</code> sidecar here (lazy <code>Blob.slice</code>, 100% client-side) or launch the built-in TPC-H demo to trace how FIDX rejects misses in <strong>1 cache line (19 ns/group)</strong> with zero Bloom redundancy.</p>
+        <div class="hero-pillars">
+          <div class="pillar"><b>SoA TAGS || REFS</b><span>16-bit non-zero fingerprints act as both filter &amp; hash table (0.02% FPR).</span></div>
+          <div class="pillar"><b>REF16 &amp; Inline K=1</b><span>Unique rows fit directly in REFS (2 B/ref) — zero posting I/O.</span></div>
+          <div class="pillar"><b>Selection Pushdown</b><span>&gt;3% hot keys store count only; &gt;0.1% AND falls back to sequential scan.</span></div>
+        </div>
         <div class="hero-cta">
           <label class="btn btn-primary btn-lg" for="file-input">Choose .fidx File</label>
           <button id="btn-demo-hero" class="btn btn-secondary btn-lg" type="button">Explore TPC-H Demo</button>
@@ -40,14 +45,17 @@
     </section>
 
     <div id="workspace" hidden>
-      <!-- KPI Strip + Dynamic Section Map -->
+      <!-- 01: File Anatomy & Dynamic Section Map -->
       <section class="card">
         <div class="card-head">
           <div>
-            <span class="kicker">01 · FILE ANATOMY</span>
+            <span class="kicker">01 · FILE ANATOMY &amp; DYNAMIC SECTION DIRECTORY</span>
             <h2 id="file-title">—</h2>
           </div>
           <div id="verify-pill" class="pill pill-muted">Unverified (FAST mode)</div>
+        </div>
+        <div class="callout">
+          <strong>Why a Dynamic Section Directory?</strong> One standalone <code>.fidx</code> file holds all columns + an embedded Parquet <code>PAGE_MAP</code> so it can live on local SSD while Parquet stays cold on HDD/S3. Every section is self-describing and mapped zero-copy via <code>mmap</code> with zero hot-path CRC. <em>Click any colored segment below to inspect its bytes.</em>
         </div>
         <div class="kpi-grid" id="kpi-grid"></div>
         <div class="section-map-wrap">
@@ -56,12 +64,12 @@
         </div>
       </section>
 
-      <!-- Interactive Lookup Tracer -->
+      <!-- 02: Live Lookup Tracer with 1-Click Presets -->
       <section class="card">
         <div class="card-head">
           <div>
             <span class="kicker">02 · LIVE LOOKUP TRACER</span>
-            <h2>Trace a Key Through Tier 0 → Tier 1 → Tier 2</h2>
+            <h2>Trace a Key: Hash → 32B SoA TAGS → REFS → Postings</h2>
           </div>
         </div>
         <form id="trace-form" class="trace-bar">
@@ -71,14 +79,21 @@
           <label class="field field-chk"><input id="trace-hex" type="checkbox"><span>Hex</span></label>
           <button class="btn btn-primary" type="submit">Trace Lookup</button>
         </form>
+        <div id="trace-presets" class="preset-row" hidden>
+          <span class="muted">Try all 4 code paths:</span>
+          <button type="button" class="chip chip-green" data-preset="inline">Inline REF16 Hit ("42")</button>
+          <button type="button" class="chip chip-cyan" data-preset="miss">1-Cache-Line Miss ("99999999")</button>
+          <button type="button" class="chip chip-amber" data-preset="posting">ShortSVB Multi-Hit ("Clerk#000000007")</button>
+          <button type="button" class="chip chip-rose" data-preset="omit">Omitted &gt;3% Hot Key ("1-URGENT")</button>
+        </div>
         <div id="trace-out" class="trace-pipeline"></div>
       </section>
 
-      <!-- Dual-Pane Structure & Synchronized Hex Inspector -->
+      <!-- 03: Dual-Pane Structure & Synchronized Hex Inspector -->
       <section class="card">
         <div class="card-head">
           <div>
-            <span class="kicker">03 · STRUCTURE &amp; HEX INSPECTOR</span>
+            <span class="kicker">03 · INTERACTIVE STRUCTURE &amp; HEX INSPECTOR</span>
             <h2 id="inspect-heading">Header &amp; Dynamic Sections</h2>
           </div>
           <div class="nav-controls">
@@ -91,18 +106,48 @@
             </select>
             <select id="nav-col" hidden></select>
             <select id="nav-group" hidden></select>
-            <input id="nav-ord" type="number" min="0" value="0" hidden title="Record ordinal">
+            <div id="ord-stepper" class="stepper" hidden>
+              <button type="button" class="btn btn-icon" id="ord-prev" title="Previous bucket">◀</button>
+              <input id="nav-ord" type="number" min="0" value="0" title="Bucket ordinal">
+              <button type="button" class="btn btn-icon" id="ord-next" title="Next bucket">▶</button>
+            </div>
           </div>
         </div>
+        <div id="view-explainer" class="callout callout-subtle"></div>
         <div class="split-pane">
           <div class="pane-left" id="decoded-pane"></div>
           <div class="pane-right">
             <div class="hex-head">
               <span id="hex-range">Bytes 0..64</span>
-              <span class="muted">Hover any field to highlight bytes</span>
+              <span class="muted">Hover any field or slot to highlight bytes</span>
             </div>
             <pre class="hex-view" id="hex-view"></pre>
           </div>
+        </div>
+      </section>
+
+      <!-- 04: Interactive Selection Pushdown Cost Simulator -->
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <span class="kicker">04 · SELECTION PUSHDOWN &amp; ENTROPY CALCULATOR</span>
+            <h2>When Should FIDX Push Down vs. Fall Back to Sequential Scan?</h2>
+          </div>
+          <div id="sim-verdict" class="pill pill-ok">PUSH DOWN</div>
+        </div>
+        <div class="callout">
+          The real power of FIDX is <strong>selection pushdown</strong> into Parquet pages. Under scattered hits, the Bernoulli expected fraction of Parquet pages touched is <code>1 - (1 - K/N)^(N/M)</code>. Above <code>0.1%</code> (<code>1/1000</code>), random seeks touch &gt;63% of pages so sequential scan wins; per-slot storage omits keys <code>&gt;3%</code> (since <code>0.03² = 0.0009 &lt; 0.001</code>) and stores exact <code>row_count</code> only.
+        </div>
+        <div class="sim-grid">
+          <label class="sim-ctrl">
+            <span>Selected Rows (K): <b id="sim-k-val" class="mono">32</b> / 65,536 (<span id="sim-pct">0.049%</span>)</span>
+            <input id="sim-k" type="range" min="1" max="1000" value="32">
+          </label>
+          <label class="sim-ctrl">
+            <span>Parquet Pages per Row Group (M): <b id="sim-m-val" class="mono">64</b> (~1,024 rows/page)</span>
+            <input id="sim-m" type="range" min="8" max="256" step="8" value="64">
+          </label>
+          <div class="sim-out" id="sim-out"></div>
         </div>
       </section>
     </div>
