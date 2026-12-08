@@ -26,6 +26,24 @@ checksum (`CRC32C` trailer, verified on demand via `FIDX_OPEN_VERIFY` /
 3. **1-byte header for short postings (`2 <= K < 128`)**: Eliminates 16-byte
    skip-frame header waste on short postings; long postings (`K >= 128`) use
    `0x80` + 16-byte skip header + 4-lane BP128 for O(log K) frame-skipping.
+4. **Selection Pushdown & Entropy-Grounded Thresholds (`3/100` and `1/1000`)**:
+   - **Omitted slot (`K > 3/100 * N`)**: `REF32` encodes `0x40000000 | K` —
+     **zero row IDs stored**, exact `row_count` preserved for cardinality
+     estimation in 0 posting bytes.
+   - **AND-chain pushdown cutoff (`final_count > 1/1000 * N`)**: `fidx_and_into`
+     and `fidx_select_and` return `FIDX_UNAVAILABLE` (with exact `out_count`),
+     instructing the Parquet engine **not to push down** and to scan the row
+     group sequentially instead.
+   - **Information-theoretic duality**: For Parquet data pages holding
+     $r_{\text{page}} \approx 1{,}000$ rows each, the Bernoulli expected page
+     hit fraction for scattered selectivity $p = K/N$ is
+     $P_{\text{hit}} = 1 - (1 - p)^{r_{\text{page}}} \approx 1 - e^{-p \cdot r_{\text{page}}}$.
+     At $p = 1/1000$, $P_{\text{hit}} = 63.2\%$ (the random-seek vs sequential
+     scan crossover). Two independent predicates at the storage cutoff
+     $p_1 = p_2 = 3/100$ intersect to $p_1 p_2 = 0.0009 < 1/1000$ — making
+     `3/100` (per-slot storage) and `1/1000` (final selection pushdown) exact
+     mathematical duals. When `PAGE_MAP` provides the exact page count $M$,
+     `fidx_should_pushdown(K, N, M)` evaluates $K / M \le \ln 2 \approx 0.69$.
 
 ## Container Layout (Dynamic Section Directory)
 

@@ -242,7 +242,10 @@ void fidx_close(fidx_file *f)
 }
 
 uint32_t fidx_group_count(const fidx_file *f) { return f ? f->group_count : 0u; }
-const uint32_t *fidx_group_rows(const fidx_file *f) { return f ? f->rows : NULL; }
+uint32_t fidx_group_row_count(const fidx_file *f, uint32_t group)
+{
+    return (f && group < f->group_count) ? f->rows[group] : 0u;
+}
 uint32_t fidx_column_count(const fidx_file *f) { return f ? f->col_count : 0u; }
 uint32_t fidx_section_count(const fidx_file *f) { return f ? f->sec_count : 0u; }
 
@@ -253,11 +256,14 @@ fidx_status fidx_section_get(const fidx_file *f, uint32_t index, fidx_section_in
     return FIDX_OK;
 }
 
-fidx_status fidx_page_map(const fidx_file *f, const uint8_t **data, size_t *size)
+fidx_status fidx_page_map_copy(const fidx_file *f, void *out_buf, size_t out_cap, size_t *out_size)
 {
-    if (!f || !data || !size) return FIDX_INVALID;
+    if (!f || !out_size || (!out_buf && out_cap)) return FIDX_INVALID;
+    *out_size = 0;
     if (!f->page_map) return FIDX_UNAVAILABLE;
-    *data = f->page_map; *size = f->page_map_size;
+    *out_size = f->page_map_size;
+    if (out_cap < f->page_map_size) return FIDX_NOMEM;
+    if (f->page_map_size) memcpy(out_buf, f->page_map, f->page_map_size);
     return FIDX_OK;
 }
 
@@ -374,13 +380,25 @@ static fidx_status decode_all_postings(const uint8_t *posts, size_t post_len, ui
     return FIDX_OK;
 }
 
+bool fidx_should_pushdown(uint32_t selected, uint32_t group_rows, uint32_t pages_in_group)
+{
+    if (!group_rows) return false;
+    if (!selected) return true;
+    /* Default 1/1000 rule (exact dual of 3/100 storage cutoff: 0.03^2 = 0.0009 < 0.001). */
+    if (!pages_in_group) return (uint64_t)selected * 1000u <= (uint64_t)group_rows;
+    /* Bernoulli page-hit expectation: push down iff expected page hit fraction <= 50%
+     * (1 - (1 - K/N)^(N/M) <= 0.5  <=>  K/N <= ln(2) * M / N  <=>  K * 100 <= 69 * M). */
+    return (uint64_t)selected * 100u <= (uint64_t)pages_in_group * 69u;
+}
+
 fidx_status fidx_lookup_into(const fidx_reader *r, uint32_t group, uint32_t group_rows,
                              fidx_predicate predicate, const void *key, size_t key_size,
-                             fidx_scratch *s, fidx_rows *out)
+                             fidx_scratch *s, uint32_t *out_rows, uint32_t out_cap,
+                             uint32_t *out_count)
 {
-    if (!out) return FIDX_INVALID;
-    *out = (fidx_rows){0};
-    if (!r || !s || (!key && key_size)) return FIDX_INVALID;
+    if (!out_count) return FIDX_INVALID;
+    *out_count = 0u;
+    if (!r || !s || (!key && key_size) || (!out_rows && out_cap)) return FIDX_INVALID;
     if (group >= r->file->group_count || r->file->rows[group] != group_rows) return FIDX_MISMATCH;
     if (group_rows < FIDX_MIN_ROWS || !fx_supports(r->col->pipeline, predicate, key_size))
         return FIDX_UNAVAILABLE;
@@ -389,23 +407,26 @@ fidx_status fidx_lookup_into(const fidx_reader *r, uint32_t group, uint32_t grou
     uint32_t ref = 0;
     fidx_status st = probe_slot(r, group, hash, &ref);
     if (st != FIDX_OK || !ref) return st;
-    if (ref == FX_REF_OMIT) return FIDX_UNAVAILABLE;
+    if ((ref & FX_REF_OMIT_FLAG) && !(ref & FX_REF_INLINE)) {
+        *out_count = ref & FX_REF_PAYLOAD;
+        return FIDX_UNAVAILABLE;
+    }
 
     if (ref & FX_REF_INLINE) {
         uint32_t row = ref & ~FX_REF_INLINE;
         if (row >= group_rows) return FIDX_CORRUPT;
-        if (s->cap < 1u) return FIDX_NOMEM;
-        s->a[0] = row;
-        *out = (fidx_rows){s->a, 1u};
+        *out_count = 1u;
+        if (out_cap < 1u) return FIDX_NOMEM;
+        out_rows[0] = row;
         return FIDX_OK;
     }
 
     const fx_group_view *gv = &r->col->groups[group];
     uint32_t count = 0;
     st = decode_all_postings(r->file->base + gv->post_off, gv->post_bytes, ref, group_rows,
-                             s->a, s->cap, &count);
+                             out_rows, out_cap, &count);
     if (st != FIDX_OK) return st;
-    *out = (fidx_rows){s->a, count};
+    *out_count = count;
     return FIDX_OK;
 }
 
@@ -447,11 +468,10 @@ static fidx_status intersect_stream(uint32_t *cand, uint32_t cn,
     return FIDX_OK;
 }
 
-fidx_status fidx_and_into(uint32_t group, uint32_t group_rows, const fidx_term *terms,
-                          size_t term_count, fidx_scratch *s, fidx_rows *out)
+static fidx_status eval_and_scratch(uint32_t group, uint32_t group_rows, const fidx_term *terms,
+                                    size_t term_count, fidx_scratch *s, uint32_t *out_count)
 {
-    if (!out) return FIDX_INVALID;
-    *out = (fidx_rows){0};
+    *out_count = 0u;
     if (!s || (!terms && term_count)) return FIDX_INVALID;
     if (term_count > s->terms_cap) return FIDX_NOMEM;
 
@@ -474,7 +494,7 @@ fidx_status fidx_and_into(uint32_t group, uint32_t group_rows, const fidx_term *
         fidx_status st = probe_slot(t->index, group, hash, &ref);
         if (st != FIDX_OK) continue;
         if (!ref) return FIDX_OK;
-        if (ref == FX_REF_OMIT) continue;
+        if ((ref & FX_REF_OMIT_FLAG) && !(ref & FX_REF_INLINE)) continue;
 
         uint32_t cnt = 1u;
         const fx_group_view *gv = &t->index->col->groups[group];
@@ -527,8 +547,38 @@ fidx_status fidx_and_into(uint32_t group, uint32_t group_rows, const fidx_term *
         }
     }
 
-    if (!cn) return FIDX_OK;
-    *out = (fidx_rows){s->a, cn};
+    *out_count = cn;
+    /* Enforce <= 1/1000 selection pushdown cutoff: above 0.1%, sequential scan wins. */
+    if (cn && !fidx_should_pushdown(cn, group_rows, 0u)) return FIDX_UNAVAILABLE;
+    return FIDX_OK;
+}
+
+fidx_status fidx_and_into(uint32_t group, uint32_t group_rows, const fidx_term *terms,
+                          size_t term_count, fidx_scratch *s, uint32_t *out_rows,
+                          uint32_t out_cap, uint32_t *out_count)
+{
+    if (!out_count || (!out_rows && out_cap)) return FIDX_INVALID;
+    uint32_t cn = 0;
+    fidx_status st = eval_and_scratch(group, group_rows, terms, term_count, s, &cn);
+    *out_count = cn;
+    if (st != FIDX_OK || !cn) return st;
+    if (cn > out_cap) return FIDX_NOMEM;
+    memcpy(out_rows, s->a, (size_t)cn * sizeof(*out_rows));
+    return FIDX_OK;
+}
+
+fidx_status fidx_select_and(uint32_t group, uint32_t group_rows, const fidx_term *terms,
+                            size_t term_count, fidx_scratch *s,
+                            fidx_row_emit_fn emit, void *ctx, uint32_t *out_count)
+{
+    if (!out_count) return FIDX_INVALID;
+    uint32_t cn = 0;
+    fidx_status st = eval_and_scratch(group, group_rows, terms, term_count, s, &cn);
+    *out_count = cn;
+    if (st != FIDX_OK || !cn || !emit) return st;
+    for (uint32_t i = 0; i < cn; ++i) {
+        if (!emit(ctx, s->a[i])) break;
+    }
     return FIDX_OK;
 }
 
@@ -561,7 +611,10 @@ fidx_status fidx_probe_groups(const fidx_reader *r, const fidx_prepared_key *key
         fidx_status st = probe_slot(r, g, key->hash, &ref);
         if (st != FIDX_OK) { out[i] = (fidx_group_probe){st, 0u}; continue; }
         if (!ref) { out[i] = (fidx_group_probe){FIDX_OK, 0u}; continue; }
-        if (ref == FX_REF_OMIT) { out[i] = (fidx_group_probe){FIDX_UNAVAILABLE, 0u}; continue; }
+        if ((ref & FX_REF_OMIT_FLAG) && !(ref & FX_REF_INLINE)) {
+            out[i] = (fidx_group_probe){FIDX_UNAVAILABLE, ref & FX_REF_PAYLOAD};
+            continue;
+        }
         if (ref & FX_REF_INLINE) { out[i] = (fidx_group_probe){FIDX_OK, 1u}; continue; }
         const fx_group_view *gv = &r->col->groups[g];
         fx_frame_hdr hdr;

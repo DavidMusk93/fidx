@@ -184,7 +184,8 @@ static fidx_status encode_sorted_entries(fx_entry *entries, uint32_t count, uint
             if (fx_omit(k, group_rows)) {
                 ++stats->omitted_slots;
                 stats->omitted_rows += k;
-                ref = FX_REF_OMIT;
+                /* Save exact row_count only (zero row IDs stored!). */
+                ref = FX_REF_OMIT_FLAG | (k & FX_REF_PAYLOAD);
             } else if (k == 1u) {
                 ++stats->inline_slots;
                 ref = FX_REF_INLINE | entries[i].row;

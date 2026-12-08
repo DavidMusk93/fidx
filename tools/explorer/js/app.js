@@ -183,7 +183,7 @@ async function renderInspector() {
           val = `row ${u16(rBytes, s * 2)}`;
         } else {
           const ref = u32(rBytes, s * 4);
-          if (ref === 0x7fffffff) { cls = " omit"; tag = `<span class="slot-tag tag-omit">OMIT</span>`; val = ">3% rows"; }
+          if ((ref & 0x40000000) !== 0 && (ref & 0x80000000) === 0) { cls = " omit"; tag = `<span class="slot-tag tag-omit">OMIT</span>`; val = `cnt=${(ref & 0x3fffffff) >>> 0}`; }
           else if ((ref & 0x80000000) !== 0) { inl++; cls = " inline"; tag = `<span class="slot-tag tag-inline">INLINE</span>`; val = `row ${(ref & 0x7fffffff) >>> 0}`; }
           else { cls = " posting"; tag = `<span class="slot-tag tag-post">POST</span>`; val = `off ${ref - 1}`; }
         }

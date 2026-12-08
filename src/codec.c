@@ -122,7 +122,7 @@ static size_t encode_bp128(uint8_t *dst, const uint32_t *deltas)
 
 bool fx_encode_postings(fx_buf *out, const uint32_t *rows, uint32_t count, uint32_t *ref_out)
 {
-    if (out->n + 1u >= (size_t)FX_REF_OMIT) return false;
+    if (out->n + 1u > (size_t)FX_REF_PAYLOAD) return false;
     *ref_out = (uint32_t)(out->n + 1u);
 
     uint32_t deltas[FX_FRAME_ROWS];
@@ -156,7 +156,7 @@ bool fx_encode_postings(fx_buf *out, const uint32_t *rows, uint32_t count, uint3
         size_t total = 17u + body;
         uint32_t next_ref = 0;
         if (pos + take < count) {
-            if (out->n + total + 1u >= (size_t)FX_REF_OMIT) return false;
+            if (out->n + total + 1u > (size_t)FX_REF_PAYLOAD) return false;
             next_ref = (uint32_t)(out->n + total + 1u);
         }
         frame_buf[0] = 0x80u;
@@ -173,7 +173,7 @@ bool fx_encode_postings(fx_buf *out, const uint32_t *rows, uint32_t count, uint3
 bool fx_read_frame_hdr(const uint8_t *postings, size_t post_len, uint32_t ref,
                        uint32_t group_rows, fx_frame_hdr *hdr, uint32_t *frame_count)
 {
-    if (!ref || ref >= FX_REF_OMIT) return false;
+    if (!ref || ref > FX_REF_PAYLOAD) return false;
     size_t off = (size_t)(ref - 1u);
     if (off >= post_len) return false;
     uint8_t tag = postings[off];
@@ -196,7 +196,7 @@ bool fx_read_frame_hdr(const uint8_t *postings, size_t post_len, uint32_t ref,
     if (!hdr->remaining || hdr->remaining > group_rows || hdr->last_row >= group_rows) return false;
     uint32_t take = hdr->remaining > FX_FRAME_ROWS ? FX_FRAME_ROWS : hdr->remaining;
     if (hdr->remaining > FX_FRAME_ROWS) {
-        if (!hdr->next_ref || hdr->next_ref <= ref || hdr->next_ref >= FX_REF_OMIT) return false;
+        if (!hdr->next_ref || hdr->next_ref <= ref || hdr->next_ref > FX_REF_PAYLOAD) return false;
     } else if (hdr->next_ref != 0u) {
         return false;
     }

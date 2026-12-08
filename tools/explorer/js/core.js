@@ -304,7 +304,9 @@ export class FidxFileView {
     steps.probe = { homeBucket, probed, foundRef, ambiguous, refsTouched };
     if (ambiguous) return { ...steps, outcome: "UNAVAILABLE_FP_COLLISION", candidates: [] };
     if (!foundRef) return { ...steps, outcome: "TAG_MISS", candidates: [] };
-    if (foundRef === 0x7fffffff) return { ...steps, outcome: "OMITTED_HOT_KEY", candidates: [] };
+    if ((foundRef & 0x40000000) !== 0 && (foundRef & 0x80000000) === 0) {
+      return { ...steps, outcome: "OMITTED_HOT_KEY", omittedCount: (foundRef & 0x3fffffff) >>> 0, candidates: [] };
+    }
     if ((foundRef & 0x80000000) !== 0) {
       return { ...steps, outcome: gv.ref16 ? "INLINE_REF16_HIT" : "INLINE_HIT", candidates: [(foundRef & 0x7fffffff) >>> 0] };
     }

@@ -152,12 +152,13 @@ int main(int argc, char **argv)
     fidx_file *ff = NULL;
     CHECK(fidx_open(&ff, path1, source, FIDX_OPEN_VERIFY) == FIDX_OK);
     CHECK(fidx_group_count(ff) == groups);
+    CHECK(fidx_group_row_count(ff, 2) == g2_rows);
     CHECK(fidx_column_count(ff) == 2u);
     CHECK(fidx_section_count(ff) == 6u);
-    const uint8_t *pm = NULL;
+    uint8_t pm_buf[64];
     size_t pmsz = 0;
-    CHECK(fidx_page_map(ff, &pm, &pmsz) == FIDX_OK);
-    CHECK(pmsz == sizeof(sample_pmap) && memcmp(pm, sample_pmap, pmsz) == 0);
+    CHECK(fidx_page_map_copy(ff, pm_buf, sizeof(pm_buf), &pmsz) == FIDX_OK);
+    CHECK(pmsz == sizeof(sample_pmap) && memcmp(pm_buf, sample_pmap, pmsz) == 0);
 
     fidx_reader *ra = NULL, *rb = NULL, *rbad = NULL;
     CHECK(fidx_column(ff, "col_a", &ra) == FIDX_OK);
@@ -168,31 +169,35 @@ int main(int argc, char **argv)
     CHECK(fidx_scratch_open(&sc) == FIDX_OK);
     CHECK(fidx_scratch_reserve(sc, 16384u, 8u) == FIDX_OK);
 
-    /* Exact oracle checks on group 2: miss, inline K=1, SVB, BP128, omitted, AND, prefix. */
+    uint32_t *out_rows = malloc((size_t)g2_rows * sizeof(*out_rows));
+    CHECK(out_rows);
+
+    /* Exact oracle checks on group 2: miss, inline K=1, SVB, BP128, omitted (>3% stores exact count!). */
     uint32_t test_ids[] = {999999u, 2u, 3u, 4u, 1000u + 77u, 1u};
     for (size_t t = 0; t < sizeof(test_ids) / sizeof(test_ids[0]); ++t) {
         char kbuf[64];
         size_t klen = 0;
         build_test_key(kbuf, &klen, test_ids[t], seed);
-        fidx_rows out = {0};
-        fidx_status st = fidx_lookup_into(ra, 2, g2_rows, FIDX_EQ, kbuf, klen, sc, &out);
+        uint32_t out_cnt = 0;
+        fidx_status st = fidx_lookup_into(ra, 2, g2_rows, FIDX_EQ, kbuf, klen, sc, out_rows, g2_rows, &out_cnt);
         uint32_t oracle_cnt = 0;
         for (uint32_t r = 0; r < g2_rows; ++r) oracle_cnt += (g2_a_id[r] == test_ids[t]);
         if (test_ids[t] == 1u && fx_omit(oracle_cnt, g2_rows)) {
             CHECK(st == FIDX_UNAVAILABLE);
+            CHECK(out_cnt >= oracle_cnt); /* Omitted slot stores exact row_count! */
         } else {
             CHECK(st == FIDX_OK);
-            CHECK(out.count >= oracle_cnt);
+            CHECK(out_cnt >= oracle_cnt);
             for (uint32_t r = 0; r < g2_rows; ++r) {
                 if (g2_a_id[r] != test_ids[t]) continue;
                 bool found = false;
-                for (uint32_t j = 0; j < out.count; ++j) if (out.rows[j] == r) { found = true; break; }
+                for (uint32_t j = 0; j < out_cnt; ++j) if (out_rows[j] == r) { found = true; break; }
                 CHECK(found);
             }
         }
     }
 
-    /* Skewed AND (BP128 aid==2 AND prefix bid==2) */
+    /* Skewed AND (BP128 aid==2 AND prefix bid==2) + 1/1000 pushdown cutoff check */
     char ka[64], kb[64];
     size_t kla = 0, klb = 0;
     build_test_key(ka, &kla, 2u, seed);
@@ -201,23 +206,35 @@ int main(int argc, char **argv)
         {ra, FIDX_EQ, ka, kla},
         {rb, FIDX_PREFIX, kb, 7u}
     };
-    fidx_rows and_out = {0};
-    CHECK(fidx_and_into(2, g2_rows, terms, 2, sc, &and_out) == FIDX_OK);
-    for (uint32_t r = 0; r < g2_rows; ++r) {
-        if (g2_a_id[r] == 2u && g2_b_id[r] == 2u) {
-            bool found = false;
-            for (uint32_t j = 0; j < and_out.count; ++j) if (and_out.rows[j] == r) { found = true; break; }
-            CHECK(found);
+    uint32_t and_cnt = 0;
+    fidx_status and_st = fidx_and_into(2, g2_rows, terms, 2, sc, out_rows, g2_rows, &and_cnt);
+    if (fidx_should_pushdown(and_cnt, g2_rows, 0u)) {
+        CHECK(and_st == FIDX_OK);
+        for (uint32_t r = 0; r < g2_rows; ++r) {
+            if (g2_a_id[r] == 2u && g2_b_id[r] == 2u) {
+                bool found = false;
+                for (uint32_t j = 0; j < and_cnt; ++j) if (out_rows[j] == r) { found = true; break; }
+                CHECK(found);
+            }
         }
+    } else {
+        CHECK(and_st == FIDX_UNAVAILABLE);
     }
 
-    /* Prepared cross-group probe check */
+    /* Single-term AND on aid==2 (>1/1000) must NOT push down (returns FIDX_UNAVAILABLE with count). */
+    fidx_term broad[1] = {{ra, FIDX_EQ, ka, kla}};
+    uint32_t broad_cnt = 0;
+    CHECK(fidx_and_into(2, g2_rows, broad, 1, sc, out_rows, g2_rows, &broad_cnt) == FIDX_UNAVAILABLE);
+    CHECK(broad_cnt * 1000u > g2_rows);
+
+    /* Prepared cross-group probe check (including omitted slot exact count). */
     fidx_prepared_key pk;
     fidx_group_probe probes[4];
     CHECK(fidx_key_prepare(ra, FIDX_EQ, ka, kla, &pk) == FIDX_OK);
     CHECK(fidx_probe_groups(ra, &pk, 0, groups, probes) == FIDX_OK);
     CHECK(probes[0].status == FIDX_UNAVAILABLE);
     CHECK(probes[2].status == FIDX_OK && probes[2].count > 0);
+    free(out_rows);
 
     /* Bit-flip corruption check via FIDX_OPEN_VERIFY across header, sections, payload, trailer */
     long check_offsets[] = {0, 4, 20, 64, sz1 / 3, (sz1 * 2) / 3, sz1 - 1};

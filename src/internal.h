@@ -23,8 +23,14 @@ enum {
     FX_GFLAG_REF16    = 1u  /* Group uses 16-bit inline-only REFS (half size!) */
 };
 
-#define FX_REF_INLINE UINT32_C(0x80000000)
-#define FX_REF_OMIT   UINT32_C(0x7fffffff)
+/* REF32 bit layout:
+ *  - 0x00000000:                     empty slot
+ *  - bit 31 == 1 (0x80000000 | row): inline K == 1 row ID (0 posting bytes)
+ *  - bit 30 == 1 (0x40000000 | cnt): omitted slot (>3% of group_rows), exact row_count only!
+ *  - bits 31..30 == 0 (1..0x3fffffff): 1-based byte offset into group POSTINGS */
+#define FX_REF_INLINE      UINT32_C(0x80000000)
+#define FX_REF_OMIT_FLAG   UINT32_C(0x40000000)
+#define FX_REF_PAYLOAD     UINT32_C(0x3fffffff)
 
 typedef struct {
     bool sliced;

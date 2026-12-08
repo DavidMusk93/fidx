@@ -33,8 +33,9 @@ assert.equal(t3.outcome, "POSTING_HIT");
 assert.equal(t3.candidates.length, 8);
 assert.equal(t3.candidates[0], 6);
 
-// Trace 4: Omitted high-frequency key on o_orderpriority
+// Trace 4: Omitted high-frequency key on o_orderpriority (>3% stores exact row_count!)
 const t4 = await view.traceLookup(meta, 2, 0, "1-URGENT");
 assert.equal(t4.outcome, "OMITTED_HOT_KEY");
+assert.equal(t4.omittedCount, 410);
 
 console.log(`explorer parity OK: ${DEMO_NAME} (${bytes.length} B, CRC32C 0x${crc.computed.toString(16).padStart(8, "0")})`);
