@@ -1,7 +1,7 @@
 ---
 id: "0005"
 title: "Matched 4-Column Real-Corpus Re-Run: Dual Binary Fuse FIDX vs. Tide BFI5 v2"
-status: proposed
+status: done
 priority: P0
 area: [wire-format, lookup, build, bench, parquet]
 created: 2026-12-08
@@ -22,21 +22,18 @@ This feedback item requests an exact apples-to-apples re-run on the same **3 aut
 
 ## First-Principles Delta vs. Prior FIDX Baseline
 
-```text
-OLD FIDX h(r) (324.34 MB, 11.73% of chunks):
-  Per-RG hash buckets + postings + 16B (u64 hash, u64 mask) overflow
-  -> ~16-24 B/distinct key, multi-level indirection on probe
+Old FIDX `h(r)` used per-row-group buckets, postings and 16-byte overflow
+entries. The proposal expected Dual Fuse to reduce the complete file to
+roughly 40–60 MB by replacing those structures with two `u16` tables:
 
-NEW FIDX Dual Binary Fuse (expected ~40-60 MB, ~1.5-2.2% of chunks):
-  FUSE1: u16 = (fp10 << 6) | blk6  [1.13x * 2B = 2.26 B/distinct key]
-         blk6 in 0..61 -> single 1/62 RG block (skips 98.4% of RG)
-         blk6 == 62    -> hot key (>8 coarse super-blocks -> fallback, 0B in FUSE2)
-         blk6 == 63    -> multi-block key -> O(1) 3-XOR lookup in FUSE2
-  FUSE2: u16 = 16-bit coarse super-block bitmask (each bit covers 4 fine blocks)
-         Only stores multi-block non-hot keys (~2.26 B/multi-block key)
-  FPR:   2^-10 = 0.0977% (10x tighter than BFI5's 9-bit SBBF)
-  Probe: 3 u16 loads + 2 XORs (~13-19 ns/RG, zero dynamic-array allocations)
-```
+| Component | Proposed mechanism |
+| --- | --- |
+| `FUSE1` | Stores a 10-bit fingerprint and a six-bit tag. Tags `0`–`61` select one fine block, `62` delegates hot keys to full-group fallback, and `63` probes `FUSE2`. |
+| `FUSE2` | Stores a 16-bit coarse mask for multi-block, non-hot keys, with four fine blocks per coarse bit. |
+| Probe | Three `u16` loads and two XORs for a primary lookup. The nominal uniform fingerprint-match probability is `2^-10` (0.0977%). |
+
+The pure-C probe numbers and nominal fingerprint probability were inputs to
+the proposal, not measurements from this Parquet panel.
 
 ## Baseline to Beat (`docs/reports/2026-12-08/bfi5-four-column/report.md`)
 
@@ -53,7 +50,7 @@ NEW FIDX Dual Binary Fuse (expected ~40-60 MB, ~1.5-2.2% of chunks):
 ## Exact Code & Harness Targets
 
 - `include/fidx.h`, `src/build.c`, `src/lookup.c`, `src/codec.c` — Dual 3-Wise Binary Fuse implementation (already on `main`).
-- `bench/parquet_replay.cc` — updated to `fidx_lookup_blocks`, `fidx_and_blocks`, and `fidx_emit_ranges` with zero-allocation `RowRange` page pruning and row refinement.
+- `bench/parquet_replay.cc` — updated to `fidx_lookup_blocks`, `fidx_and_blocks`, and `fidx_emit_ranges` for range-based page pruning and row refinement.
 - `docs/reports/YYYY-MM-DD/dual-fuse-vs-bfi5/` — new self-contained report directory matching the `bfi5-four-column` evidence schema (`report.md`, `results.json`, `source-provenance.json`, `reproduce.md`).
 
 ## Execution Protocol & Verification Gates
@@ -70,3 +67,23 @@ NEW FIDX Dual Binary Fuse (expected ~40-60 MB, ~1.5-2.2% of chunks):
 ## Decision & Verification Log
 
 - **2026-12-08**: Proposed after landing Dual 3-Wise Binary Fuse 62-Block Map (`91492d0`) and updating `bench/parquet_replay.cc` to `fidx_lookup_blocks` / `fidx_and_blocks` / `fidx_emit_ranges`. Ready for real-corpus execution.
+- **2026-12-08**: Executed at `5cd0aaa2b0c053d90ba6f84a46c217b7c51f2a58`. See the [report, section breakdown, and evidence](../docs/reports/2026-12-08/dual-fuse-vs-bfi5/report.md). The pinned SDK build and all five CTest checks passed. All 702 filtering records matched the exact ordered-row oracle and full-scan digests; all nine FIDX builds passed `fidx_verify_file`.
+
+| Metric, trial sums across three files | Old FIDX | Historical BFI5 | Dual Fuse FIDX | Fresh BFI5 | 0005 goal |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Complete four-column sidecars | 324,337,836 B | 37,081,536 B | **73,942,044 B** | 37,081,536 B | Missed: 73.94 MB and 1.99× BFI5 |
+| Generation | 24.54043 s | 23.90231 s | 26.19720 s | 23.73835 s | Missed: >25 s |
+| 12-case batch, cold | 4.13233 s | 9.43523 s | 6.09835 s | 9.33844 s | Missed: >4.5 s and 1.53× speedup |
+| 12-case batch, warm | 2.98605 s | 8.39382 s | 5.06782 s | 8.62840 s | Missed: >3.2 s and 1.70× speedup |
+| Sparse `url_uri` hit, warm | 0.01666 s | 0.88866 s | 0.02346 s | 0.85156 s | Met: ≤0.03 s and 36.30× speedup |
+| Sparse `log_id` hit, warm | 0.00608 s | 0.06577 s | 0.00747 s | 0.07091 s | Met: ≤0.015 s and 9.50× speedup |
+| `log_id` miss, warm | 0.00111 s | 0.04992 s | 0.00266 s | 0.04906 s | Missed: >0.0015 s and 18.45× speedup |
+
+Timing values are medians of three paired trial sums. The historical times
+are references from the original CF container; use the fresh BFI5 column for
+the head-to-head speedups. The 4.39× storage reduction is measured from
+complete files. `FUSE1` contains 97.49% of the remaining bytes, and the
+coarser ranges nearly doubled logical Parquet data reads in the sampled
+batch versus old FIDX. This run verified exactness but did not estimate FPR
+from its 12 absent representatives. The execution is complete; the table
+records which performance goals missed.

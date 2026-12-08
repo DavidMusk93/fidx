@@ -50,4 +50,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | [0002](0002-compact-v3-and-native-bench.md) | Compact v3 Page-CRC Layout, Single-Pass Multi-Column Build & 25GB+ Native Benchmark | P0 | wire-format, lookup, build, bench, parquet | done |
 | [0003](0003-ssd-sidecar-no-hot-crc-x86_64.md) | SSD-Isolated Single-File Sidecar with Embedded Page Map, Zero Hot-Path CRC & x86_64-Only SIMD | P0 | wire-format, lookup, io, parquet, bench | done |
 | [0004](0004-format-explorer-fe.md) | Interactive Client-Side FIDX Format Explorer Frontend (sqlite-internals / page_explorer style) | P1 | wire-format, docs, tools | done |
-| [0005](0005-dual-fuse-vs-bfi5-real-corpus.md) | Matched 4-Column Real-Corpus Re-Run: Dual Binary Fuse FIDX vs. Tide BFI5 v2 | P0 | wire-format, lookup, build, bench, parquet | proposed |
+| [0005](0005-dual-fuse-vs-bfi5-real-corpus.md) | Matched 4-Column Real-Corpus Re-Run: Dual Binary Fuse FIDX vs. Tide BFI5 v2 | P0 | wire-format, lookup, build, bench, parquet | done |
