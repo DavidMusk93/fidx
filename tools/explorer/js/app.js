@@ -1,4 +1,4 @@
-import { FidxFileView, SECTION_META, u16, u32, decodePostingFrame } from "./core.js";
+import { FidxFileView, u16, u32, decodePostingFrame } from "./core.js";
 import { DEMO_NAME, demoBytes } from "./demo.js";
 
 const $ = id => document.getElementById(id);
@@ -25,9 +25,7 @@ function renderHex(bytes, baseOff, hiStart = -1, hiEnd = -1) {
         const hi = (i + j >= hiStart && i + j < hiEnd) ? " hi" : "";
         html += `<span class="hx-b${hi}">${b.toString(16).padStart(2, "0")}</span> `;
         asc += (b >= 32 && b < 127) ? String.fromCharCode(b).replace(/&/g, "&amp;").replace(/</g, "&lt;") : ".";
-      } else {
-        html += "   ";
-      }
+      } else html += "   ";
     }
     html += `<span class="hx-asc">${asc}</span>\n`;
   }
@@ -59,24 +57,24 @@ async function openSource(source, name, size) {
     $("verify-pill").textContent = `Unverified · Trailer 0x${meta.expectedCrc.toString(16).padStart(8, "0")}`;
 
     const totalRows = meta.rows.reduce((a, b) => a + b, 0);
+    const ref16Groups = meta.columns.reduce((acc, c) => acc + c.groups.filter(g => g.ref16).length, 0);
     const kpis = [
-      ["Format", `FIDX v${meta.version}`],
+      ["Format", `FIDX v${meta.version} (SoA)`],
       ["File Size", fmtBytes(meta.size)],
       ["Columns", meta.colCount],
       ["Row Groups", `${meta.groupCount} (${totalRows.toLocaleString()} rows)`],
-      ["Sections", meta.secCount],
+      ["REF16 Groups", `${ref16Groups} (2 B/ref)`],
       ["Source Identity", meta.sourceId.slice(0, 16) + "…"],
     ];
     $("kpi-grid").innerHTML = kpis.map(([l, v]) =>
       `<div class="kpi"><div class="kpi-label">${l}</div><div class="kpi-val">${v}</div></div>`
     ).join("");
 
-    // Dynamic Section Map
     const segs = [
       { label: "HDR", color: "#6366f1", size: 64 + meta.secCount * 24, view: "header" },
       ...meta.sections.map(s => ({
         label: s.meta.name, color: s.meta.color, size: s.size,
-        view: s.type === 2 ? "columns" : s.type === 3 ? "filter" : s.type === 4 ? "bucket" : s.type === 5 ? "posting" : s.type === 6 ? "pagemap" : "header",
+        view: s.type === 2 ? "columns" : s.type === 3 ? "bucket" : s.type === 4 ? "bucket" : s.type === 5 ? "posting" : s.type === 6 ? "pagemap" : "header",
       })),
       { label: "CRC", color: "#64748b", size: 4, view: "header" },
     ];
@@ -92,7 +90,6 @@ async function openSource(source, name, size) {
       renderInspector();
     }));
 
-    // Populate selectors
     const colOpts = meta.columns.map(c => `<option value="${c.index}">${c.name} (${c.pipelineText})</option>`).join("");
     const grpOpts = meta.rows.map((r, g) => `<option value="${g}">Group ${g} (${r.toLocaleString()} rows)</option>`).join("");
     $("trace-col").innerHTML = colOpts;
@@ -100,12 +97,10 @@ async function openSource(source, name, size) {
     $("nav-col").innerHTML = colOpts;
     $("nav-group").innerHTML = grpOpts;
 
-    // Default demo trace key
-    if (meta.columns[0]?.name === "o_orderkey") {
+    if (meta.columns.some(c => c.name === "o_orderkey")) {
+      $("trace-col").value = String(meta.columns.findIndex(c => c.name === "o_orderkey"));
       $("trace-key").value = "42";
       runTrace();
-    } else {
-      $("trace-out").innerHTML = `<div class="step-card"><div class="step-title">Ready</div><div class="step-sub">Enter a key above to trace Tier 0 → Tier 1 → Tier 2.</div></div>`;
     }
     $("nav-view").value = "header";
     await renderInspector();
@@ -118,11 +113,10 @@ async function renderInspector() {
   const meta = state.meta;
   if (!meta) return;
   const view = $("nav-view").value;
-  const needsCol = view === "filter" || view === "bucket" || view === "posting";
-  const needsOrd = view === "filter" || view === "bucket";
+  const needsCol = view === "bucket" || view === "posting";
   $("nav-col").hidden = !needsCol;
   $("nav-group").hidden = !needsCol;
-  $("nav-ord").hidden = !needsOrd;
+  $("nav-ord").hidden = view !== "bucket";
 
   const colIdx = Number($("nav-col").value || 0);
   const grpIdx = Number($("nav-group").value || 0);
@@ -134,14 +128,11 @@ async function renderInspector() {
     const hdrBytes = await meta.view.read(0, 64 + meta.secCount * 24);
     renderHex(hdrBytes, 0);
     const fields = [
-      ["Magic", meta.magic, "0:4"],
-      ["Version", meta.version, "4:8"],
-      ["Flags", meta.flags, "8:12"],
-      ["Section Count", meta.secCount, "12:16"],
+      ["Magic", meta.magic, "0:4"], ["Version", meta.version, "4:8"],
+      ["Flags", meta.flags, "8:12"], ["Section Count", meta.secCount, "12:16"],
       ["Source Identity (EOF SHA-256)", meta.sourceId, "16:48"],
       ["Body Size (excl. 4B CRC32C)", `${meta.bodySize.toLocaleString()} B`, "48:56"],
-      ["Row Groups (G)", meta.groupCount, "56:60"],
-      ["Columns (C)", meta.colCount, "60:64"],
+      ["Row Groups (G)", meta.groupCount, "56:60"], ["Columns (C)", meta.colCount, "60:64"],
     ];
     let html = `<table class="kv-table"><thead><tr><th>Header Field</th><th>Value</th></tr></thead><tbody>`;
     for (const [k, v, hi] of fields) html += `<tr class="kv-row" data-hi="${hi}"><td>${k}</td><td class="mono">${v}</td></tr>`;
@@ -159,80 +150,63 @@ async function renderInspector() {
   if (view === "columns") {
     $("inspect-heading").textContent = "Columns Catalog (Section 2)";
     const sec = meta.byType.get(2);
-    const bytes = await meta.view.read(sec.offset, Math.min(sec.size, 1024));
-    renderHex(bytes, sec.offset);
-    let html = `<table class="kv-table"><thead><tr><th>Column</th><th>Pipeline</th><th>Seed</th><th>Filters</th><th>Buckets</th><th>Postings</th></tr></thead><tbody>`;
+    renderHex(await meta.view.read(sec.offset, Math.min(sec.size, 1024)), sec.offset);
+    let html = `<table class="kv-table"><thead><tr><th>Column</th><th>Pipeline</th><th>Mode</th><th>TAGS</th><th>REFS</th><th>POSTINGS</th></tr></thead><tbody>`;
     for (const c of meta.columns) {
-      html += `<tr><td class="mono"><b>${c.name}</b></td><td class="mono">${c.pipelineText}</td><td class="mono">${c.seed}</td><td class="mono">${fmtBytes(c.colFilters)}</td><td class="mono">${fmtBytes(c.colBuckets)}</td><td class="mono">${fmtBytes(c.colPostBytes)}</td></tr>`;
+      const r16 = c.groups.filter(g => g.ref16).length;
+      html += `<tr><td class="mono"><b>${c.name}</b></td><td class="mono">${c.pipelineText}</td><td class="mono">${r16 ? `REF16 (${r16}/${c.groups.length})` : "REF32"}</td><td class="mono">${fmtBytes(c.colTags)}</td><td class="mono">${fmtBytes(c.colRefs)}</td><td class="mono">${fmtBytes(c.colPostBytes)}</td></tr>`;
     }
     html += `</tbody></table>`;
     pane.innerHTML = html;
     return;
   }
 
-  const col = meta.columns[colIdx];
-  const gv = col.groups[grpIdx];
-
-  if (view === "filter") {
-    $("inspect-heading").textContent = `Tier 0 · Split-Block Bloom #${ord} (${col.name}, Group ${grpIdx})`;
-    if (!gv.filters) { pane.innerHTML = `<p class="muted">No Bloom blocks in this group.</p>`; renderHex(new Uint8Array(0), 0); return; }
-    const idx = Math.min(ord, gv.filters - 1);
-    $("nav-ord").max = gv.filters - 1; $("nav-ord").value = idx;
-    const off = gv.filterOff + idx * 32;
-    const bytes = await meta.view.read(off, 32);
-    renderHex(bytes, off);
-    let setBits = 0;
-    let lanesHtml = "";
-    for (let l = 0; l < 8; l++) {
-      const w = u32(bytes, l * 4);
-      let cells = "";
-      for (let b = 0; b < 32; b++) {
-        const on = ((w >>> b) & 1) === 1;
-        if (on) setBits++;
-        cells += `<div class="bit${on ? " on" : ""}"></div>`;
-      }
-      lanesHtml += `<div class="bloom-lane" data-hi="${l * 4}:${l * 4 + 4}"><div class="bloom-lane-hdr">L${l} · 0x${w.toString(16).padStart(8, "0")}</div><div class="bit-cells">${cells}</div></div>`;
-    }
-    pane.innerHTML = `<div class="muted">Block ${idx} / ${gv.filters - 1} · Fill: <b>${setBits}/256 bits (${((setBits / 256) * 100).toFixed(1)}%)</b> · 1 cache line (32 B)</div><div class="bloom-grid">${lanesHtml}</div>`;
-    bindHighlights(pane);
-    return;
-  }
+  const col = meta.columns[colIdx], gv = col.groups[grpIdx];
 
   if (view === "bucket") {
-    $("inspect-heading").textContent = `Tier 1 · 96B AVX2 Bucket #${ord} (${col.name}, Group ${grpIdx})`;
+    $("inspect-heading").textContent = `SoA TAGS (32B) + REFS (${gv.ref16 ? "32B REF16" : "64B REF32"}) · Bucket #${ord}`;
     if (!gv.buckets) { pane.innerHTML = `<p class="muted">No buckets in this group.</p>`; renderHex(new Uint8Array(0), 0); return; }
     const idx = Math.min(ord, gv.buckets - 1);
     $("nav-ord").max = gv.buckets - 1; $("nav-ord").value = idx;
-    const off = gv.bucketOff + idx * 96;
-    const bytes = await meta.view.read(off, 96);
-    renderHex(bytes, off);
+    const tBytes = await meta.view.read(gv.tagOff + idx * 32, 32);
+    const refLen = gv.ref16 ? 32 : 64;
+    const rBytes = await meta.view.read(gv.refOff + idx * refLen, refLen);
+    renderHex(tBytes, gv.tagOff + idx * 32);
     let boxes = "", used = 0, inl = 0;
     for (let s = 0; s < 16; s++) {
-      const fp = u16(bytes, s * 2), ref = u32(bytes, 32 + s * 4);
-      let cls = "", tag = `<span class="slot-tag tag-empty">EMPTY</span>`, val = "—";
-      if (ref === 0x7fffffff) { used++; cls = " omit"; tag = `<span class="slot-tag tag-omit">OMIT</span>`; val = ">3% rows"; }
-      else if ((ref & 0x80000000) !== 0) { used++; inl++; cls = " inline"; tag = `<span class="slot-tag tag-inline">INLINE</span>`; val = `row ${(ref & 0x7fffffff) >>> 0}`; }
-      else if (ref !== 0) { used++; cls = " posting"; tag = `<span class="slot-tag tag-post">POST</span>`; val = `off ${ref - 1}`; }
-      boxes += `<div class="slot-box${cls}" data-hi="${32 + s * 4}:${36 + s * 4}">${tag}<div>#${s} fp=0x${fp.toString(16).padStart(4, "0")}</div><div class="muted">${val}</div></div>`;
+      const fp = u16(tBytes, s * 2);
+      let cls = "", tag = `<span class="slot-tag tag-empty">EMPTY</span>`, val = "fp=0 sentinel";
+      if (fp !== 0) {
+        used++;
+        if (gv.ref16) {
+          inl++; cls = " inline"; tag = `<span class="slot-tag tag-inline">REF16</span>`;
+          val = `row ${u16(rBytes, s * 2)}`;
+        } else {
+          const ref = u32(rBytes, s * 4);
+          if (ref === 0x7fffffff) { cls = " omit"; tag = `<span class="slot-tag tag-omit">OMIT</span>`; val = ">3% rows"; }
+          else if ((ref & 0x80000000) !== 0) { inl++; cls = " inline"; tag = `<span class="slot-tag tag-inline">INLINE</span>`; val = `row ${(ref & 0x7fffffff) >>> 0}`; }
+          else { cls = " posting"; tag = `<span class="slot-tag tag-post">POST</span>`; val = `off ${ref - 1}`; }
+        }
+      }
+      boxes += `<div class="slot-box${cls}" data-hi="${s * 2}:${s * 2 + 2}">${tag}<div>#${s} fp=0x${fp.toString(16).padStart(4, "0")}</div><div class="muted">${val}</div></div>`;
     }
-    pane.innerHTML = `<div class="muted">Bucket ${idx} / ${gv.buckets - 1} · Occupancy: <b>${used}/16</b> (${inl} inline K=1) · Probed in 1 AVX2 VPCMPEQW</div><div class="bucket-grid">${boxes}</div>`;
+    pane.innerHTML = `<div class="muted">Bucket ${idx}/${gv.buckets - 1} · Occupancy: <b>${used}/16</b> (${inl} inline) · Misses read ONLY 32B TAGS (0 REFS touched)</div><div class="bucket-grid">${boxes}</div>`;
     bindHighlights(pane);
     return;
   }
 
   if (view === "posting") {
-    $("inspect-heading").textContent = `Tier 2 · Postings (${col.name}, Group ${grpIdx})`;
-    if (!gv.postBytes) { pane.innerHTML = `<p class="muted">No posting bytes in this group (all unique keys are inlined K=1 in Tier 1!).</p>`; renderHex(new Uint8Array(0), 0); return; }
+    $("inspect-heading").textContent = `Compact Postings (${col.name}, Group ${grpIdx})`;
+    if (!gv.postBytes) { pane.innerHTML = `<p class="muted">0 posting bytes — all unique keys inlined directly in REFS!</p>`; renderHex(new Uint8Array(0), 0); return; }
     const bytes = await meta.view.read(gv.postOff, Math.min(gv.postBytes, 4096));
     renderHex(bytes, gv.postOff);
     let html = `<table class="kv-table"><thead><tr><th>Offset</th><th>Encoding</th><th>Rows</th><th>Row Range</th><th>Sample Rows</th></tr></thead><tbody>`;
     let pos = 0, shown = 0;
-    while (pos + 16 <= bytes.length && shown < 24) {
+    while (pos < bytes.length && shown < 24) {
       try {
-        const fr = decodePostingFrame(bytes, pos, gv.rows);
+        const fr = decodePostingFrame(bytes, pos);
         html += `<tr class="kv-row" data-hi="${pos}:${pos + fr.byteLen}"><td class="mono">${pos}</td><td class="mono">${fr.encoding}${fr.width ? ` (w=${fr.width})` : ""}</td><td class="mono">${fr.take}</td><td class="mono">${fr.rows[0]}..${fr.lastRow}</td><td class="mono">${fr.rows.slice(0, 6).join(", ")}${fr.rows.length > 6 ? "…" : ""}</td></tr>`;
-        pos += fr.byteLen;
-        shown++;
+        pos += fr.byteLen; shown++;
       } catch { break; }
     }
     html += `</tbody></table>`;
@@ -244,12 +218,10 @@ async function renderInspector() {
   if (view === "pagemap") {
     $("inspect-heading").textContent = "Embedded Parquet PAGE_MAP (Section 6)";
     const sec = meta.byType.get(6);
-    if (!sec || !sec.size) { pane.innerHTML = `<p class="muted">No embedded PAGE_MAP section in this file.</p>`; renderHex(new Uint8Array(0), 0); return; }
+    if (!sec || !sec.size) { pane.innerHTML = `<p class="muted">No embedded PAGE_MAP section.</p>`; renderHex(new Uint8Array(0), 0); return; }
     const bytes = await meta.view.read(sec.offset, Math.min(sec.size, 4096));
     renderHex(bytes, sec.offset);
-    let preview = "";
-    try { preview = new TextDecoder().decode(bytes); } catch { preview = "(binary page map)"; }
-    pane.innerHTML = `<div class="muted">Size: <b>${fmtBytes(sec.size)}</b> at offset <code>0x${sec.offset.toString(16)}</code> (zero-copy mmap open, 0 Parquet scan)</div><pre class="step-card mono" style="overflow:auto;max-height:360px">${preview.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
+    pane.innerHTML = `<div class="muted">Size: <b>${fmtBytes(sec.size)}</b> @ <code>0x${sec.offset.toString(16)}</code></div><pre class="step-card mono" style="overflow:auto;max-height:360px">${new TextDecoder().decode(bytes).replace(/&/g, "&amp;").replace(/</g, "&lt;")}</pre>`;
   }
 }
 
@@ -258,16 +230,12 @@ async function runTrace() {
   if (!meta) return;
   const res = await meta.view.traceLookup(meta, Number($("trace-col").value), Number($("trace-group").value), $("trace-key").value, $("trace-hex").checked);
   const cards = [];
-  cards.push(`<div class="step-card"><div class="step-title">1 · Pipeline &amp; XXH3-64</div><div class="step-main">${res.hashHex}</div><div class="step-sub">fp16 = 0x${res.fp.toString(16).padStart(4, "0")} · sliced ${res.sliced.length} B</div></div>`);
-  if (res.bloom) {
-    const b = res.bloom;
-    cards.push(`<div class="step-card ${b.hit ? "hit" : "miss"}"><div class="step-title">2 · Tier 0 Bloom (32 B)</div><div class="step-main">${b.hit ? "HIT (8/8 lanes)" : "DEFINITE MISS"}</div><div class="step-sub">Block #${b.blockIdx} @ 0x${b.blockOff.toString(16)} · bits [${b.lanes.map(l => `${l.bit}${l.set ? "✓" : "✗"}`).join(" ")}]</div></div>`);
+  cards.push(`<div class="step-card"><div class="step-title">1 · Pipeline &amp; XXH3-64</div><div class="step-main">${res.hashHex}</div><div class="step-sub">fp16 = 0x${res.fp.toString(16).padStart(4, "0")} (non-zero sentinel)</div></div>`);
+  if (res.probe) {
+    const p = res.probe;
+    cards.push(`<div class="step-card ${p.foundRef ? "hit" : "miss"}"><div class="step-title">2 · SoA TAGS Probe (32 B / 1 Cache Line)</div><div class="step-main">${p.foundRef ? "TAG HIT" : "DEFINITE MISS"}</div><div class="step-sub">Home #${p.homeBucket} · probed ${p.probed.length} block(s) · REFS touched: ${p.refsTouched ? "YES" : "NO (0 B!)"}</div></div>`);
   }
-  if (res.bucket) {
-    const bk = res.bucket;
-    cards.push(`<div class="step-card ${bk.foundRef ? "hit" : "miss"}"><div class="step-title">3 · Tier 1 Bucket (96 B)</div><div class="step-main">${res.outcome}</div><div class="step-sub">Home bucket #${bk.homeBucket} · probed ${bk.probed.length} bucket(s)</div></div>`);
-  }
-  cards.push(`<div class="step-card ${res.candidates.length ? "hit" : "miss"}"><div class="step-title">4 · Result (${res.candidates.length} rows)</div><div class="step-main">${res.candidates.length ? res.candidates.slice(0, 12).join(", ") + (res.candidates.length > 12 ? "…" : "") : "0 candidates (Parquet skipped!)"}</div><div class="step-sub">${res.outcome === "INLINE_HIT" ? "Inlined K=1 in Tier 1 — 0 posting bytes read!" : res.postings ? `Decoded ${res.postings.frames.length} posting frame(s)` : "Zero posting I/O"}</div></div>`);
+  cards.push(`<div class="step-card ${res.candidates.length ? "hit" : "miss"}"><div class="step-title">3 · Result (${res.candidates.length} rows)</div><div class="step-main">${res.outcome}: ${res.candidates.length ? res.candidates.slice(0, 12).join(", ") + (res.candidates.length > 12 ? "…" : "") : "0 rows"}</div><div class="step-sub">${res.outcome.includes("INLINE") ? `Inlined K=1 in ${res.ref16 ? "REF16 (2 B)" : "REF32 (4 B)"} — 0 posting I/O!` : res.postings ? `Decoded ${res.postings.frames.length} compact frame(s)` : "Parquet row group skipped!"}</div></div>`);
   $("trace-out").innerHTML = cards.join("");
 }
 
@@ -275,29 +243,19 @@ window.addEventListener("DOMContentLoaded", () => {
   const loadDemo = () => { const b = demoBytes(); openSource(b, DEMO_NAME, b.length); };
   $("btn-demo").addEventListener("click", loadDemo);
   $("btn-demo-hero").addEventListener("click", loadDemo);
-  $("file-input").addEventListener("change", e => {
-    const f = e.target.files?.[0];
-    if (f) openSource(f, f.name, f.size);
-  });
+  $("file-input").addEventListener("change", e => { const f = e.target.files?.[0]; if (f) openSource(f, f.name, f.size); });
   const dz = $("dropzone");
   dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("dragover"); });
   dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
-  dz.addEventListener("drop", e => {
-    e.preventDefault(); dz.classList.remove("dragover");
-    const f = e.dataTransfer.files?.[0];
-    if (f) openSource(f, f.name, f.size);
-  });
+  dz.addEventListener("drop", e => { e.preventDefault(); dz.classList.remove("dragover"); const f = e.dataTransfer.files?.[0]; if (f) openSource(f, f.name, f.size); });
   $("btn-verify").addEventListener("click", async () => {
     if (!state.meta) return;
     const v = await state.meta.view.verifyCrc(state.meta);
     $("verify-pill").className = `pill ${v.ok ? "pill-ok" : "pill-err"}`;
-    $("verify-pill").textContent = v.ok
-      ? `CRC32C Valid · 0x${v.computed.toString(16).padStart(8, "0")}`
-      : `CRC32C Mismatch (got 0x${v.computed.toString(16)})`;
+    $("verify-pill").textContent = v.ok ? `CRC32C Valid · 0x${v.computed.toString(16).padStart(8, "0")}` : `CRC32C Mismatch`;
   });
   $("btn-theme").addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme");
-    document.documentElement.setAttribute("data-theme", cur === "dark" ? "light" : "dark");
+    document.documentElement.setAttribute("data-theme", document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
   });
   $("trace-form").addEventListener("submit", e => { e.preventDefault(); runTrace(); });
   ["nav-view", "nav-col", "nav-group", "nav-ord"].forEach(id => $(id).addEventListener("change", renderInspector));
