@@ -1,0 +1,3236 @@
+{
+  "schema": 1,
+  "real_rows": 14051789,
+  "real_row_groups": 49,
+  "records_verified": 1312,
+  "generation": [
+    {
+      "source": "01",
+      "fidx_median_s": 7.92223,
+      "bfi_median_s": 7.79637,
+      "bfi_over_fidx_paired": [
+        0.9645797299403908,
+        1.0423047122631544,
+        0.9745425214870056
+      ],
+      "four_chunk_bytes": 907422451,
+      "fidx_decode_median_s": 4.97478,
+      "bfi_decode_median_s": 5.11806
+    },
+    {
+      "source": "02",
+      "fidx_median_s": 8.19126,
+      "bfi_median_s": 8.02464,
+      "bfi_over_fidx_paired": [
+        0.9292703771212054,
+        1.0131255573599969,
+        0.9720470354988122
+      ],
+      "four_chunk_bytes": 930262009,
+      "fidx_decode_median_s": 5.12052,
+      "bfi_decode_median_s": 5.24386
+    },
+    {
+      "source": "03",
+      "fidx_median_s": 8.42694,
+      "bfi_median_s": 8.0813,
+      "bfi_over_fidx_paired": [
+        0.937176375357618,
+        0.9736179525320998,
+        0.9641008479946458
+      ],
+      "four_chunk_bytes": 927730201,
+      "fidx_decode_median_s": 5.27463,
+      "bfi_decode_median_s": 5.253
+    }
+  ],
+  "storage": [
+    {
+      "source": "01",
+      "rows": 4500000,
+      "row_groups": 15,
+      "fidx_bytes": 109840713,
+      "bfi_bytes": 12007936,
+      "bfi_structures": [
+        {
+          "ordinal": 1,
+          "structure": 1,
+          "summary_bytes": 154179,
+          "detail_bytes": 549722
+        },
+        {
+          "ordinal": 2,
+          "structure": 2,
+          "summary_bytes": 0,
+          "detail_bytes": 3743424
+        },
+        {
+          "ordinal": 4,
+          "structure": 2,
+          "summary_bytes": 0,
+          "detail_bytes": 5120352
+        },
+        {
+          "ordinal": 0,
+          "structure": 2,
+          "summary_bytes": 0,
+          "detail_bytes": 2439840
+        }
+      ]
+    },
+    {
+      "source": "02",
+      "rows": 4707060,
+      "row_groups": 17,
+      "fidx_bytes": 105802382,
+      "bfi_bytes": 12520608,
+      "bfi_structures": [
+        {
+          "ordinal": 1,
+          "structure": 1,
+          "summary_bytes": 174552,
+          "detail_bytes": 654679
+        },
+        {
+          "ordinal": 2,
+          "structure": 2,
+          "summary_bytes": 0,
+          "detail_bytes": 3855136
+        },
+        {
+          "ordinal": 4,
+          "structure": 2,
+          "summary_bytes": 0,
+          "detail_bytes": 5364896
+        },
+        {
+          "ordinal": 0,
+          "structure": 2,
+          "summary_bytes": 0,
+          "detail_bytes": 2470944
+        }
+      ]
+    },
+    {
+      "source": "03",
+      "rows": 4844729,
+      "row_groups": 17,
+      "fidx_bytes": 108694741,
+      "bfi_bytes": 12552992,
+      "bfi_structures": [
+        {
+          "ordinal": 1,
+          "structure": 1,
+          "summary_bytes": 186221,
+          "detail_bytes": 685436
+        },
+        {
+          "ordinal": 2,
+          "structure": 2,
+          "summary_bytes": 0,
+          "detail_bytes": 3620832
+        },
+        {
+          "ordinal": 4,
+          "structure": 2,
+          "summary_bytes": 0,
+          "detail_bytes": 5551136
+        },
+        {
+          "ordinal": 0,
+          "structure": 2,
+          "summary_bytes": 0,
+          "detail_bytes": 2508960
+        }
+      ]
+    }
+  ],
+  "filtering": [
+    {
+      "query": null,
+      "case": null,
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 16.36308,
+        "fidx": 4.132333,
+        "bfi": 9.43523
+      },
+      "bfi_over_fidx_paired": [
+        2.292961121095705,
+        2.2832695235354943,
+        2.938459638318289
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 2765414661,
+          "decoded_rows": 56207156,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 415547785,
+          "decoded_rows": 42983603,
+          "candidates": 22821567,
+          "fallback_groups": 79
+        },
+        "bfi": {
+          "parquet_bytes": 1495868029,
+          "decoded_rows": 48395174,
+          "candidates": 57596243,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": null,
+      "case": null,
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 14.694320000000001,
+        "fidx": 2.986047,
+        "bfi": 8.39382
+      },
+      "bfi_over_fidx_paired": [
+        2.8447783268928486,
+        2.841867525862788,
+        2.5275618801448863
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 2765414661,
+          "decoded_rows": 56207156,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 415547785,
+          "decoded_rows": 42983603,
+          "candidates": 22821567,
+          "fallback_groups": 79
+        },
+        "bfi": {
+          "parquet_bytes": 1495868029,
+          "decoded_rows": 48395174,
+          "candidates": 57596243,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 0,
+      "case": {
+        "query": 0,
+        "matches": 54,
+        "sources": [
+          {
+            "source": "01",
+            "column": 0,
+            "kind": "sample_hit",
+            "matches": 32,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              2,
+              1,
+              2,
+              7,
+              1,
+              1,
+              2,
+              7,
+              7
+            ],
+            "query": 0,
+            "result_digest": "93f164f997306718df7e5cc6c700ebae7eabdcd3c277aecd4886ef1098c4b248"
+          },
+          {
+            "source": "02",
+            "column": 0,
+            "kind": "sample_hit",
+            "matches": 13,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              4,
+              0,
+              1,
+              1,
+              3,
+              1,
+              1,
+              0,
+              1,
+              0
+            ],
+            "query": 0,
+            "result_digest": "7dbade5f720575bc0c3e43f611018475e197a56b831e0b0dcc053fdd5debdd55"
+          },
+          {
+            "source": "03",
+            "column": 0,
+            "kind": "sample_hit",
+            "matches": 9,
+            "group_matches": [
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              4,
+              1,
+              1,
+              0
+            ],
+            "query": 0,
+            "result_digest": "830c9809188832a344b56bd0769fb1c98fd2a2538e1d0f477a5599c5c70c28b1"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.375528,
+        "fidx": 0.2484702,
+        "bfi": 0.2021425
+      },
+      "bfi_over_fidx_paired": [
+        0.8135482645403754,
+        0.8241400909160443,
+        0.8452005011524901
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 12799859,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 7168254,
+          "decoded_rows": 7401069,
+          "candidates": 54,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 6816004,
+          "decoded_rows": 7401069,
+          "candidates": 7401069,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 0,
+      "case": {
+        "query": 0,
+        "matches": 54,
+        "sources": [
+          {
+            "source": "01",
+            "column": 0,
+            "kind": "sample_hit",
+            "matches": 32,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              2,
+              1,
+              2,
+              7,
+              1,
+              1,
+              2,
+              7,
+              7
+            ],
+            "query": 0,
+            "result_digest": "93f164f997306718df7e5cc6c700ebae7eabdcd3c277aecd4886ef1098c4b248"
+          },
+          {
+            "source": "02",
+            "column": 0,
+            "kind": "sample_hit",
+            "matches": 13,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              4,
+              0,
+              1,
+              1,
+              3,
+              1,
+              1,
+              0,
+              1,
+              0
+            ],
+            "query": 0,
+            "result_digest": "7dbade5f720575bc0c3e43f611018475e197a56b831e0b0dcc053fdd5debdd55"
+          },
+          {
+            "source": "03",
+            "column": 0,
+            "kind": "sample_hit",
+            "matches": 9,
+            "group_matches": [
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              4,
+              1,
+              1,
+              0
+            ],
+            "query": 0,
+            "result_digest": "830c9809188832a344b56bd0769fb1c98fd2a2538e1d0f477a5599c5c70c28b1"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.3071132,
+        "fidx": 0.1721802,
+        "bfi": 0.1557673
+      },
+      "bfi_over_fidx_paired": [
+        0.9046760312742115,
+        0.8808949220429177,
+        0.9686897805167215
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 12799859,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 7168254,
+          "decoded_rows": 7401069,
+          "candidates": 54,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 6816004,
+          "decoded_rows": 7401069,
+          "candidates": 7401069,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 1,
+      "case": {
+        "query": 1,
+        "matches": 696698,
+        "sources": [
+          {
+            "source": "01",
+            "column": 0,
+            "kind": "sample_hot",
+            "matches": 126565,
+            "group_matches": [
+              35069,
+              23472,
+              0,
+              0,
+              0,
+              7216,
+              34473,
+              26335,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 1,
+            "result_digest": "444ca3ced020d356f574ba2fa5362c0056667b6af99bfa244d8ab8089d264382"
+          },
+          {
+            "source": "02",
+            "column": 0,
+            "kind": "sample_hot",
+            "matches": 252829,
+            "group_matches": [
+              28561,
+              15940,
+              0,
+              1333,
+              22317,
+              9455,
+              13833,
+              22763,
+              6674,
+              5609,
+              4794,
+              48453,
+              32080,
+              10016,
+              14803,
+              7227,
+              8971
+            ],
+            "query": 1,
+            "result_digest": "b4369cbd38e234052164c499a45ee3766184970b0a682a846b574a135d5ef58e"
+          },
+          {
+            "source": "03",
+            "column": 0,
+            "kind": "sample_hot",
+            "matches": 317304,
+            "group_matches": [
+              23299,
+              26209,
+              31001,
+              10774,
+              6486,
+              44661,
+              17984,
+              823,
+              19255,
+              3957,
+              27140,
+              2629,
+              17242,
+              29460,
+              30692,
+              10361,
+              15331
+            ],
+            "query": 1,
+            "result_digest": "94b88fcb3b190ce3e76d5b9fd74602198f9b1843c40ac68b51a1db35cd0c9c11"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.380577,
+        "fidx": 0.3751384,
+        "bfi": 0.3265578
+      },
+      "bfi_over_fidx_paired": [
+        0.8301012729448298,
+        0.8771877797807607,
+        0.8411410295506938
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 12799859,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 10523113,
+          "decoded_rows": 11045798,
+          "candidates": 8097560,
+          "fallback_groups": 28
+        },
+        "bfi": {
+          "parquet_bytes": 9994795,
+          "decoded_rows": 11045798,
+          "candidates": 11045798,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 1,
+      "case": {
+        "query": 1,
+        "matches": 696698,
+        "sources": [
+          {
+            "source": "01",
+            "column": 0,
+            "kind": "sample_hot",
+            "matches": 126565,
+            "group_matches": [
+              35069,
+              23472,
+              0,
+              0,
+              0,
+              7216,
+              34473,
+              26335,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 1,
+            "result_digest": "444ca3ced020d356f574ba2fa5362c0056667b6af99bfa244d8ab8089d264382"
+          },
+          {
+            "source": "02",
+            "column": 0,
+            "kind": "sample_hot",
+            "matches": 252829,
+            "group_matches": [
+              28561,
+              15940,
+              0,
+              1333,
+              22317,
+              9455,
+              13833,
+              22763,
+              6674,
+              5609,
+              4794,
+              48453,
+              32080,
+              10016,
+              14803,
+              7227,
+              8971
+            ],
+            "query": 1,
+            "result_digest": "b4369cbd38e234052164c499a45ee3766184970b0a682a846b574a135d5ef58e"
+          },
+          {
+            "source": "03",
+            "column": 0,
+            "kind": "sample_hot",
+            "matches": 317304,
+            "group_matches": [
+              23299,
+              26209,
+              31001,
+              10774,
+              6486,
+              44661,
+              17984,
+              823,
+              19255,
+              3957,
+              27140,
+              2629,
+              17242,
+              29460,
+              30692,
+              10361,
+              15331
+            ],
+            "query": 1,
+            "result_digest": "94b88fcb3b190ce3e76d5b9fd74602198f9b1843c40ac68b51a1db35cd0c9c11"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.35805,
+        "fidx": 0.2582128,
+        "bfi": 0.23779519999999998
+      },
+      "bfi_over_fidx_paired": [
+        1.0059475424793667,
+        0.7787301188415279,
+        0.9209272352106478
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 12799859,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 10523113,
+          "decoded_rows": 11045798,
+          "candidates": 8097560,
+          "fallback_groups": 28
+        },
+        "bfi": {
+          "parquet_bytes": 9994795,
+          "decoded_rows": 11045798,
+          "candidates": 11045798,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 2,
+      "case": {
+        "query": 2,
+        "matches": 0,
+        "sources": [
+          {
+            "source": "01",
+            "column": 0,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 2,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "02",
+            "column": 0,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 2,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "03",
+            "column": 0,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 2,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.368733,
+        "fidx": 0.01226119,
+        "bfi": 0.01050442
+      },
+      "bfi_over_fidx_paired": [
+        0.902289766970618,
+        0.8515518474142362,
+        0.8440265585966779
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 12799859,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 2,
+      "case": {
+        "query": 2,
+        "matches": 0,
+        "sources": [
+          {
+            "source": "01",
+            "column": 0,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 2,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "02",
+            "column": 0,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 2,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "03",
+            "column": 0,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 2,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.3054443,
+        "fidx": 0.000623244,
+        "bfi": 0.000647757
+      },
+      "bfi_over_fidx_paired": [
+        1.0213834736870304,
+        1.0555564608645773,
+        0.8582722015775521
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 12799859,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 3,
+      "case": {
+        "query": 3,
+        "matches": 3,
+        "sources": [
+          {
+            "source": "01",
+            "column": 1,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 3,
+            "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+          },
+          {
+            "source": "02",
+            "column": 1,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 3,
+            "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+          },
+          {
+            "source": "03",
+            "column": 1,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 3,
+            "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 14.45783,
+        "fidx": 0.0711107,
+        "bfi": 0.994387
+      },
+      "bfi_over_fidx_paired": [
+        13.153211238936638,
+        14.617663142544659,
+        14.23826512747027
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 2630847412,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 2996364,
+          "decoded_rows": 12288,
+          "candidates": 3,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 171430877,
+          "decoded_rows": 900000,
+          "candidates": 900000,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 3,
+      "case": {
+        "query": 3,
+        "matches": 3,
+        "sources": [
+          {
+            "source": "01",
+            "column": 1,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 3,
+            "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+          },
+          {
+            "source": "02",
+            "column": 1,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 3,
+            "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+          },
+          {
+            "source": "03",
+            "column": 1,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 3,
+            "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 12.826789999999999,
+        "fidx": 0.01665865,
+        "bfi": 0.88866
+      },
+      "bfi_over_fidx_paired": [
+        56.78381831341811,
+        50.74902003782791,
+        54.21483733675898
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 2630847412,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 2996364,
+          "decoded_rows": 12288,
+          "candidates": 3,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 171430877,
+          "decoded_rows": 900000,
+          "candidates": 900000,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 4,
+      "case": {
+        "query": 4,
+        "matches": 50392,
+        "sources": [
+          {
+            "source": "01",
+            "column": 1,
+            "kind": "sample_hot",
+            "matches": 7477,
+            "group_matches": [
+              4956,
+              1684,
+              837,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 4,
+            "result_digest": "7150459c59c05849f5bbc0da6f5754db2b56a685b139bd6ef3aea7984d8df21d"
+          },
+          {
+            "source": "02",
+            "column": 1,
+            "kind": "sample_hot",
+            "matches": 14909,
+            "group_matches": [
+              7084,
+              1675,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              5476,
+              674,
+              0,
+              0,
+              0
+            ],
+            "query": 4,
+            "result_digest": "c162720e74d99ed35689b8f92f0531d1c0d34a34c89c798387a2213ce9a7bf6e"
+          },
+          {
+            "source": "03",
+            "column": 1,
+            "kind": "sample_hot",
+            "matches": 28006,
+            "group_matches": [
+              11251,
+              708,
+              2038,
+              10101,
+              2709,
+              301,
+              144,
+              248,
+              301,
+              47,
+              85,
+              31,
+              29,
+              1,
+              6,
+              6,
+              0
+            ],
+            "query": 4,
+            "result_digest": "ee9b0a761baba9c71c701d7e5655afa7441a1be278bb25104b166a738b917a02"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 14.291509999999999,
+        "fidx": 1.817127,
+        "bfi": 7.5610800000000005
+      },
+      "bfi_over_fidx_paired": [
+        4.161008008796304,
+        4.117973849177911,
+        4.727184672018199
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 2630847412,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 279062897,
+          "decoded_rows": 1726400,
+          "candidates": 629040,
+          "fallback_groups": 2
+        },
+        "bfi": {
+          "parquet_bytes": 1362078255,
+          "decoded_rows": 7145798,
+          "candidates": 7145798,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 4,
+      "case": {
+        "query": 4,
+        "matches": 50392,
+        "sources": [
+          {
+            "source": "01",
+            "column": 1,
+            "kind": "sample_hot",
+            "matches": 7477,
+            "group_matches": [
+              4956,
+              1684,
+              837,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 4,
+            "result_digest": "7150459c59c05849f5bbc0da6f5754db2b56a685b139bd6ef3aea7984d8df21d"
+          },
+          {
+            "source": "02",
+            "column": 1,
+            "kind": "sample_hot",
+            "matches": 14909,
+            "group_matches": [
+              7084,
+              1675,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              5476,
+              674,
+              0,
+              0,
+              0
+            ],
+            "query": 4,
+            "result_digest": "c162720e74d99ed35689b8f92f0531d1c0d34a34c89c798387a2213ce9a7bf6e"
+          },
+          {
+            "source": "03",
+            "column": 1,
+            "kind": "sample_hot",
+            "matches": 28006,
+            "group_matches": [
+              11251,
+              708,
+              2038,
+              10101,
+              2709,
+              301,
+              144,
+              248,
+              301,
+              47,
+              85,
+              31,
+              29,
+              1,
+              6,
+              6,
+              0
+            ],
+            "query": 4,
+            "result_digest": "ee9b0a761baba9c71c701d7e5655afa7441a1be278bb25104b166a738b917a02"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 13.025670000000002,
+        "fidx": 1.3355802,
+        "bfi": 6.802665
+      },
+      "bfi_over_fidx_paired": [
+        5.007319665266077,
+        5.125308396321048,
+        5.188913695451813
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 2630847412,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 279062897,
+          "decoded_rows": 1726400,
+          "candidates": 629040,
+          "fallback_groups": 2
+        },
+        "bfi": {
+          "parquet_bytes": 1362078255,
+          "decoded_rows": 7145798,
+          "candidates": 7145798,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 5,
+      "case": {
+        "query": 5,
+        "matches": 0,
+        "sources": [
+          {
+            "source": "01",
+            "column": 1,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 5,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "02",
+            "column": 1,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 5,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "03",
+            "column": 1,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 5,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 17.99098,
+        "fidx": 0.043143,
+        "bfi": 0.02619852
+      },
+      "bfi_over_fidx_paired": [
+        0.6236443919059871,
+        0.613018288374722,
+        0.5946775621382363
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 2630847412,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 5,
+      "case": {
+        "query": 5,
+        "matches": 0,
+        "sources": [
+          {
+            "source": "01",
+            "column": 1,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 5,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "02",
+            "column": 1,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 5,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "03",
+            "column": 1,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 5,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 13.69585,
+        "fidx": 0.001172595,
+        "bfi": 0.00575391
+      },
+      "bfi_over_fidx_paired": [
+        5.283054285032398,
+        4.906988346359997,
+        4.879365181899932
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 2630847412,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 6,
+      "case": {
+        "query": 6,
+        "matches": 3,
+        "sources": [
+          {
+            "source": "01",
+            "column": 2,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 6,
+            "result_digest": "8be77d9aea1fa1f795f59c6498bfa494fbb9f331a0f0cfbe5cac9c765b09bcc0"
+          },
+          {
+            "source": "02",
+            "column": 2,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 6,
+            "result_digest": "8be77d9aea1fa1f795f59c6498bfa494fbb9f331a0f0cfbe5cac9c765b09bcc0"
+          },
+          {
+            "source": "03",
+            "column": 2,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 6,
+            "result_digest": "8be77d9aea1fa1f795f59c6498bfa494fbb9f331a0f0cfbe5cac9c765b09bcc0"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.785841,
+        "fidx": 0.056107199999999996,
+        "bfi": 0.10519400000000001
+      },
+      "bfi_over_fidx_paired": [
+        1.9700025656439675,
+        1.8494863404340265,
+        1.886467190940987
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 58636406,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 384488,
+          "decoded_rows": 86016,
+          "candidates": 3,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 5161791,
+          "decoded_rows": 1200000,
+          "candidates": 1200000,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 6,
+      "case": {
+        "query": 6,
+        "matches": 3,
+        "sources": [
+          {
+            "source": "01",
+            "column": 2,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 6,
+            "result_digest": "8be77d9aea1fa1f795f59c6498bfa494fbb9f331a0f0cfbe5cac9c765b09bcc0"
+          },
+          {
+            "source": "02",
+            "column": 2,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 6,
+            "result_digest": "8be77d9aea1fa1f795f59c6498bfa494fbb9f331a0f0cfbe5cac9c765b09bcc0"
+          },
+          {
+            "source": "03",
+            "column": 2,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 6,
+            "result_digest": "8be77d9aea1fa1f795f59c6498bfa494fbb9f331a0f0cfbe5cac9c765b09bcc0"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.645184,
+        "fidx": 0.00608336,
+        "bfi": 0.06577079999999999
+      },
+      "bfi_over_fidx_paired": [
+        10.991392914442018,
+        10.965898244004059,
+        9.696732018434917
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 58636406,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 384488,
+          "decoded_rows": 86016,
+          "candidates": 3,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 5161791,
+          "decoded_rows": 1200000,
+          "candidates": 1200000,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 7,
+      "case": {
+        "query": 7,
+        "matches": 43115,
+        "sources": [
+          {
+            "source": "01",
+            "column": 2,
+            "kind": "sample_hot",
+            "matches": 8549,
+            "group_matches": [
+              565,
+              695,
+              536,
+              447,
+              455,
+              633,
+              704,
+              497,
+              515,
+              516,
+              564,
+              495,
+              682,
+              603,
+              642
+            ],
+            "query": 7,
+            "result_digest": "918ae4a7075ab5bbc27db21cdd7103dbd274226522d27c018b0708296235c30e"
+          },
+          {
+            "source": "02",
+            "column": 2,
+            "kind": "sample_hot",
+            "matches": 17639,
+            "group_matches": [
+              788,
+              1065,
+              12,
+              1180,
+              1212,
+              945,
+              1006,
+              1043,
+              1263,
+              1236,
+              1340,
+              1052,
+              1092,
+              876,
+              1151,
+              1203,
+              1175
+            ],
+            "query": 7,
+            "result_digest": "9106a22a0c25bc143f6b5eb0c87aacb5291eedfa403119d92a4be221610df969"
+          },
+          {
+            "source": "03",
+            "column": 2,
+            "kind": "sample_hot",
+            "matches": 16927,
+            "group_matches": [
+              791,
+              1053,
+              1090,
+              1277,
+              966,
+              985,
+              1020,
+              964,
+              1117,
+              409,
+              1066,
+              1166,
+              1078,
+              983,
+              958,
+              1103,
+              901
+            ],
+            "query": 7,
+            "result_digest": "4157d76a8b239436b768793bca4023e2e27bf916c39e565f5b64a9fb1bc114b1"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.810107,
+        "fidx": 0.892871,
+        "bfi": 0.82511
+      },
+      "bfi_over_fidx_paired": [
+        0.9241088578305265,
+        0.9671398275673314,
+        0.8646977812449609
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 58636406,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 58633746,
+          "decoded_rows": 14051424,
+          "candidates": 43115,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 58636406,
+          "decoded_rows": 14051789,
+          "candidates": 14051789,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 7,
+      "case": {
+        "query": 7,
+        "matches": 43115,
+        "sources": [
+          {
+            "source": "01",
+            "column": 2,
+            "kind": "sample_hot",
+            "matches": 8549,
+            "group_matches": [
+              565,
+              695,
+              536,
+              447,
+              455,
+              633,
+              704,
+              497,
+              515,
+              516,
+              564,
+              495,
+              682,
+              603,
+              642
+            ],
+            "query": 7,
+            "result_digest": "918ae4a7075ab5bbc27db21cdd7103dbd274226522d27c018b0708296235c30e"
+          },
+          {
+            "source": "02",
+            "column": 2,
+            "kind": "sample_hot",
+            "matches": 17639,
+            "group_matches": [
+              788,
+              1065,
+              12,
+              1180,
+              1212,
+              945,
+              1006,
+              1043,
+              1263,
+              1236,
+              1340,
+              1052,
+              1092,
+              876,
+              1151,
+              1203,
+              1175
+            ],
+            "query": 7,
+            "result_digest": "9106a22a0c25bc143f6b5eb0c87aacb5291eedfa403119d92a4be221610df969"
+          },
+          {
+            "source": "03",
+            "column": 2,
+            "kind": "sample_hot",
+            "matches": 16927,
+            "group_matches": [
+              791,
+              1053,
+              1090,
+              1277,
+              966,
+              985,
+              1020,
+              964,
+              1117,
+              409,
+              1066,
+              1166,
+              1078,
+              983,
+              958,
+              1103,
+              901
+            ],
+            "query": 7,
+            "result_digest": "4157d76a8b239436b768793bca4023e2e27bf916c39e565f5b64a9fb1bc114b1"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.705116,
+        "fidx": 0.6990890000000001,
+        "bfi": 0.688587
+      },
+      "bfi_over_fidx_paired": [
+        0.8867042078681996,
+        1.029279533793265,
+        0.9683791049936514
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 58636406,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 58633746,
+          "decoded_rows": 14051424,
+          "candidates": 43115,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 58636406,
+          "decoded_rows": 14051789,
+          "candidates": 14051789,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 8,
+      "case": {
+        "query": 8,
+        "matches": 0,
+        "sources": [
+          {
+            "source": "01",
+            "column": 2,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 8,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "02",
+            "column": 2,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 8,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "03",
+            "column": 2,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 8,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.79105,
+        "fidx": 0.0395286,
+        "bfi": 0.0855036
+      },
+      "bfi_over_fidx_paired": [
+        2.24031384251795,
+        2.1258295237632843,
+        2.163081920432295
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 58636406,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 3731371,
+          "decoded_rows": 900000,
+          "candidates": 900000,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 8,
+      "case": {
+        "query": 8,
+        "matches": 0,
+        "sources": [
+          {
+            "source": "01",
+            "column": 2,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 8,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "02",
+            "column": 2,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 8,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "03",
+            "column": 2,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 8,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.667169,
+        "fidx": 0.001110977,
+        "bfi": 0.04991792
+      },
+      "bfi_over_fidx_paired": [
+        45.25073323516632,
+        46.2335670423918,
+        44.057059687104235
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 58636406,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 3731371,
+          "decoded_rows": 900000,
+          "candidates": 900000,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 9,
+      "case": {
+        "query": 9,
+        "matches": 3,
+        "sources": [
+          {
+            "source": "01",
+            "column": 3,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 9,
+            "result_digest": "0762f2b0cdf080b15824ca47c34e3dccefa4f7d81ef8276dc00d8bb00e33659a"
+          },
+          {
+            "source": "02",
+            "column": 3,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 9,
+            "result_digest": "cf1b1921b709a278d00c8f5899c5b612bce6c46c55582d296b18156770b32302"
+          },
+          {
+            "source": "03",
+            "column": 3,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 9,
+            "result_digest": "0762f2b0cdf080b15824ca47c34e3dccefa4f7d81ef8276dc00d8bb00e33659a"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.598714,
+        "fidx": 0.06957429999999999,
+        "bfi": 0.06573709999999999
+      },
+      "bfi_over_fidx_paired": [
+        0.9531660748385823,
+        0.8584117986095442,
+        0.9293916800222981
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 63130984,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 1698442,
+          "decoded_rows": 376832,
+          "candidates": 3,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 3860413,
+          "decoded_rows": 900000,
+          "candidates": 900000,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 9,
+      "case": {
+        "query": 9,
+        "matches": 3,
+        "sources": [
+          {
+            "source": "01",
+            "column": 3,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 9,
+            "result_digest": "0762f2b0cdf080b15824ca47c34e3dccefa4f7d81ef8276dc00d8bb00e33659a"
+          },
+          {
+            "source": "02",
+            "column": 3,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 9,
+            "result_digest": "cf1b1921b709a278d00c8f5899c5b612bce6c46c55582d296b18156770b32302"
+          },
+          {
+            "source": "03",
+            "column": 3,
+            "kind": "sample_hit",
+            "matches": 1,
+            "group_matches": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 9,
+            "result_digest": "0762f2b0cdf080b15824ca47c34e3dccefa4f7d81ef8276dc00d8bb00e33659a"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.476761,
+        "fidx": 0.01485333,
+        "bfi": 0.03407449
+      },
+      "bfi_over_fidx_paired": [
+        2.3043669675632246,
+        2.1445175641981136,
+        2.4889637542557796
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 63130984,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 1698442,
+          "decoded_rows": 376832,
+          "candidates": 3,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 3860413,
+          "decoded_rows": 900000,
+          "candidates": 900000,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 10,
+      "case": {
+        "query": 10,
+        "matches": 6945034,
+        "sources": [
+          {
+            "source": "01",
+            "column": 3,
+            "kind": "sample_hot",
+            "matches": 2190123,
+            "group_matches": [
+              130145,
+              127881,
+              160868,
+              177111,
+              168287,
+              132259,
+              139497,
+              148383,
+              125999,
+              120229,
+              150784,
+              171625,
+              167383,
+              130508,
+              139164
+            ],
+            "query": 10,
+            "result_digest": "79fbf48be0ac3c18b40a41604e4b909281d7168cc09f220601e09043987ae0a2"
+          },
+          {
+            "source": "02",
+            "column": 3,
+            "kind": "sample_hot",
+            "matches": 2334652,
+            "group_matches": [
+              196505,
+              139610,
+              1983,
+              130260,
+              150238,
+              151988,
+              171512,
+              172293,
+              142830,
+              113398,
+              98657,
+              143901,
+              176442,
+              83450,
+              144318,
+              144594,
+              172673
+            ],
+            "query": 10,
+            "result_digest": "1c1a89177acd1175fe9a88a37072d20ee1a2879153cd608e3dc8e7cb1acfb67a"
+          },
+          {
+            "source": "03",
+            "column": 3,
+            "kind": "sample_hot",
+            "matches": 2420259,
+            "group_matches": [
+              137796,
+              139341,
+              167390,
+              158547,
+              140014,
+              168967,
+              136223,
+              156020,
+              170816,
+              22952,
+              125752,
+              136661,
+              138715,
+              179148,
+              158889,
+              118170,
+              164858
+            ],
+            "query": 10,
+            "result_digest": "9ffa899a311bdfce074fd44c4e8aeb0e6e2b767c5f05e5efac488725175f4582"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.7382070000000001,
+        "fidx": 0.839472,
+        "bfi": 0.7073499999999999
+      },
+      "bfi_over_fidx_paired": [
+        0.8771610577455805,
+        0.8287275521864956,
+        0.8426129757752491
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 63130984,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 63330128,
+          "decoded_rows": 14051789,
+          "candidates": 14051789,
+          "fallback_groups": 49
+        },
+        "bfi": {
+          "parquet_bytes": 63130984,
+          "decoded_rows": 14051789,
+          "candidates": 14051789,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 10,
+      "case": {
+        "query": 10,
+        "matches": 6945034,
+        "sources": [
+          {
+            "source": "01",
+            "column": 3,
+            "kind": "sample_hot",
+            "matches": 2190123,
+            "group_matches": [
+              130145,
+              127881,
+              160868,
+              177111,
+              168287,
+              132259,
+              139497,
+              148383,
+              125999,
+              120229,
+              150784,
+              171625,
+              167383,
+              130508,
+              139164
+            ],
+            "query": 10,
+            "result_digest": "79fbf48be0ac3c18b40a41604e4b909281d7168cc09f220601e09043987ae0a2"
+          },
+          {
+            "source": "02",
+            "column": 3,
+            "kind": "sample_hot",
+            "matches": 2334652,
+            "group_matches": [
+              196505,
+              139610,
+              1983,
+              130260,
+              150238,
+              151988,
+              171512,
+              172293,
+              142830,
+              113398,
+              98657,
+              143901,
+              176442,
+              83450,
+              144318,
+              144594,
+              172673
+            ],
+            "query": 10,
+            "result_digest": "1c1a89177acd1175fe9a88a37072d20ee1a2879153cd608e3dc8e7cb1acfb67a"
+          },
+          {
+            "source": "03",
+            "column": 3,
+            "kind": "sample_hot",
+            "matches": 2420259,
+            "group_matches": [
+              137796,
+              139341,
+              167390,
+              158547,
+              140014,
+              168967,
+              136223,
+              156020,
+              170816,
+              22952,
+              125752,
+              136661,
+              138715,
+              179148,
+              158889,
+              118170,
+              164858
+            ],
+            "query": 10,
+            "result_digest": "9ffa899a311bdfce074fd44c4e8aeb0e6e2b767c5f05e5efac488725175f4582"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.620755,
+        "fidx": 0.59017,
+        "bfi": 0.571151
+      },
+      "bfi_over_fidx_paired": [
+        1.0292281388936577,
+        0.9216649439991866,
+        0.9602339594219271
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 63130984,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 63330128,
+          "decoded_rows": 14051789,
+          "candidates": 14051789,
+          "fallback_groups": 49
+        },
+        "bfi": {
+          "parquet_bytes": 63130984,
+          "decoded_rows": 14051789,
+          "candidates": 14051789,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 11,
+      "case": {
+        "query": 11,
+        "matches": 0,
+        "sources": [
+          {
+            "source": "01",
+            "column": 3,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 11,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "02",
+            "column": 3,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 11,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "03",
+            "column": 3,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 11,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "cache": "cold",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.603158,
+        "fidx": 0.0379975,
+        "bfi": 0.01796724
+      },
+      "bfi_over_fidx_paired": [
+        0.48619108052745086,
+        0.46931745509573003,
+        0.5140223914663805
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 63130984,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        }
+      }
+    },
+    {
+      "query": 11,
+      "case": {
+        "query": 11,
+        "matches": 0,
+        "sources": [
+          {
+            "source": "01",
+            "column": 3,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 11,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "02",
+            "column": 3,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 11,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "source": "03",
+            "column": 3,
+            "kind": "miss",
+            "matches": 0,
+            "group_matches": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "query": 11,
+            "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ]
+      },
+      "cache": "warm",
+      "sources": [
+        "01",
+        "02",
+        "03"
+      ],
+      "median_s": {
+        "scan": 0.47909,
+        "fidx": 0.0011714989999999999,
+        "bfi": 0.00409566
+      },
+      "bfi_over_fidx_paired": [
+        3.496084930503569,
+        3.4340241517791434,
+        3.439517882625684
+      ],
+      "counts": {
+        "scan": {
+          "parquet_bytes": 63130984,
+          "decoded_rows": 14051789,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "fidx": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        },
+        "bfi": {
+          "parquet_bytes": 0,
+          "decoded_rows": 0,
+          "candidates": 0,
+          "fallback_groups": 0
+        }
+      }
+    }
+  ],
+  "record_sha256": "93b7ed8c59c9d26758adbd2b32a98b5d9bdbd79c1f7e25fafca846848604e287",
+  "verification_sha256": "d74e1d4df2a702de0c5d6a409c6b3c24ece0a0baeda44a34f9567430c6ae7b0b",
+  "receipt_sha256": "13b495cee061733847d093f7e59201609c1ada62c65d818e816b569f3cefad75",
+  "inputs_sha256": "95b1e8b25373d2ea545960ab9736b66f4739f3ca5c7b7e874e136513ff3eb2f3",
+  "plan_sha256": "9f894cf92731054a308fed11c474af24938645b6873ab630071de365ad1fe35a",
+  "build_sha256": "3e0292dfe6c2f19dd864c0d8e8bf426db0a8e7f7ade9dd09e6085e35847c4e12",
+  "input_files": {
+    "01/cases.json": "a22a3506a8576e2a9a1b7dffc492031118700aec74878c23494bce0cb5bb0712",
+    "01/oracle.rows": "9cac35e64982cb4f4efc5bc94f75ed0c4bb84bc77be8c244d2fd7dab6bac2600",
+    "01/workload.bin": "f9a107272e71421f716b2b446dfbd76cf3700e062f7279cac7a3b8dac001acbb",
+    "02/cases.json": "a10a24c56455d5f224b590d69e20711fecac6130037eec612927db6b6d62ec4f",
+    "02/oracle.rows": "d59ee7f7d7b5ea4082fbb26c63cd362ae08a36f4ecadaa8325f3de26af4d68bc",
+    "02/workload.bin": "4533584dc8cf551e2f5083cb1ce54a558915b9bcc03c8335c28d9bf2f38410a8",
+    "03/cases.json": "5f399d4d4076f38cd2de985b66651eb5aad6d5e89823c22ab7febd481f89ea64",
+    "03/oracle.rows": "6f0224adb30b69be20f6e04f9ee5c2920305d1ca62d55bfc7f3b67e63ddbbeba",
+    "03/workload.bin": "36d283632d735ec82c081b48d52d4043b78f96c9065afe0c16f898a150320b83",
+    "101/cases.json": "99b505b8eca0e0753ec8a4886b4b9a36ddfe48708a141cbebf175341253c1aec",
+    "101/data.parquet": "cbf6cde2f80a749d846adaed93f89fd5881561ec10fb28ca3ee83df7e0d09940",
+    "101/oracle.rows": "f65164b8db8c0536307b62f83a421c676a82fe99a1321483f7d8961206acaa30",
+    "101/workload.bin": "2cb174ef844a4c676c73d38db6b86cc56abc1aec9dde8967732b9867d5b909e5",
+    "102/cases.json": "aaa801bf64d6e9a6d9f5ff462f49e3198fdef5c290269b9d5bdeceac5c81987c",
+    "102/data.parquet": "c36852fb1f0e2a73ebfc0e4f3fdecebbfecdbd8725fcb1ed84cbfa053edd5cad",
+    "102/oracle.rows": "f65164b8db8c0536307b62f83a421c676a82fe99a1321483f7d8961206acaa30",
+    "102/workload.bin": "2cb174ef844a4c676c73d38db6b86cc56abc1aec9dde8967732b9867d5b909e5",
+    "datasets.txt": "0f216e7f874772396c59ab5a6159faf7030e93198e12c96daf85229d3b67d854"
+  },
+  "run_output": "/data00/agent-scratch/fidx/bfi-current-fourcol-20261208/state/workspaces/in-place/84659d05ac11925c2560880c226377c99da8a6d1499912cebdefe1ddd2064871/runs/run-lGVmjp",
+  "exact_row_oracles": true,
+  "paired_generation_trials": 3,
+  "paired_filter_trials": 3
+}

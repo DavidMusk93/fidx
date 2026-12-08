@@ -1,0 +1,3163 @@
+{
+  "schema": 1,
+  "cf_source_commit": "a308cb4604bd4b7e7c67848b4d48bb67eb5c51fa",
+  "cf_merge": {
+    "status": "merged",
+    "source_commit": "a308cb4604bd4b7e7c67848b4d48bb67eb5c51fa",
+    "target_commit": "072b2461d24a0c036a5e6f6011d6f4da5e5fc662",
+    "mr": "https://code.byted.org/sunmingqiang/cmake-foundation/merge_requests/124",
+    "method": "task-owned branch, immediate SHA readback, exact merged parents/tree verified",
+    "already_merged_before_command": true,
+    "limitation": "Codebase merge API exposes no server-side expected-SHA parameter."
+  },
+  "cf_base_commit": "2696c102fd22f5943407d63d7a44798173c819e4",
+  "fringedb_commit": "40547f42b157158fbe78597a7c032623e292e0e5",
+  "stream_engine_commit": "6225112be738776a8acb32875e0a6aa616dca8da",
+  "deployed_package": "tide_engine_1.1.0.8194",
+  "runtime_inspection_host": "runtime-host",
+  "corpus_hosts": [
+    "corpus-host"
+  ],
+  "private_runtime_evidence_sha256": {
+    "host-revision.log": "b58910adb54dce75c828e47bf19c054519ee0fc090f3774cd978195cf4cf9e5b",
+    "host-intake.log": "0b9debfa6e19b8391bc41f7fd050272ef129e08c47d800e2ef665d2727c93989",
+    "bfi-header-census.json": "38d21df956fcd2e3862affde81bbfa9f32cff4532393ab31dc456b7439e2ffca"
+  },
+  "disclosure": "Host, process and production path identities stay in the private originals; public copies use aliases and retain original hashes.",
+  "capture_seals": [
+    {
+      "original_footer_sha256": "9d8112f46c872d8095b306cbc0d89d39f397911c096c8b38a614116532277102",
+      "range_sha256": "31d37386f9fd47cc38c1e4c63902ef4a266ff0d605551a91fe65755ac72c6a30",
+      "rows": 4500000,
+      "row_groups": 15,
+      "status": "accepted"
+    },
+    {
+      "original_footer_sha256": "a25281cc2ccc7209d33409e4b67442b975a0958ea60ce63e0b06e4ad5fabb85a",
+      "range_sha256": "d654497e08837bdfd8270ae39b29bc45f295458e64115c61a8a18a7d2fe1764e",
+      "rows": 4707060,
+      "row_groups": 17,
+      "status": "accepted"
+    },
+    {
+      "original_footer_sha256": "dcb5e8502514621f214f023370f1f2e1ef0d04585eb950b0096bf407056e4474",
+      "range_sha256": "66326863dbaa322da6c940f71c29e9f1361c10ca0d96e55caabec2f34822dad5",
+      "rows": 4844729,
+      "row_groups": 17,
+      "status": "accepted"
+    }
+  ],
+  "runtime_census": {
+    "observed": 49,
+    "unavailable": 7,
+    "formats": [
+      {
+        "magic": "BFI5",
+        "version": 2,
+        "count": 49
+      }
+    ]
+  },
+  "source_files": {
+    "prepare_inputs.py": "4c550ef36c60515aba85aa7f4d78d07e4ecc330e3a3f06ec5894067f609120cc",
+    "replay.cc": "fe0de564603505d66d10858aea8ba574bf32e295d01409091c1497ffbdaa9df0",
+    "campaign_test.cc": "13221aebd93fae4af67e49dfcc7929dbef2c05151cbf5b314c6c2a243766f2a7",
+    "fidx.h": "4f42cd66a9d3a6083ece82b12275063d7f4a387f0d8c5e2635817fef0069492b",
+    "README.md": "9d82f96a768c17d94078fea117742d49f441e7023e242be24bbcf50b79f95d3f",
+    "workload.cc": "b07048455af99ad1f94821420e4fd293ca37e060a62439faf2e09f9b70a561ee",
+    "parquet_support.h": "c2683d0e6531490814a405150cadee04ffd171e76a494e09940e3eb0e859b30d",
+    "campaign.cc": "cb50eb2a62a4182e550586762cc44c8c6cd095d4255a0e48d528a98fde88b66d",
+    "workload.h": "971eb24847af3fa75dff7130d1e93b094d94449c8b039d48eb4d1d4d6ba16e42",
+    "test_analyze.py": "18c4ff238ad0cdd0ec55865bf2c2ceae42371ae7269b400f1c18a6cf3520382c",
+    "manifest.py": "1564a8164ee06c30f1499ed40149d740d656574bf92656b5479b6c4e072dd2e8",
+    "pyproject.toml": "8ee6f1931a450bb76d74e836086183e0fa8e0ec88651e14e3eb175f35422e8e5",
+    "analyze.py": "9553553aa5843dacce4c4128f65f0fad1ead530e1377c1943d49be08410e93e9",
+    "test_prepare_inputs.py": "993116a386a27501ea0768025944151dbfee0c2564a65e4a24540966c3f88556",
+    "uv.lock": "9c607c14b9a44f5dd968481ef60710188aa75e6ef071a8959d8c084f9e9b8897"
+  },
+  "static_archives": {
+    "libbfi5_writer.a": "2e58411913a8859c19a8355614ffbef4eb3f15d04f19d057f88702f1c7eb455f",
+    "libfringedb_common.a": "53cccee1d49f3227c97a89f58eda16a410016813d1333e15d6cd10b45cd9fce5",
+    "libfmt.a": "b639e3645ff35930d8d82edd28601297d099e6b8ef9f96799482017195cc1fdf",
+    "libworkload-full.a": "cfd122a1ac00b94645b4de29ed6448972d8914097830a51cf17eb08010c91c2d",
+    "libworkload-tail8.a": "4699298263e37db39df81f9e58830c65c5bfab849c511fff09011f4080e13c19",
+    "libfidx.a": "b0de3425b095a4b65f3ecd4e30ab7999a13e16d2b8dcf0665be12642b4191f0d"
+  },
+  "native_cf_sha256": "9d50a02480666e96969c9d90913efaaadc308cd2f0b541f622b9a322e5f23250",
+  "build_receipt_sha256": "6a12460a835abc2f24dd76a1d586db926f4a3bdaad9ca5c5e40481984a29e959",
+  "run_receipt_sha256": "13b495cee061733847d093f7e59201609c1ada62c65d818e816b569f3cefad75",
+  "manifest_sha256": "5ca33279d95799c3c2460427d737e65cce2b643875d68abc20bd51f1ea14d5c4",
+  "record_sha256": "93b7ed8c59c9d26758adbd2b32a98b5d9bdbd79c1f7e25fafca846848604e287",
+  "indexed_four_column_compressed_parquet_bytes": 2765414661,
+  "paired_generation_totals_s": [
+    {
+      "fidx": 25.34111,
+      "bfi": 23.90231
+    },
+    {
+      "fidx": 24.18231,
+      "bfi": 24.400080000000003
+    },
+    {
+      "fidx": 24.54043,
+      "bfi": 23.80726
+    }
+  ],
+  "full_sidecar_checksums": {
+    "01.fidx": "fd0c2a3dcf166790432f28df95a81fb0d1d329eaa1bd806a4f40bb0434037cfd",
+    "01.bfi": "7b162a2d2b8d402eaba3f48a98835eeb13255e4f4ebd1c4e207c5bb6daf32354",
+    "02.fidx": "5c6623146ec8d5cf4a88eb54cc7f2e948af8cf7552e30224cb3bbfd4282a9a93",
+    "02.bfi": "906656788e819ad33a55d7bfc94c4568be961d35464cd80b58c77e417c9dc2dc",
+    "03.fidx": "8b659ba79f9b6a62a3b1a94e2caf621fac2dbeccac6fbb86cc634c6329e1e6b8",
+    "03.bfi": "c9f89f030a8583bbe7269bff506e91715bb459bc84674d53c01ecb9af7c4cd6e"
+  },
+  "source_inputs": [
+    {
+      "id": "01",
+      "synthetic": false,
+      "rows": 4500000,
+      "row_groups": 15,
+      "row_group_rows": [
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000
+      ],
+      "queries": [
+        {
+          "column": 0,
+          "kind": "sample_hit",
+          "matches": 32,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            2,
+            1,
+            2,
+            7,
+            1,
+            1,
+            2,
+            7,
+            7
+          ],
+          "query": 0,
+          "result_digest": "93f164f997306718df7e5cc6c700ebae7eabdcd3c277aecd4886ef1098c4b248"
+        },
+        {
+          "column": 0,
+          "kind": "sample_hot",
+          "matches": 126565,
+          "group_matches": [
+            35069,
+            23472,
+            0,
+            0,
+            0,
+            7216,
+            34473,
+            26335,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 1,
+          "result_digest": "444ca3ced020d356f574ba2fa5362c0056667b6af99bfa244d8ab8089d264382"
+        },
+        {
+          "column": 0,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 2,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 3,
+          "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hot",
+          "matches": 7477,
+          "group_matches": [
+            4956,
+            1684,
+            837,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 4,
+          "result_digest": "7150459c59c05849f5bbc0da6f5754db2b56a685b139bd6ef3aea7984d8df21d"
+        },
+        {
+          "column": 1,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 5,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 6,
+          "result_digest": "8be77d9aea1fa1f795f59c6498bfa494fbb9f331a0f0cfbe5cac9c765b09bcc0"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hot",
+          "matches": 8549,
+          "group_matches": [
+            565,
+            695,
+            536,
+            447,
+            455,
+            633,
+            704,
+            497,
+            515,
+            516,
+            564,
+            495,
+            682,
+            603,
+            642
+          ],
+          "query": 7,
+          "result_digest": "918ae4a7075ab5bbc27db21cdd7103dbd274226522d27c018b0708296235c30e"
+        },
+        {
+          "column": 2,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 8,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 9,
+          "result_digest": "0762f2b0cdf080b15824ca47c34e3dccefa4f7d81ef8276dc00d8bb00e33659a"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hot",
+          "matches": 2190123,
+          "group_matches": [
+            130145,
+            127881,
+            160868,
+            177111,
+            168287,
+            132259,
+            139497,
+            148383,
+            125999,
+            120229,
+            150784,
+            171625,
+            167383,
+            130508,
+            139164
+          ],
+          "query": 10,
+          "result_digest": "79fbf48be0ac3c18b40a41604e4b909281d7168cc09f220601e09043987ae0a2"
+        },
+        {
+          "column": 3,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 11,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "source_logical_bytes": 8549946388,
+      "source_allocated_bytes": 1009004544,
+      "four_chunk_bytes": 907422451,
+      "oracle_sha256": "9cac35e64982cb4f4efc5bc94f75ed0c4bb84bc77be8c244d2fd7dab6bac2600",
+      "workload_sha256": "f9a107272e71421f716b2b446dfbd76cf3700e062f7279cac7a3b8dac001acbb"
+    },
+    {
+      "id": "02",
+      "synthetic": false,
+      "rows": 4707060,
+      "row_groups": 17,
+      "row_group_rows": [
+        300000,
+        300000,
+        5991,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        201069,
+        300000,
+        300000,
+        300000
+      ],
+      "queries": [
+        {
+          "column": 0,
+          "kind": "sample_hit",
+          "matches": 13,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            4,
+            0,
+            1,
+            1,
+            3,
+            1,
+            1,
+            0,
+            1,
+            0
+          ],
+          "query": 0,
+          "result_digest": "7dbade5f720575bc0c3e43f611018475e197a56b831e0b0dcc053fdd5debdd55"
+        },
+        {
+          "column": 0,
+          "kind": "sample_hot",
+          "matches": 252829,
+          "group_matches": [
+            28561,
+            15940,
+            0,
+            1333,
+            22317,
+            9455,
+            13833,
+            22763,
+            6674,
+            5609,
+            4794,
+            48453,
+            32080,
+            10016,
+            14803,
+            7227,
+            8971
+          ],
+          "query": 1,
+          "result_digest": "b4369cbd38e234052164c499a45ee3766184970b0a682a846b574a135d5ef58e"
+        },
+        {
+          "column": 0,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 2,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 3,
+          "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hot",
+          "matches": 14909,
+          "group_matches": [
+            7084,
+            1675,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            5476,
+            674,
+            0,
+            0,
+            0
+          ],
+          "query": 4,
+          "result_digest": "c162720e74d99ed35689b8f92f0531d1c0d34a34c89c798387a2213ce9a7bf6e"
+        },
+        {
+          "column": 1,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 5,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 6,
+          "result_digest": "8be77d9aea1fa1f795f59c6498bfa494fbb9f331a0f0cfbe5cac9c765b09bcc0"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hot",
+          "matches": 17639,
+          "group_matches": [
+            788,
+            1065,
+            12,
+            1180,
+            1212,
+            945,
+            1006,
+            1043,
+            1263,
+            1236,
+            1340,
+            1052,
+            1092,
+            876,
+            1151,
+            1203,
+            1175
+          ],
+          "query": 7,
+          "result_digest": "9106a22a0c25bc143f6b5eb0c87aacb5291eedfa403119d92a4be221610df969"
+        },
+        {
+          "column": 2,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 8,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 9,
+          "result_digest": "cf1b1921b709a278d00c8f5899c5b612bce6c46c55582d296b18156770b32302"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hot",
+          "matches": 2334652,
+          "group_matches": [
+            196505,
+            139610,
+            1983,
+            130260,
+            150238,
+            151988,
+            171512,
+            172293,
+            142830,
+            113398,
+            98657,
+            143901,
+            176442,
+            83450,
+            144318,
+            144594,
+            172673
+          ],
+          "query": 10,
+          "result_digest": "1c1a89177acd1175fe9a88a37072d20ee1a2879153cd608e3dc8e7cb1acfb67a"
+        },
+        {
+          "column": 3,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 11,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "source_logical_bytes": 8442683114,
+      "source_allocated_bytes": 1029865472,
+      "four_chunk_bytes": 930262009,
+      "oracle_sha256": "d59ee7f7d7b5ea4082fbb26c63cd362ae08a36f4ecadaa8325f3de26af4d68bc",
+      "workload_sha256": "4533584dc8cf551e2f5083cb1ce54a558915b9bcc03c8335c28d9bf2f38410a8"
+    },
+    {
+      "id": "03",
+      "synthetic": false,
+      "rows": 4844729,
+      "row_groups": 17,
+      "row_group_rows": [
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        44729,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000,
+        300000
+      ],
+      "queries": [
+        {
+          "column": 0,
+          "kind": "sample_hit",
+          "matches": 9,
+          "group_matches": [
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            4,
+            1,
+            1,
+            0
+          ],
+          "query": 0,
+          "result_digest": "830c9809188832a344b56bd0769fb1c98fd2a2538e1d0f477a5599c5c70c28b1"
+        },
+        {
+          "column": 0,
+          "kind": "sample_hot",
+          "matches": 317304,
+          "group_matches": [
+            23299,
+            26209,
+            31001,
+            10774,
+            6486,
+            44661,
+            17984,
+            823,
+            19255,
+            3957,
+            27140,
+            2629,
+            17242,
+            29460,
+            30692,
+            10361,
+            15331
+          ],
+          "query": 1,
+          "result_digest": "94b88fcb3b190ce3e76d5b9fd74602198f9b1843c40ac68b51a1db35cd0c9c11"
+        },
+        {
+          "column": 0,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 2,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 3,
+          "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hot",
+          "matches": 28006,
+          "group_matches": [
+            11251,
+            708,
+            2038,
+            10101,
+            2709,
+            301,
+            144,
+            248,
+            301,
+            47,
+            85,
+            31,
+            29,
+            1,
+            6,
+            6,
+            0
+          ],
+          "query": 4,
+          "result_digest": "ee9b0a761baba9c71c701d7e5655afa7441a1be278bb25104b166a738b917a02"
+        },
+        {
+          "column": 1,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 5,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 6,
+          "result_digest": "8be77d9aea1fa1f795f59c6498bfa494fbb9f331a0f0cfbe5cac9c765b09bcc0"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hot",
+          "matches": 16927,
+          "group_matches": [
+            791,
+            1053,
+            1090,
+            1277,
+            966,
+            985,
+            1020,
+            964,
+            1117,
+            409,
+            1066,
+            1166,
+            1078,
+            983,
+            958,
+            1103,
+            901
+          ],
+          "query": 7,
+          "result_digest": "4157d76a8b239436b768793bca4023e2e27bf916c39e565f5b64a9fb1bc114b1"
+        },
+        {
+          "column": 2,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 8,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 9,
+          "result_digest": "0762f2b0cdf080b15824ca47c34e3dccefa4f7d81ef8276dc00d8bb00e33659a"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hot",
+          "matches": 2420259,
+          "group_matches": [
+            137796,
+            139341,
+            167390,
+            158547,
+            140014,
+            168967,
+            136223,
+            156020,
+            170816,
+            22952,
+            125752,
+            136661,
+            138715,
+            179148,
+            158889,
+            118170,
+            164858
+          ],
+          "query": 10,
+          "result_digest": "9ffa899a311bdfce074fd44c4e8aeb0e6e2b767c5f05e5efac488725175f4582"
+        },
+        {
+          "column": 3,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 11,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "source_logical_bytes": 8488285960,
+      "source_allocated_bytes": 1012588544,
+      "four_chunk_bytes": 927730201,
+      "oracle_sha256": "6f0224adb30b69be20f6e04f9ee5c2920305d1ca62d55bfc7f3b67e63ddbbeba",
+      "workload_sha256": "36d283632d735ec82c081b48d52d4043b78f96c9065afe0c16f898a150320b83"
+    },
+    {
+      "id": "101",
+      "synthetic": true,
+      "rows": 16512,
+      "row_groups": 5,
+      "row_group_rows": [
+        8192,
+        64,
+        64,
+        4096,
+        4096
+      ],
+      "queries": [
+        {
+          "column": 0,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 0,
+          "result_digest": "c3e42245ffdff31c980d63b232de1414ca2461a08c6efccca2af96737ef4d068"
+        },
+        {
+          "column": 0,
+          "kind": "sample_hot",
+          "matches": 128,
+          "group_matches": [
+            128,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 1,
+          "result_digest": "c9db332a430b60c7b67662b909c71c43f41dc78703abdb06839f7ed876b4f7e8"
+        },
+        {
+          "column": 0,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 2,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 0,
+          "kind": "empty",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 3,
+          "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+        },
+        {
+          "column": 0,
+          "kind": "shared_suffix_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 4,
+          "result_digest": "0865ca4013e5543ab2a76c358613b446a856090110f67f8936d20fd8dd0794d0"
+        },
+        {
+          "column": 0,
+          "kind": "same_suffix_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 5,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 0,
+          "kind": "small_group_hit",
+          "matches": 64,
+          "group_matches": [
+            0,
+            64,
+            0,
+            0,
+            0
+          ],
+          "query": 6,
+          "result_digest": "387111a9bcc0763ea79c1d5ce97b0753f9d861fc8b5bb5c2db86d6dee2fa5c9b"
+        },
+        {
+          "column": 0,
+          "kind": "long_uri_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 7,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 0,
+          "kind": "byte_budget_below_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "query": 8,
+          "result_digest": "545ebb35bb1c29085fefb2ff34b6ea34a8ea14af81221399bf41d26471d1aa17"
+        },
+        {
+          "column": 0,
+          "kind": "byte_budget_below_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 9,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 0,
+          "kind": "byte_budget_above_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "query": 10,
+          "result_digest": "9e5c70dde559e498c9195d0c990dd85efe1b44420d9379293df0915007431b28"
+        },
+        {
+          "column": 0,
+          "kind": "byte_budget_above_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 11,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 12,
+          "result_digest": "d00543e066b26e71cb9fcde824d5edd01806402f5075896cc97660f8afd17927"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hot",
+          "matches": 128,
+          "group_matches": [
+            128,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 13,
+          "result_digest": "9da567769428359f59896e6e273064beb43e62f62fb9413468e30e0b604bff37"
+        },
+        {
+          "column": 1,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 14,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "empty",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 15,
+          "result_digest": "d6c66a468c61c2bcbeeaab9492beb1818056446fd4191b7a7fbef22ae9a78d28"
+        },
+        {
+          "column": 1,
+          "kind": "shared_suffix_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 16,
+          "result_digest": "52ef8179c9309ba5dbd6b20be5b4d72403f13f786fba68ff61a04f93a30f2c32"
+        },
+        {
+          "column": 1,
+          "kind": "same_suffix_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 17,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "small_group_hit",
+          "matches": 64,
+          "group_matches": [
+            0,
+            64,
+            0,
+            0,
+            0
+          ],
+          "query": 18,
+          "result_digest": "190990a7c654eb1825e4744d37371dc36cfae1148f50dfcdbf7ad68db14d8316"
+        },
+        {
+          "column": 1,
+          "kind": "long_uri_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 19,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "byte_budget_below_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "query": 20,
+          "result_digest": "381a32843672c7f81812996484d72d48df8b0b1459cae09239b40b3fae0da33d"
+        },
+        {
+          "column": 1,
+          "kind": "byte_budget_below_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 21,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "byte_budget_above_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "query": 22,
+          "result_digest": "55872175c39bb102c37b7beaad819e6f78a47c7d7df983bfcea7dc8e4a7ab960"
+        },
+        {
+          "column": 1,
+          "kind": "byte_budget_above_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 23,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 24,
+          "result_digest": "36edacc84246ceeea6686d44bcbd4206f5e0c05d123dfcf4e59df6747b408034"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hot",
+          "matches": 128,
+          "group_matches": [
+            128,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 25,
+          "result_digest": "53637ab7960d5b559498838bd840fcc3c08837e751291d6849856fa72b4ef4ca"
+        },
+        {
+          "column": 2,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 26,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "empty",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 27,
+          "result_digest": "5711f3115667978f5d1a1063a0db725acac4881a169d2d4ec064585fc1b3097c"
+        },
+        {
+          "column": 2,
+          "kind": "shared_suffix_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 28,
+          "result_digest": "5ac07289f0719cc052d07cd55ba58e0283f5d89801e6392391ab4d32df333a46"
+        },
+        {
+          "column": 2,
+          "kind": "same_suffix_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 29,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "small_group_hit",
+          "matches": 64,
+          "group_matches": [
+            0,
+            64,
+            0,
+            0,
+            0
+          ],
+          "query": 30,
+          "result_digest": "eeaf3d8a25515cd6e41019e272eaf803eb7017bdb70657ad4e50d5e001bebaf7"
+        },
+        {
+          "column": 2,
+          "kind": "long_uri_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 31,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "byte_budget_below_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "query": 32,
+          "result_digest": "8394a482b1b785e91fdbc56f6a1e4f091074669b968ce14046567089d72c4f66"
+        },
+        {
+          "column": 2,
+          "kind": "byte_budget_below_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 33,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "byte_budget_above_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "query": 34,
+          "result_digest": "87c56fd3a173932e037c81275ab0ab5f39040f4cfeb6d56637b44791413a024a"
+        },
+        {
+          "column": 2,
+          "kind": "byte_budget_above_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 35,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 36,
+          "result_digest": "9de163375c6a34c8cb7b7293df6d75e27528bff6a9f4b30494db2103e0ec9865"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hot",
+          "matches": 128,
+          "group_matches": [
+            128,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 37,
+          "result_digest": "fe7be3c935ed86115d479550e9ecf68b41862d84f4b77490526b0071392d2a8b"
+        },
+        {
+          "column": 3,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 38,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "empty",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 39,
+          "result_digest": "1332ed05b847a5bed37802a8162e2704eb61f66cfa295d59f94b70db9f9cdbc1"
+        },
+        {
+          "column": 3,
+          "kind": "shared_suffix_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 40,
+          "result_digest": "fdb5354fa67193fe85ae49e9ed3e3c8876d53a0c1604d924a85e4b09dec60d50"
+        },
+        {
+          "column": 3,
+          "kind": "same_suffix_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 41,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "small_group_hit",
+          "matches": 64,
+          "group_matches": [
+            0,
+            64,
+            0,
+            0,
+            0
+          ],
+          "query": 42,
+          "result_digest": "685e361df2aab9278de23aba96a3eb8e188c141b451eda10ca73ce7fd7423f30"
+        },
+        {
+          "column": 3,
+          "kind": "long_uri_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 43,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "byte_budget_below_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "query": 44,
+          "result_digest": "ee238bc8bd08f42fd559b09856f60bdaf2e3625d4fd8cf1d6dfd0aa102319731"
+        },
+        {
+          "column": 3,
+          "kind": "byte_budget_below_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 45,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "byte_budget_above_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "query": 46,
+          "result_digest": "b181e8fc7848b79b8ea3236d70198d3551d6bb2a49131c83ddf09b3708c28540"
+        },
+        {
+          "column": 3,
+          "kind": "byte_budget_above_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 47,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "source_logical_bytes": 292473,
+      "source_allocated_bytes": 294912,
+      "four_chunk_bytes": 283947,
+      "oracle_sha256": "f65164b8db8c0536307b62f83a421c676a82fe99a1321483f7d8961206acaa30",
+      "workload_sha256": "2cb174ef844a4c676c73d38db6b86cc56abc1aec9dde8967732b9867d5b909e5",
+      "synthetic_assertions": {
+        "physical_columns": [
+          "device_id",
+          "log_id",
+          "domain",
+          "url_uri"
+        ],
+        "exact_byte_budget": 1048576,
+        "expected_bfi_structures": [
+          {
+            "column": 0,
+            "group": 0,
+            "rows": 8192,
+            "non_null_rows": 8189,
+            "distinct_values": 8062,
+            "distinct_bytes": 185378,
+            "max_key_bytes": 23,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "ndv_limit"
+          },
+          {
+            "column": 1,
+            "group": 0,
+            "rows": 8192,
+            "non_null_rows": 8189,
+            "distinct_values": 8062,
+            "distinct_bytes": 185378,
+            "max_key_bytes": 23,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "ndv_limit"
+          },
+          {
+            "column": 2,
+            "group": 0,
+            "rows": 8192,
+            "non_null_rows": 8189,
+            "distinct_values": 8062,
+            "distinct_bytes": 185378,
+            "max_key_bytes": 23,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "ndv_limit"
+          },
+          {
+            "column": 3,
+            "group": 0,
+            "rows": 8192,
+            "non_null_rows": 8189,
+            "distinct_values": 8062,
+            "distinct_bytes": 185378,
+            "max_key_bytes": 23,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "ndv_limit"
+          },
+          {
+            "column": 0,
+            "group": 1,
+            "rows": 64,
+            "non_null_rows": 64,
+            "distinct_values": 1,
+            "distinct_bytes": 300,
+            "max_key_bytes": 300,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "small_exact"
+          },
+          {
+            "column": 1,
+            "group": 1,
+            "rows": 64,
+            "non_null_rows": 64,
+            "distinct_values": 1,
+            "distinct_bytes": 300,
+            "max_key_bytes": 300,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "small_exact"
+          },
+          {
+            "column": 2,
+            "group": 1,
+            "rows": 64,
+            "non_null_rows": 64,
+            "distinct_values": 1,
+            "distinct_bytes": 300,
+            "max_key_bytes": 300,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "small_exact"
+          },
+          {
+            "column": 3,
+            "group": 1,
+            "rows": 64,
+            "non_null_rows": 64,
+            "distinct_values": 1,
+            "distinct_bytes": 300,
+            "max_key_bytes": 300,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "small_exact"
+          },
+          {
+            "column": 0,
+            "group": 2,
+            "rows": 64,
+            "non_null_rows": 0,
+            "distinct_values": 0,
+            "distinct_bytes": 0,
+            "max_key_bytes": 0,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "all_null_exact"
+          },
+          {
+            "column": 1,
+            "group": 2,
+            "rows": 64,
+            "non_null_rows": 0,
+            "distinct_values": 0,
+            "distinct_bytes": 0,
+            "max_key_bytes": 0,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "all_null_exact"
+          },
+          {
+            "column": 2,
+            "group": 2,
+            "rows": 64,
+            "non_null_rows": 0,
+            "distinct_values": 0,
+            "distinct_bytes": 0,
+            "max_key_bytes": 0,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "all_null_exact"
+          },
+          {
+            "column": 3,
+            "group": 2,
+            "rows": 64,
+            "non_null_rows": 0,
+            "distinct_values": 0,
+            "distinct_bytes": 0,
+            "max_key_bytes": 0,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "all_null_exact"
+          },
+          {
+            "column": 0,
+            "group": 3,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1039835,
+            "max_key_bytes": 254,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "below_byte_budget"
+          },
+          {
+            "column": 1,
+            "group": 3,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1039835,
+            "max_key_bytes": 254,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "below_byte_budget"
+          },
+          {
+            "column": 2,
+            "group": 3,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1039835,
+            "max_key_bytes": 254,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "below_byte_budget"
+          },
+          {
+            "column": 3,
+            "group": 3,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1039835,
+            "max_key_bytes": 254,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "below_byte_budget"
+          },
+          {
+            "column": 0,
+            "group": 4,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1048577,
+            "max_key_bytes": 257,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "above_byte_budget"
+          },
+          {
+            "column": 1,
+            "group": 4,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1048577,
+            "max_key_bytes": 257,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "above_byte_budget"
+          },
+          {
+            "column": 2,
+            "group": 4,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1048577,
+            "max_key_bytes": 257,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "above_byte_budget"
+          },
+          {
+            "column": 3,
+            "group": 4,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1048577,
+            "max_key_bytes": 257,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "above_byte_budget"
+          }
+        ],
+        "positive_group_matches": [
+          {
+            "column": 0,
+            "query": 6,
+            "group": 1,
+            "matches": 64
+          },
+          {
+            "column": 0,
+            "query": 8,
+            "group": 3,
+            "matches": 1
+          },
+          {
+            "column": 0,
+            "query": 10,
+            "group": 4,
+            "matches": 1
+          },
+          {
+            "column": 1,
+            "query": 18,
+            "group": 1,
+            "matches": 64
+          },
+          {
+            "column": 1,
+            "query": 20,
+            "group": 3,
+            "matches": 1
+          },
+          {
+            "column": 1,
+            "query": 22,
+            "group": 4,
+            "matches": 1
+          },
+          {
+            "column": 2,
+            "query": 30,
+            "group": 1,
+            "matches": 64
+          },
+          {
+            "column": 2,
+            "query": 32,
+            "group": 3,
+            "matches": 1
+          },
+          {
+            "column": 2,
+            "query": 34,
+            "group": 4,
+            "matches": 1
+          },
+          {
+            "column": 3,
+            "query": 42,
+            "group": 1,
+            "matches": 64
+          },
+          {
+            "column": 3,
+            "query": 44,
+            "group": 3,
+            "matches": 1
+          },
+          {
+            "column": 3,
+            "query": 46,
+            "group": 4,
+            "matches": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "102",
+      "synthetic": true,
+      "rows": 16512,
+      "row_groups": 5,
+      "row_group_rows": [
+        8192,
+        64,
+        64,
+        4096,
+        4096
+      ],
+      "queries": [
+        {
+          "column": 0,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 0,
+          "result_digest": "c3e42245ffdff31c980d63b232de1414ca2461a08c6efccca2af96737ef4d068"
+        },
+        {
+          "column": 0,
+          "kind": "sample_hot",
+          "matches": 128,
+          "group_matches": [
+            128,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 1,
+          "result_digest": "c9db332a430b60c7b67662b909c71c43f41dc78703abdb06839f7ed876b4f7e8"
+        },
+        {
+          "column": 0,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 2,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 0,
+          "kind": "empty",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 3,
+          "result_digest": "82f63b935a385c7a6e1176aec3307db0df131cd469b491b666e01d47d91a02d1"
+        },
+        {
+          "column": 0,
+          "kind": "shared_suffix_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 4,
+          "result_digest": "0865ca4013e5543ab2a76c358613b446a856090110f67f8936d20fd8dd0794d0"
+        },
+        {
+          "column": 0,
+          "kind": "same_suffix_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 5,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 0,
+          "kind": "small_group_hit",
+          "matches": 64,
+          "group_matches": [
+            0,
+            64,
+            0,
+            0,
+            0
+          ],
+          "query": 6,
+          "result_digest": "387111a9bcc0763ea79c1d5ce97b0753f9d861fc8b5bb5c2db86d6dee2fa5c9b"
+        },
+        {
+          "column": 0,
+          "kind": "long_uri_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 7,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 0,
+          "kind": "byte_budget_below_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "query": 8,
+          "result_digest": "545ebb35bb1c29085fefb2ff34b6ea34a8ea14af81221399bf41d26471d1aa17"
+        },
+        {
+          "column": 0,
+          "kind": "byte_budget_below_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 9,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 0,
+          "kind": "byte_budget_above_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "query": 10,
+          "result_digest": "9e5c70dde559e498c9195d0c990dd85efe1b44420d9379293df0915007431b28"
+        },
+        {
+          "column": 0,
+          "kind": "byte_budget_above_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 11,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 12,
+          "result_digest": "d00543e066b26e71cb9fcde824d5edd01806402f5075896cc97660f8afd17927"
+        },
+        {
+          "column": 1,
+          "kind": "sample_hot",
+          "matches": 128,
+          "group_matches": [
+            128,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 13,
+          "result_digest": "9da567769428359f59896e6e273064beb43e62f62fb9413468e30e0b604bff37"
+        },
+        {
+          "column": 1,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 14,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "empty",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 15,
+          "result_digest": "d6c66a468c61c2bcbeeaab9492beb1818056446fd4191b7a7fbef22ae9a78d28"
+        },
+        {
+          "column": 1,
+          "kind": "shared_suffix_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 16,
+          "result_digest": "52ef8179c9309ba5dbd6b20be5b4d72403f13f786fba68ff61a04f93a30f2c32"
+        },
+        {
+          "column": 1,
+          "kind": "same_suffix_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 17,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "small_group_hit",
+          "matches": 64,
+          "group_matches": [
+            0,
+            64,
+            0,
+            0,
+            0
+          ],
+          "query": 18,
+          "result_digest": "190990a7c654eb1825e4744d37371dc36cfae1148f50dfcdbf7ad68db14d8316"
+        },
+        {
+          "column": 1,
+          "kind": "long_uri_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 19,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "byte_budget_below_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "query": 20,
+          "result_digest": "381a32843672c7f81812996484d72d48df8b0b1459cae09239b40b3fae0da33d"
+        },
+        {
+          "column": 1,
+          "kind": "byte_budget_below_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 21,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 1,
+          "kind": "byte_budget_above_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "query": 22,
+          "result_digest": "55872175c39bb102c37b7beaad819e6f78a47c7d7df983bfcea7dc8e4a7ab960"
+        },
+        {
+          "column": 1,
+          "kind": "byte_budget_above_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 23,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 24,
+          "result_digest": "36edacc84246ceeea6686d44bcbd4206f5e0c05d123dfcf4e59df6747b408034"
+        },
+        {
+          "column": 2,
+          "kind": "sample_hot",
+          "matches": 128,
+          "group_matches": [
+            128,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 25,
+          "result_digest": "53637ab7960d5b559498838bd840fcc3c08837e751291d6849856fa72b4ef4ca"
+        },
+        {
+          "column": 2,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 26,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "empty",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 27,
+          "result_digest": "5711f3115667978f5d1a1063a0db725acac4881a169d2d4ec064585fc1b3097c"
+        },
+        {
+          "column": 2,
+          "kind": "shared_suffix_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 28,
+          "result_digest": "5ac07289f0719cc052d07cd55ba58e0283f5d89801e6392391ab4d32df333a46"
+        },
+        {
+          "column": 2,
+          "kind": "same_suffix_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 29,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "small_group_hit",
+          "matches": 64,
+          "group_matches": [
+            0,
+            64,
+            0,
+            0,
+            0
+          ],
+          "query": 30,
+          "result_digest": "eeaf3d8a25515cd6e41019e272eaf803eb7017bdb70657ad4e50d5e001bebaf7"
+        },
+        {
+          "column": 2,
+          "kind": "long_uri_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 31,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "byte_budget_below_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "query": 32,
+          "result_digest": "8394a482b1b785e91fdbc56f6a1e4f091074669b968ce14046567089d72c4f66"
+        },
+        {
+          "column": 2,
+          "kind": "byte_budget_below_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 33,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 2,
+          "kind": "byte_budget_above_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "query": 34,
+          "result_digest": "87c56fd3a173932e037c81275ab0ab5f39040f4cfeb6d56637b44791413a024a"
+        },
+        {
+          "column": 2,
+          "kind": "byte_budget_above_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 35,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 36,
+          "result_digest": "9de163375c6a34c8cb7b7293df6d75e27528bff6a9f4b30494db2103e0ec9865"
+        },
+        {
+          "column": 3,
+          "kind": "sample_hot",
+          "matches": 128,
+          "group_matches": [
+            128,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 37,
+          "result_digest": "fe7be3c935ed86115d479550e9ecf68b41862d84f4b77490526b0071392d2a8b"
+        },
+        {
+          "column": 3,
+          "kind": "miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 38,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "empty",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 39,
+          "result_digest": "1332ed05b847a5bed37802a8162e2704eb61f66cfa295d59f94b70db9f9cdbc1"
+        },
+        {
+          "column": 3,
+          "kind": "shared_suffix_hit",
+          "matches": 1,
+          "group_matches": [
+            1,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 40,
+          "result_digest": "fdb5354fa67193fe85ae49e9ed3e3c8876d53a0c1604d924a85e4b09dec60d50"
+        },
+        {
+          "column": 3,
+          "kind": "same_suffix_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 41,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "small_group_hit",
+          "matches": 64,
+          "group_matches": [
+            0,
+            64,
+            0,
+            0,
+            0
+          ],
+          "query": 42,
+          "result_digest": "685e361df2aab9278de23aba96a3eb8e188c141b451eda10ca73ce7fd7423f30"
+        },
+        {
+          "column": 3,
+          "kind": "long_uri_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 43,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "byte_budget_below_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          "query": 44,
+          "result_digest": "ee238bc8bd08f42fd559b09856f60bdaf2e3625d4fd8cf1d6dfd0aa102319731"
+        },
+        {
+          "column": 3,
+          "kind": "byte_budget_below_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 45,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "column": 3,
+          "kind": "byte_budget_above_hit",
+          "matches": 1,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "query": 46,
+          "result_digest": "b181e8fc7848b79b8ea3236d70198d3551d6bb2a49131c83ddf09b3708c28540"
+        },
+        {
+          "column": 3,
+          "kind": "byte_budget_above_miss",
+          "matches": 0,
+          "group_matches": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "query": 47,
+          "result_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ],
+      "source_logical_bytes": 263186,
+      "source_allocated_bytes": 266240,
+      "four_chunk_bytes": 254430,
+      "oracle_sha256": "f65164b8db8c0536307b62f83a421c676a82fe99a1321483f7d8961206acaa30",
+      "workload_sha256": "2cb174ef844a4c676c73d38db6b86cc56abc1aec9dde8967732b9867d5b909e5",
+      "synthetic_assertions": {
+        "physical_columns": [
+          "device_id",
+          "log_id",
+          "domain",
+          "url_uri"
+        ],
+        "exact_byte_budget": 1048576,
+        "expected_bfi_structures": [
+          {
+            "column": 0,
+            "group": 0,
+            "rows": 8192,
+            "non_null_rows": 8189,
+            "distinct_values": 8062,
+            "distinct_bytes": 185378,
+            "max_key_bytes": 23,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "ndv_limit"
+          },
+          {
+            "column": 1,
+            "group": 0,
+            "rows": 8192,
+            "non_null_rows": 8189,
+            "distinct_values": 8062,
+            "distinct_bytes": 185378,
+            "max_key_bytes": 23,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "ndv_limit"
+          },
+          {
+            "column": 2,
+            "group": 0,
+            "rows": 8192,
+            "non_null_rows": 8189,
+            "distinct_values": 8062,
+            "distinct_bytes": 185378,
+            "max_key_bytes": 23,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "ndv_limit"
+          },
+          {
+            "column": 3,
+            "group": 0,
+            "rows": 8192,
+            "non_null_rows": 8189,
+            "distinct_values": 8062,
+            "distinct_bytes": 185378,
+            "max_key_bytes": 23,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "ndv_limit"
+          },
+          {
+            "column": 0,
+            "group": 1,
+            "rows": 64,
+            "non_null_rows": 64,
+            "distinct_values": 1,
+            "distinct_bytes": 300,
+            "max_key_bytes": 300,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "small_exact"
+          },
+          {
+            "column": 1,
+            "group": 1,
+            "rows": 64,
+            "non_null_rows": 64,
+            "distinct_values": 1,
+            "distinct_bytes": 300,
+            "max_key_bytes": 300,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "small_exact"
+          },
+          {
+            "column": 2,
+            "group": 1,
+            "rows": 64,
+            "non_null_rows": 64,
+            "distinct_values": 1,
+            "distinct_bytes": 300,
+            "max_key_bytes": 300,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "small_exact"
+          },
+          {
+            "column": 3,
+            "group": 1,
+            "rows": 64,
+            "non_null_rows": 64,
+            "distinct_values": 1,
+            "distinct_bytes": 300,
+            "max_key_bytes": 300,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "small_exact"
+          },
+          {
+            "column": 0,
+            "group": 2,
+            "rows": 64,
+            "non_null_rows": 0,
+            "distinct_values": 0,
+            "distinct_bytes": 0,
+            "max_key_bytes": 0,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "all_null_exact"
+          },
+          {
+            "column": 1,
+            "group": 2,
+            "rows": 64,
+            "non_null_rows": 0,
+            "distinct_values": 0,
+            "distinct_bytes": 0,
+            "max_key_bytes": 0,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "all_null_exact"
+          },
+          {
+            "column": 2,
+            "group": 2,
+            "rows": 64,
+            "non_null_rows": 0,
+            "distinct_values": 0,
+            "distinct_bytes": 0,
+            "max_key_bytes": 0,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "all_null_exact"
+          },
+          {
+            "column": 3,
+            "group": 2,
+            "rows": 64,
+            "non_null_rows": 0,
+            "distinct_values": 0,
+            "distinct_bytes": 0,
+            "max_key_bytes": 0,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "all_null_exact"
+          },
+          {
+            "column": 0,
+            "group": 3,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1039835,
+            "max_key_bytes": 254,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "below_byte_budget"
+          },
+          {
+            "column": 1,
+            "group": 3,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1039835,
+            "max_key_bytes": 254,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "below_byte_budget"
+          },
+          {
+            "column": 2,
+            "group": 3,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1039835,
+            "max_key_bytes": 254,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "below_byte_budget"
+          },
+          {
+            "column": 3,
+            "group": 3,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1039835,
+            "max_key_bytes": 254,
+            "encoding": 1,
+            "structure": "EXACT_SET",
+            "selection_reason": "below_byte_budget"
+          },
+          {
+            "column": 0,
+            "group": 4,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1048577,
+            "max_key_bytes": 257,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "above_byte_budget"
+          },
+          {
+            "column": 1,
+            "group": 4,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1048577,
+            "max_key_bytes": 257,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "above_byte_budget"
+          },
+          {
+            "column": 2,
+            "group": 4,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1048577,
+            "max_key_bytes": 257,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "above_byte_budget"
+          },
+          {
+            "column": 3,
+            "group": 4,
+            "rows": 4096,
+            "non_null_rows": 4096,
+            "distinct_values": 4096,
+            "distinct_bytes": 1048577,
+            "max_key_bytes": 257,
+            "encoding": 2,
+            "structure": "SBBF",
+            "selection_reason": "above_byte_budget"
+          }
+        ],
+        "positive_group_matches": [
+          {
+            "column": 0,
+            "query": 6,
+            "group": 1,
+            "matches": 64
+          },
+          {
+            "column": 0,
+            "query": 8,
+            "group": 3,
+            "matches": 1
+          },
+          {
+            "column": 0,
+            "query": 10,
+            "group": 4,
+            "matches": 1
+          },
+          {
+            "column": 1,
+            "query": 18,
+            "group": 1,
+            "matches": 64
+          },
+          {
+            "column": 1,
+            "query": 20,
+            "group": 3,
+            "matches": 1
+          },
+          {
+            "column": 1,
+            "query": 22,
+            "group": 4,
+            "matches": 1
+          },
+          {
+            "column": 2,
+            "query": 30,
+            "group": 1,
+            "matches": 64
+          },
+          {
+            "column": 2,
+            "query": 32,
+            "group": 3,
+            "matches": 1
+          },
+          {
+            "column": 2,
+            "query": 34,
+            "group": 4,
+            "matches": 1
+          },
+          {
+            "column": 3,
+            "query": 42,
+            "group": 1,
+            "matches": 64
+          },
+          {
+            "column": 3,
+            "query": 44,
+            "group": 3,
+            "matches": 1
+          },
+          {
+            "column": 3,
+            "query": 46,
+            "group": 4,
+            "matches": 1
+          }
+        ]
+      }
+    }
+  ],
+  "limits": [
+    "Sparse six-column footer projections; only four original chunks are indexed.",
+    "No raw Parquet, keys, row-oracle bytes or sidecars are published.",
+    "Production auto-disable and the finalizer 1% budget are excluded.",
+    "Generation trials overwrite sidecars; replay verifies final outputs.",
+    "Eviction advice and warm reopening are not production cache guarantees."
+  ]
+}
