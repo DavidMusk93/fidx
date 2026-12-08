@@ -2,6 +2,7 @@
 // Tide chooses groups; the same Parquet decoder verifies original ID equality.
 #define main fidx_replay_main
 #define FIDX_TIDE_ARROW8
+#define FIDX_ID_COLUMNS_ONLY
 #include "parquet_replay.cc"
 #undef main
 

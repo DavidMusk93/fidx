@@ -1,0 +1,5126 @@
+{
+  "schema": 1,
+  "measurement": "Arrow 20 PageReader over identical immutable bytes",
+  "sources": {
+    "01": [
+      {
+        "row_group": 0,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 120684,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 131974,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 112970,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 109972,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 119047,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 113454,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 117384,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 119971,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 113117,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 123857,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 50693,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 0,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 447669,
+        "dictionary_values": 55131,
+        "dictionary_uncompressed_bytes": 1090718,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 98304,
+            "compressed_bytes": 124526,
+            "dictionary": true
+          },
+          {
+            "first": 98304,
+            "rows": 81920,
+            "compressed_bytes": 381613,
+            "dictionary": false
+          },
+          {
+            "first": 180224,
+            "rows": 81920,
+            "compressed_bytes": 386772,
+            "dictionary": false
+          },
+          {
+            "first": 262144,
+            "rows": 37856,
+            "compressed_bytes": 152155,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 1,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 122826,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 118530,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 119798,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 109880,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 115531,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 125895,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 108867,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 111042,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 105487,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 116456,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 53178,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 1,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 432426,
+        "dictionary_values": 53224,
+        "dictionary_uncompressed_bytes": 1053796,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 102400,
+            "compressed_bytes": 121209,
+            "dictionary": true
+          },
+          {
+            "first": 102400,
+            "rows": 81920,
+            "compressed_bytes": 370548,
+            "dictionary": false
+          },
+          {
+            "first": 184320,
+            "rows": 73728,
+            "compressed_bytes": 398406,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 41952,
+            "compressed_bytes": 207951,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 2,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 114651,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 129616,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 119460,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 117719,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 127110,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 119025,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 114108,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 128428,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 118433,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 126396,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 58755,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 2,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 451951,
+        "dictionary_values": 55626,
+        "dictionary_uncompressed_bytes": 1100961,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 122880,
+            "compressed_bytes": 132103,
+            "dictionary": true
+          },
+          {
+            "first": 122880,
+            "rows": 86016,
+            "compressed_bytes": 345846,
+            "dictionary": false
+          },
+          {
+            "first": 208896,
+            "rows": 91104,
+            "compressed_bytes": 304768,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 3,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 122245,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 118268,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 121399,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 135451,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 125754,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 148343,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 137215,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 129819,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 129159,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 149957,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 59442,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 3,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 431318,
+        "dictionary_values": 53109,
+        "dictionary_uncompressed_bytes": 1051426,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 155648,
+            "compressed_bytes": 132912,
+            "dictionary": true
+          },
+          {
+            "first": 155648,
+            "rows": 94208,
+            "compressed_bytes": 351696,
+            "dictionary": false
+          },
+          {
+            "first": 249856,
+            "rows": 50144,
+            "compressed_bytes": 172187,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 4,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 137566,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 144749,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 142536,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 129950,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 139747,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 139944,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 135095,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 129613,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 145607,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 135447,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 58890,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 4,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 436843,
+        "dictionary_values": 53578,
+        "dictionary_uncompressed_bytes": 1061514,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 139264,
+            "compressed_bytes": 123915,
+            "dictionary": true
+          },
+          {
+            "first": 139264,
+            "rows": 90112,
+            "compressed_bytes": 374234,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 70624,
+            "compressed_bytes": 265652,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 5,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 126770,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 116896,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 131193,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 117437,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 112256,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 123142,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 113974,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 110488,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 126668,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 119312,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 52984,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 5,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 448804,
+        "dictionary_values": 54187,
+        "dictionary_uncompressed_bytes": 1079714,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 110592,
+            "compressed_bytes": 125297,
+            "dictionary": true
+          },
+          {
+            "first": 110592,
+            "rows": 73728,
+            "compressed_bytes": 397407,
+            "dictionary": false
+          },
+          {
+            "first": 184320,
+            "rows": 77824,
+            "compressed_bytes": 389846,
+            "dictionary": false
+          },
+          {
+            "first": 262144,
+            "rows": 37856,
+            "compressed_bytes": 170059,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 6,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 115919,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 114102,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 112701,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 117873,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 115836,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 116266,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 109222,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 114327,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 117975,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 113738,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 54797,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 6,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 448497,
+        "dictionary_values": 54071,
+        "dictionary_uncompressed_bytes": 1076980,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 110592,
+            "compressed_bytes": 126349,
+            "dictionary": true
+          },
+          {
+            "first": 110592,
+            "rows": 81920,
+            "compressed_bytes": 391575,
+            "dictionary": false
+          },
+          {
+            "first": 192512,
+            "rows": 81920,
+            "compressed_bytes": 376887,
+            "dictionary": false
+          },
+          {
+            "first": 274432,
+            "rows": 25568,
+            "compressed_bytes": 120725,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 7,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 111348,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 113075,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 116801,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 107111,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 118923,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 118010,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 116954,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 107678,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 109481,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 113034,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 52324,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 7,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 451148,
+        "dictionary_values": 55097,
+        "dictionary_uncompressed_bytes": 1092485,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 110592,
+            "compressed_bytes": 127193,
+            "dictionary": true
+          },
+          {
+            "first": 110592,
+            "rows": 94208,
+            "compressed_bytes": 356687,
+            "dictionary": false
+          },
+          {
+            "first": 204800,
+            "rows": 81920,
+            "compressed_bytes": 383697,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 48471,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 8,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 117939,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 116063,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 113553,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 118558,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 115687,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 108705,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 115304,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 117332,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 113020,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 115313,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 51896,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 8,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 446988,
+        "dictionary_values": 54671,
+        "dictionary_uncompressed_bytes": 1082716,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 102400,
+            "compressed_bytes": 124378,
+            "dictionary": true
+          },
+          {
+            "first": 102400,
+            "rows": 81920,
+            "compressed_bytes": 385549,
+            "dictionary": false
+          },
+          {
+            "first": 184320,
+            "rows": 77824,
+            "compressed_bytes": 399192,
+            "dictionary": false
+          },
+          {
+            "first": 262144,
+            "rows": 37856,
+            "compressed_bytes": 176212,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 9,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 118050,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 120937,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 112421,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 121836,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 118659,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 118641,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 116179,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 116899,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 112117,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 111789,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 60954,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 9,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 447385,
+        "dictionary_values": 54735,
+        "dictionary_uncompressed_bytes": 1083578,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 102400,
+            "compressed_bytes": 128294,
+            "dictionary": true
+          },
+          {
+            "first": 102400,
+            "rows": 73728,
+            "compressed_bytes": 388225,
+            "dictionary": false
+          },
+          {
+            "first": 176128,
+            "rows": 77824,
+            "compressed_bytes": 373686,
+            "dictionary": false
+          },
+          {
+            "first": 253952,
+            "rows": 46048,
+            "compressed_bytes": 235972,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 10,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 112417,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 114433,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 113407,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 125385,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 121757,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 123040,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 138989,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 137183,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 136836,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 136307,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 58627,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 10,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 432369,
+        "dictionary_values": 53176,
+        "dictionary_uncompressed_bytes": 1052353,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 94208,
+            "compressed_bytes": 124115,
+            "dictionary": true
+          },
+          {
+            "first": 94208,
+            "rows": 86016,
+            "compressed_bytes": 366712,
+            "dictionary": false
+          },
+          {
+            "first": 180224,
+            "rows": 98304,
+            "compressed_bytes": 325406,
+            "dictionary": false
+          },
+          {
+            "first": 278528,
+            "rows": 21472,
+            "compressed_bytes": 79826,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 11,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 145634,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 134758,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 138730,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 138835,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 135818,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 152062,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 132494,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 129707,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 153052,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 136590,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 58715,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 11,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 433255,
+        "dictionary_values": 53287,
+        "dictionary_uncompressed_bytes": 1055637,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 131072,
+            "compressed_bytes": 124345,
+            "dictionary": true
+          },
+          {
+            "first": 131072,
+            "rows": 98304,
+            "compressed_bytes": 342558,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 70624,
+            "compressed_bytes": 258446,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 12,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 170176,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 136043,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 150356,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 144859,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 138193,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 133776,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 151857,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 133703,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 128218,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 132582,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 63652,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 12,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 442184,
+        "dictionary_values": 53700,
+        "dictionary_uncompressed_bytes": 1067445,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 143360,
+            "compressed_bytes": 124439,
+            "dictionary": true
+          },
+          {
+            "first": 143360,
+            "rows": 90112,
+            "compressed_bytes": 373816,
+            "dictionary": false
+          },
+          {
+            "first": 233472,
+            "rows": 66528,
+            "compressed_bytes": 266457,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 13,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 126558,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 134101,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 121134,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 125246,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 130297,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 130930,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 111989,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 127318,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 120123,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 119738,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 58546,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 13,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 449475,
+        "dictionary_values": 54483,
+        "dictionary_uncompressed_bytes": 1083090,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 98304,
+            "compressed_bytes": 124021,
+            "dictionary": true
+          },
+          {
+            "first": 98304,
+            "rows": 81920,
+            "compressed_bytes": 378574,
+            "dictionary": false
+          },
+          {
+            "first": 180224,
+            "rows": 81920,
+            "compressed_bytes": 380983,
+            "dictionary": false
+          },
+          {
+            "first": 262144,
+            "rows": 37856,
+            "compressed_bytes": 189081,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 14,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 121708,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 114849,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 116944,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 124742,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 120863,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 130205,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 123042,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 125798,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 131209,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 124601,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 59831,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 14,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 434104,
+        "dictionary_values": 53003,
+        "dictionary_uncompressed_bytes": 1051053,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 98304,
+            "compressed_bytes": 121438,
+            "dictionary": true
+          },
+          {
+            "first": 98304,
+            "rows": 81920,
+            "compressed_bytes": 377306,
+            "dictionary": false
+          },
+          {
+            "first": 180224,
+            "rows": 81920,
+            "compressed_bytes": 372381,
+            "dictionary": false
+          },
+          {
+            "first": 262144,
+            "rows": 37856,
+            "compressed_bytes": 146029,
+            "dictionary": false
+          }
+        ]
+      }
+    ],
+    "02": [
+      {
+        "row_group": 0,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 120272,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 130557,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 121403,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 127110,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 138402,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 122718,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 127282,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 128357,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 120050,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 119529,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 56683,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 0,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 433976,
+        "dictionary_values": 52923,
+        "dictionary_uncompressed_bytes": 1048732,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 176128,
+            "compressed_bytes": 128356,
+            "dictionary": true
+          },
+          {
+            "first": 176128,
+            "rows": 106496,
+            "compressed_bytes": 320903,
+            "dictionary": false
+          },
+          {
+            "first": 282624,
+            "rows": 17376,
+            "compressed_bytes": 57601,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 1,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 123236,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 125916,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 125328,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 120398,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 115002,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 120707,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 112588,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 117698,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 111109,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 123680,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 50322,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 1,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 450399,
+        "dictionary_values": 55255,
+        "dictionary_uncompressed_bytes": 1092819,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 118784,
+            "compressed_bytes": 126708,
+            "dictionary": true
+          },
+          {
+            "first": 118784,
+            "rows": 81920,
+            "compressed_bytes": 372329,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 81920,
+            "compressed_bytes": 375601,
+            "dictionary": false
+          },
+          {
+            "first": 282624,
+            "rows": 17376,
+            "compressed_bytes": 86658,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 2,
+        "column": "log_id",
+        "rows": 5991,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 5991,
+            "compressed_bytes": 23665,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 2,
+        "column": "device_id",
+        "rows": 5991,
+        "dictionary_compressed_bytes": 31155,
+        "dictionary_values": 3836,
+        "dictionary_uncompressed_bytes": 75895,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 5991,
+            "compressed_bytes": 6241,
+            "dictionary": true
+          }
+        ]
+      },
+      {
+        "row_group": 3,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 112832,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 109832,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 121270,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 106820,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 117200,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 111257,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 118348,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 105649,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 121461,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 107828,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 65889,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 3,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 447177,
+        "dictionary_values": 54699,
+        "dictionary_uncompressed_bytes": 1084227,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 98304,
+            "compressed_bytes": 125551,
+            "dictionary": true
+          },
+          {
+            "first": 98304,
+            "rows": 81920,
+            "compressed_bytes": 383481,
+            "dictionary": false
+          },
+          {
+            "first": 180224,
+            "rows": 81920,
+            "compressed_bytes": 378502,
+            "dictionary": false
+          },
+          {
+            "first": 262144,
+            "rows": 37856,
+            "compressed_bytes": 154536,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 4,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 115721,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 120701,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 113024,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 110541,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 110076,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 109967,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 111535,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 102805,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 108526,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 105381,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 48856,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 4,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 450865,
+        "dictionary_values": 55137,
+        "dictionary_uncompressed_bytes": 1092805,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 110592,
+            "compressed_bytes": 134769,
+            "dictionary": true
+          },
+          {
+            "first": 110592,
+            "rows": 94208,
+            "compressed_bytes": 348222,
+            "dictionary": false
+          },
+          {
+            "first": 204800,
+            "rows": 86016,
+            "compressed_bytes": 351872,
+            "dictionary": false
+          },
+          {
+            "first": 290816,
+            "rows": 9184,
+            "compressed_bytes": 49318,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 5,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 117026,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 110952,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 116447,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 108571,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 114209,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 125934,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 117242,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 124472,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 113416,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 130160,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 53329,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 5,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 444006,
+        "dictionary_values": 54211,
+        "dictionary_uncompressed_bytes": 1075285,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 131072,
+            "compressed_bytes": 126978,
+            "dictionary": true
+          },
+          {
+            "first": 131072,
+            "rows": 81920,
+            "compressed_bytes": 383107,
+            "dictionary": false
+          },
+          {
+            "first": 212992,
+            "rows": 87008,
+            "compressed_bytes": 354601,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 6,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 132601,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 116686,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 121131,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 121140,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 113014,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 123667,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 109649,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 118941,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 121588,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 122336,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 50285,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 6,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 446325,
+        "dictionary_values": 54371,
+        "dictionary_uncompressed_bytes": 1079886,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 131072,
+            "compressed_bytes": 130991,
+            "dictionary": true
+          },
+          {
+            "first": 131072,
+            "rows": 94208,
+            "compressed_bytes": 350581,
+            "dictionary": false
+          },
+          {
+            "first": 225280,
+            "rows": 74720,
+            "compressed_bytes": 256827,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 7,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 115907,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 114173,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 114962,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 111843,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 125199,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 113468,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 119959,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 116675,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 131154,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 115595,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 59555,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 7,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 456714,
+        "dictionary_values": 55652,
+        "dictionary_uncompressed_bytes": 1104158,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 143360,
+            "compressed_bytes": 136663,
+            "dictionary": true
+          },
+          {
+            "first": 143360,
+            "rows": 94208,
+            "compressed_bytes": 346271,
+            "dictionary": false
+          },
+          {
+            "first": 237568,
+            "rows": 62432,
+            "compressed_bytes": 228552,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 8,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 124608,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 118217,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 134905,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 123219,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 120473,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 130809,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 125557,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 120285,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 116839,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 129956,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 58726,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 8,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 434149,
+        "dictionary_values": 53369,
+        "dictionary_uncompressed_bytes": 1055160,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 118784,
+            "compressed_bytes": 126712,
+            "dictionary": true
+          },
+          {
+            "first": 118784,
+            "rows": 86016,
+            "compressed_bytes": 367015,
+            "dictionary": false
+          },
+          {
+            "first": 204800,
+            "rows": 77824,
+            "compressed_bytes": 379877,
+            "dictionary": false
+          },
+          {
+            "first": 282624,
+            "rows": 17376,
+            "compressed_bytes": 85099,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 9,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 112546,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 127261,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 108748,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 105666,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 119925,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 113419,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 120101,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 109460,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 123258,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 109949,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 59702,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 9,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 452989,
+        "dictionary_values": 55273,
+        "dictionary_uncompressed_bytes": 1095851,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 94208,
+            "compressed_bytes": 128160,
+            "dictionary": true
+          },
+          {
+            "first": 94208,
+            "rows": 73728,
+            "compressed_bytes": 414766,
+            "dictionary": false
+          },
+          {
+            "first": 167936,
+            "rows": 81920,
+            "compressed_bytes": 387733,
+            "dictionary": false
+          },
+          {
+            "first": 249856,
+            "rows": 50144,
+            "compressed_bytes": 261911,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 10,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 110368,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 107008,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 121739,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 112824,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 114711,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 111584,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 108318,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 107842,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 109442,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 108449,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 50491,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 10,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 77824,
+            "compressed_bytes": 393787,
+            "dictionary": false
+          },
+          {
+            "first": 77824,
+            "rows": 73728,
+            "compressed_bytes": 394150,
+            "dictionary": false
+          },
+          {
+            "first": 151552,
+            "rows": 69632,
+            "compressed_bytes": 413353,
+            "dictionary": false
+          },
+          {
+            "first": 221184,
+            "rows": 69632,
+            "compressed_bytes": 414634,
+            "dictionary": false
+          },
+          {
+            "first": 290816,
+            "rows": 9184,
+            "compressed_bytes": 49142,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 11,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 105182,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 107765,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 107580,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 105160,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 107313,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 107953,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 105206,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 108466,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 105663,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 103759,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 50713,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 11,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 433086,
+        "dictionary_values": 53328,
+        "dictionary_uncompressed_bytes": 1054410,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 94208,
+            "compressed_bytes": 124277,
+            "dictionary": true
+          },
+          {
+            "first": 94208,
+            "rows": 81920,
+            "compressed_bytes": 373119,
+            "dictionary": false
+          },
+          {
+            "first": 176128,
+            "rows": 94208,
+            "compressed_bytes": 339955,
+            "dictionary": false
+          },
+          {
+            "first": 270336,
+            "rows": 29664,
+            "compressed_bytes": 114098,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 12,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 107232,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 114904,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 116643,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 117549,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 121852,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 111258,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 115591,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 113906,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 122508,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 122321,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 51095,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 12,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 440408,
+        "dictionary_values": 54256,
+        "dictionary_uncompressed_bytes": 1073856,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 159744,
+            "compressed_bytes": 136960,
+            "dictionary": true
+          },
+          {
+            "first": 159744,
+            "rows": 98304,
+            "compressed_bytes": 331169,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 41952,
+            "compressed_bytes": 179251,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 13,
+        "column": "log_id",
+        "rows": 201069,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 113854,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 105124,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 113867,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 115115,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 109197,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 109192,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 106294,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 365,
+            "compressed_bytes": 2660,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 13,
+        "column": "device_id",
+        "rows": 201069,
+        "dictionary_compressed_bytes": 451888,
+        "dictionary_values": 54831,
+        "dictionary_uncompressed_bytes": 1090765,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 102400,
+            "compressed_bytes": 131309,
+            "dictionary": true
+          },
+          {
+            "first": 102400,
+            "rows": 81920,
+            "compressed_bytes": 394813,
+            "dictionary": false
+          },
+          {
+            "first": 184320,
+            "rows": 16749,
+            "compressed_bytes": 92567,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 14,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 109935,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 112274,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 117441,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 115995,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 118808,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 116748,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 117859,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 111429,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 119563,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 120982,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 59333,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 14,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 431647,
+        "dictionary_values": 53031,
+        "dictionary_uncompressed_bytes": 1049733,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 106496,
+            "compressed_bytes": 129369,
+            "dictionary": true
+          },
+          {
+            "first": 106496,
+            "rows": 86016,
+            "compressed_bytes": 355746,
+            "dictionary": false
+          },
+          {
+            "first": 192512,
+            "rows": 86016,
+            "compressed_bytes": 349291,
+            "dictionary": false
+          },
+          {
+            "first": 278528,
+            "rows": 21472,
+            "compressed_bytes": 105976,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 15,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 124649,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 134760,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 122911,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 136514,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 122403,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 130846,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 123258,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 133949,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 123643,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 129136,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 57187,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 15,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 442068,
+        "dictionary_values": 54453,
+        "dictionary_uncompressed_bytes": 1077463,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 126976,
+            "compressed_bytes": 132046,
+            "dictionary": true
+          },
+          {
+            "first": 126976,
+            "rows": 81920,
+            "compressed_bytes": 385603,
+            "dictionary": false
+          },
+          {
+            "first": 208896,
+            "rows": 86016,
+            "compressed_bytes": 380039,
+            "dictionary": false
+          },
+          {
+            "first": 294912,
+            "rows": 5088,
+            "compressed_bytes": 20422,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 16,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 114346,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 116449,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 107524,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 113812,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 110658,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 109997,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 105622,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 116187,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 112198,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 133701,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 48353,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 16,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 439160,
+        "dictionary_values": 53764,
+        "dictionary_uncompressed_bytes": 1064562,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 122880,
+            "compressed_bytes": 125648,
+            "dictionary": true
+          },
+          {
+            "first": 122880,
+            "rows": 98304,
+            "compressed_bytes": 321297,
+            "dictionary": false
+          },
+          {
+            "first": 221184,
+            "rows": 78816,
+            "compressed_bytes": 257892,
+            "dictionary": false
+          }
+        ]
+      }
+    ],
+    "03": [
+      {
+        "row_group": 0,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 143532,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 131684,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 113483,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 121407,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 126574,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 122165,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 113929,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 123767,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 126898,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 114865,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 59620,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 0,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 439562,
+        "dictionary_values": 53888,
+        "dictionary_uncompressed_bytes": 1065814,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 102400,
+            "compressed_bytes": 124353,
+            "dictionary": true
+          },
+          {
+            "first": 102400,
+            "rows": 81920,
+            "compressed_bytes": 385525,
+            "dictionary": false
+          },
+          {
+            "first": 184320,
+            "rows": 86016,
+            "compressed_bytes": 355592,
+            "dictionary": false
+          },
+          {
+            "first": 270336,
+            "rows": 29664,
+            "compressed_bytes": 121810,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 1,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 111718,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 108840,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 110946,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 109163,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 107671,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 108913,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 115677,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 124934,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 108291,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 112410,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 54094,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 1,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 77824,
+            "compressed_bytes": 376457,
+            "dictionary": false
+          },
+          {
+            "first": 77824,
+            "rows": 77824,
+            "compressed_bytes": 372133,
+            "dictionary": false
+          },
+          {
+            "first": 155648,
+            "rows": 90112,
+            "compressed_bytes": 366940,
+            "dictionary": false
+          },
+          {
+            "first": 245760,
+            "rows": 54240,
+            "compressed_bytes": 217216,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 2,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 124883,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 107368,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 140113,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 113107,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 132350,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 115294,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 133005,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 125663,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 135923,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 139394,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 58417,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 2,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 444965,
+        "dictionary_values": 54393,
+        "dictionary_uncompressed_bytes": 1077226,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 139264,
+            "compressed_bytes": 135171,
+            "dictionary": true
+          },
+          {
+            "first": 139264,
+            "rows": 94208,
+            "compressed_bytes": 329860,
+            "dictionary": false
+          },
+          {
+            "first": 233472,
+            "rows": 66528,
+            "compressed_bytes": 276195,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 3,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 136549,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 122704,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 142200,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 126143,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 136739,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 122439,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 115864,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 108806,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 113657,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 114229,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 47999,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 3,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 449712,
+        "dictionary_values": 54438,
+        "dictionary_uncompressed_bytes": 1082309,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 131072,
+            "compressed_bytes": 133170,
+            "dictionary": true
+          },
+          {
+            "first": 131072,
+            "rows": 90112,
+            "compressed_bytes": 351014,
+            "dictionary": false
+          },
+          {
+            "first": 221184,
+            "rows": 78816,
+            "compressed_bytes": 325743,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 4,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 124435,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 104168,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 121052,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 107209,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 114065,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 109411,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 104901,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 108514,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 114719,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 110378,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 54672,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 4,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 439148,
+        "dictionary_values": 53507,
+        "dictionary_uncompressed_bytes": 1062403,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 114688,
+            "compressed_bytes": 128026,
+            "dictionary": true
+          },
+          {
+            "first": 114688,
+            "rows": 81920,
+            "compressed_bytes": 371552,
+            "dictionary": false
+          },
+          {
+            "first": 196608,
+            "rows": 86016,
+            "compressed_bytes": 375513,
+            "dictionary": false
+          },
+          {
+            "first": 282624,
+            "rows": 17376,
+            "compressed_bytes": 69689,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 5,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 123984,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 121654,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 123064,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 116305,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 125263,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 112764,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 125702,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 127094,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 128233,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 118901,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 50859,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 5,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 432578,
+        "dictionary_values": 53189,
+        "dictionary_uncompressed_bytes": 1051797,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 135168,
+            "compressed_bytes": 128191,
+            "dictionary": true
+          },
+          {
+            "first": 135168,
+            "rows": 98304,
+            "compressed_bytes": 338770,
+            "dictionary": false
+          },
+          {
+            "first": 233472,
+            "rows": 66528,
+            "compressed_bytes": 284307,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 6,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 130589,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 122542,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 127017,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 120911,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 119466,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 124099,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 122396,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 119573,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 124543,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 121500,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 61667,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 6,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 450308,
+        "dictionary_values": 55149,
+        "dictionary_uncompressed_bytes": 1092509,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 131072,
+            "compressed_bytes": 135097,
+            "dictionary": true
+          },
+          {
+            "first": 131072,
+            "rows": 73728,
+            "compressed_bytes": 387177,
+            "dictionary": false
+          },
+          {
+            "first": 204800,
+            "rows": 77824,
+            "compressed_bytes": 383078,
+            "dictionary": false
+          },
+          {
+            "first": 282624,
+            "rows": 17376,
+            "compressed_bytes": 85444,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 7,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 116145,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 114769,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 111019,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 116055,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 117477,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 112231,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 115856,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 117926,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 111871,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 117010,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 51025,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 7,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 435292,
+        "dictionary_values": 53325,
+        "dictionary_uncompressed_bytes": 1056094,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 106496,
+            "compressed_bytes": 127757,
+            "dictionary": true
+          },
+          {
+            "first": 106496,
+            "rows": 90112,
+            "compressed_bytes": 343553,
+            "dictionary": false
+          },
+          {
+            "first": 196608,
+            "rows": 94208,
+            "compressed_bytes": 339467,
+            "dictionary": false
+          },
+          {
+            "first": 290816,
+            "rows": 9184,
+            "compressed_bytes": 23238,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 8,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 112503,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 117248,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 109989,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 110527,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 110073,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 114654,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 119760,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 112137,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 113998,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 109871,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 64759,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 8,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 448552,
+        "dictionary_values": 54519,
+        "dictionary_uncompressed_bytes": 1081309,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 147456,
+            "compressed_bytes": 134752,
+            "dictionary": true
+          },
+          {
+            "first": 147456,
+            "rows": 94208,
+            "compressed_bytes": 337948,
+            "dictionary": false
+          },
+          {
+            "first": 241664,
+            "rows": 58336,
+            "compressed_bytes": 252500,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 9,
+        "column": "log_id",
+        "rows": 44729,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 115680,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 16057,
+            "compressed_bytes": 69019,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 9,
+        "column": "device_id",
+        "rows": 44729,
+        "dictionary_compressed_bytes": 167989,
+        "dictionary_values": 20425,
+        "dictionary_uncompressed_bytes": 405564,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 44729,
+            "compressed_bytes": 47501,
+            "dictionary": true
+          }
+        ]
+      },
+      {
+        "row_group": 10,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 111211,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 124080,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 115779,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 113567,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 114042,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 107482,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 112501,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 117373,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 118554,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 107632,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 57818,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 10,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 440424,
+        "dictionary_values": 54047,
+        "dictionary_uncompressed_bytes": 1070370,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 98304,
+            "compressed_bytes": 126602,
+            "dictionary": true
+          },
+          {
+            "first": 98304,
+            "rows": 86016,
+            "compressed_bytes": 382060,
+            "dictionary": false
+          },
+          {
+            "first": 184320,
+            "rows": 77824,
+            "compressed_bytes": 393632,
+            "dictionary": false
+          },
+          {
+            "first": 262144,
+            "rows": 37856,
+            "compressed_bytes": 179279,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 11,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 107029,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 112887,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 111376,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 114262,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 125364,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 100711,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 115499,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 122242,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 108890,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 111155,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 52261,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 11,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 438252,
+        "dictionary_values": 53944,
+        "dictionary_uncompressed_bytes": 1065883,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 86016,
+            "compressed_bytes": 127321,
+            "dictionary": true
+          },
+          {
+            "first": 86016,
+            "rows": 81920,
+            "compressed_bytes": 375413,
+            "dictionary": false
+          },
+          {
+            "first": 167936,
+            "rows": 90112,
+            "compressed_bytes": 345169,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 41952,
+            "compressed_bytes": 148522,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 12,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 111799,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 120778,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 118253,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 122487,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 119009,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 120161,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 119881,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 113074,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 119746,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 128159,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 59600,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 12,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 442436,
+        "dictionary_values": 54030,
+        "dictionary_uncompressed_bytes": 1070303,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 122880,
+            "compressed_bytes": 128176,
+            "dictionary": true
+          },
+          {
+            "first": 122880,
+            "rows": 77824,
+            "compressed_bytes": 396536,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 81920,
+            "compressed_bytes": 386484,
+            "dictionary": false
+          },
+          {
+            "first": 282624,
+            "rows": 17376,
+            "compressed_bytes": 74442,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 13,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 121154,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 111005,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 115576,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 111084,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 115154,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 125908,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 113409,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 116368,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 112709,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 110111,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 49211,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 13,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 435814,
+        "dictionary_values": 53195,
+        "dictionary_uncompressed_bytes": 1055957,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 135168,
+            "compressed_bytes": 128332,
+            "dictionary": true
+          },
+          {
+            "first": 135168,
+            "rows": 98304,
+            "compressed_bytes": 339513,
+            "dictionary": false
+          },
+          {
+            "first": 233472,
+            "rows": 66528,
+            "compressed_bytes": 217038,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 14,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 114654,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 126336,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 113523,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 116465,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 133705,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 119296,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 134919,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 129032,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 126412,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 128002,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 54331,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 14,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 450208,
+        "dictionary_values": 54979,
+        "dictionary_uncompressed_bytes": 1089694,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 135168,
+            "compressed_bytes": 135815,
+            "dictionary": true
+          },
+          {
+            "first": 135168,
+            "rows": 86016,
+            "compressed_bytes": 354001,
+            "dictionary": false
+          },
+          {
+            "first": 221184,
+            "rows": 78816,
+            "compressed_bytes": 310993,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 15,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 146067,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 109805,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 126786,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 112336,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 134954,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 113115,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 116514,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 111737,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 116905,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 110504,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 56032,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 15,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 433685,
+        "dictionary_values": 53120,
+        "dictionary_uncompressed_bytes": 1050902,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 106496,
+            "compressed_bytes": 128402,
+            "dictionary": true
+          },
+          {
+            "first": 106496,
+            "rows": 77824,
+            "compressed_bytes": 396049,
+            "dictionary": false
+          },
+          {
+            "first": 184320,
+            "rows": 69632,
+            "compressed_bytes": 402732,
+            "dictionary": false
+          },
+          {
+            "first": 253952,
+            "rows": 46048,
+            "compressed_bytes": 237595,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 16,
+        "column": "log_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 0,
+        "dictionary_values": 0,
+        "dictionary_uncompressed_bytes": 0,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 28672,
+            "compressed_bytes": 121027,
+            "dictionary": false
+          },
+          {
+            "first": 28672,
+            "rows": 28672,
+            "compressed_bytes": 113383,
+            "dictionary": false
+          },
+          {
+            "first": 57344,
+            "rows": 28672,
+            "compressed_bytes": 120109,
+            "dictionary": false
+          },
+          {
+            "first": 86016,
+            "rows": 28672,
+            "compressed_bytes": 112279,
+            "dictionary": false
+          },
+          {
+            "first": 114688,
+            "rows": 28672,
+            "compressed_bytes": 109674,
+            "dictionary": false
+          },
+          {
+            "first": 143360,
+            "rows": 28672,
+            "compressed_bytes": 109818,
+            "dictionary": false
+          },
+          {
+            "first": 172032,
+            "rows": 28672,
+            "compressed_bytes": 111592,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 28672,
+            "compressed_bytes": 117556,
+            "dictionary": false
+          },
+          {
+            "first": 229376,
+            "rows": 28672,
+            "compressed_bytes": 117069,
+            "dictionary": false
+          },
+          {
+            "first": 258048,
+            "rows": 28672,
+            "compressed_bytes": 114268,
+            "dictionary": false
+          },
+          {
+            "first": 286720,
+            "rows": 13280,
+            "compressed_bytes": 47617,
+            "dictionary": false
+          }
+        ]
+      },
+      {
+        "row_group": 16,
+        "column": "device_id",
+        "rows": 300000,
+        "dictionary_compressed_bytes": 438151,
+        "dictionary_values": 53334,
+        "dictionary_uncompressed_bytes": 1059388,
+        "pages": [
+          {
+            "first": 0,
+            "rows": 106496,
+            "compressed_bytes": 128872,
+            "dictionary": true
+          },
+          {
+            "first": 106496,
+            "rows": 94208,
+            "compressed_bytes": 333664,
+            "dictionary": false
+          },
+          {
+            "first": 200704,
+            "rows": 99296,
+            "compressed_bytes": 321567,
+            "dictionary": false
+          }
+        ]
+      }
+    ]
+  }
+}

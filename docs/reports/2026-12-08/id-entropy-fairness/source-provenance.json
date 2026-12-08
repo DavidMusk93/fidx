@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "base_revision": "b9addc780a6c4c09829fdc4d95647e45c61b230a",
+  "scoped_patch_sha256": "6c2541089173c6c934ec1a8ab4b457fe95a927641362b6c1badfca873a197053",
+  "files": {
+    "bench/parquet_replay.cc": "5c5d740cf125a2e07b938f0b33a7fd835c909c8151393aef72ebe4c8cb599e85",
+    "bench/bfi_replay.cc": "14601e235cddefcd9dbd93bbb1d589e6c00ceb949222ab0e521763dd1245dff4",
+    "bench/workload.h": "489e3b4d795b382130c2cd7b4c7d4e0bd545c4607ddfcc19295fe5140c5ca755",
+    "include/fidx.h": "39df8c66690ce09560be2e001db5a1454752d46dfaef36dd853711c154cb5ac7"
+  },
+  "core_library_unchanged": true,
+  "provider_provenance": {
+    "tide_source": {
+      "dirty": false,
+      "locked_revision": "40547f42b157158fbe78597a7c032623e292e0e5",
+      "path": "/opt/cmake-foundation/state/git/checkouts/4280a75b1ce8a862609f9eb12d6c776f66ff70ed22086ed78a30902577edd1eb/40547f42b157158fbe78597a7c032623e292e0e5",
+      "revision": "40547f42b157158fbe78597a7c032623e292e0e5",
+      "state_sha256": "05334e5b89c1548e9c80d80a9dc8980a928666a257e044ee51bd7b7d7cbea3c0",
+      "status": "",
+      "url": "git@code.byted.org:tide/fringedb.git"
+    },
+    "tide_archive_sha256": "53cccee1d49f3227c97a89f58eda16a410016813d1333e15d6cd10b45cd9fce5",
+    "tide_build_receipt_sha256": "f0c5ca0e9db3579bd864cdd240bd910b84b454f871cdfcb6afa8a513e4dccac0",
+    "cf_native_sha256": "bdb89ada1033e469c93721c57533530507cabb42223766b2755b6d1139ca2b37",
+    "cf_image": "hub.byted.org/sunmingqiang/cmake-foundation-dev@sha256:744bdf4d028eb26283c4906422031e121048d5df53b842944ada3cba3bb28db6",
+    "arrow_provider": "/opt/cmake-foundation/state/hot/components/0de68dc517a8f8b9f9c677272582e0c3543e95ee5da7e0a581c28d6f4df3ba47/prefix",
+    "arrow_header_contract": "exported immutable CF SDK headers, not an independent raw Git checkout",
+    "provider_dsos": {
+      "libarrow.so.800": "3ff7984242cdac4ca0a439721d4324940f5f3df0b4c4adac67ce97361c92381a",
+      "libcrypto.so.1.1": "041659188019a9c023c9046b0c1c30e9672de9c27d4d76da03b192954d55cecb",
+      "libparquet.so.800": "f72b1695677294edb2924ad6f0e9e25e5ab3c2c77e98cffa677165e5bf53202e"
+    }
+  },
+  "measurement_scripts": {
+    "campaign.py": "25bb20873d0cfa3c879542b9a5e466e0bbcbecfff3264dfd405e100032c831ed",
+    "verify.py": "c99604539e22c0f3d2ce44d5db13ab08db22b3dcd14ab866e7fe459cb9a662ab",
+    "entropy.py": "f7952f4fb4a5e941a65017338becb0a7399295bb7dfe541f75287cf437ef4c77",
+    "pages.cc": "6aff3b23796aa82d94919cedd6740ef9bff6017fe19034b9bcd6dcc0db54cb1c"
+  },
+  "page_extractor_executable_sha256": "bb6c2d6704727d89d54ead46d9cdb903d1256647f37dcf2aeed4ba0944c47459",
+  "entropy_run_script_sha256": "1f4be39329cee3c47f6fa9bd92ee1f217d05fe3d009944387976ae4fc6b06f18",
+  "script_revision_note": "After entropy measurement, added only FIDX_DATASET relocation; original run hash retained.",
+  "transitive_contract": "BFI translation unit includes common replay; these source/header hashes supplement CF's explicit source list."
+}

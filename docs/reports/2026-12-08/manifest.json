@@ -123,9 +123,9 @@
       "file": "tide-bfi/reproduce.md",
       "flowkit_original": "outputs/fidx-tide-bfi-comparison-20261208/reproduce.md",
       "original_sha256": "588ea4f2f95c01a24e8f6aa7ce42e201ed933b20891049b0584fb1f371453223",
-      "published_sha256": "588ea4f2f95c01a24e8f6aa7ce42e201ed933b20891049b0584fb1f371453223",
-      "byte_identical": true,
-      "change": null
+      "published_sha256": "418c748b6e57469b2ad0d5ebfb68c1d42dabb6ca767172c47526c5ebc125c341",
+      "byte_identical": false,
+      "change": "Frozen-source warning and link to corrected two-column reproduction; original measurements unchanged"
     },
     {
       "file": "tide-bfi/results.json",
@@ -151,6 +151,31 @@
     "real_records": 600,
     "synthetic_records": 208,
     "runtime": "cf-framework in-place; matching Arrow/Parquet 8 fork",
-    "original_outputs": "outputs/fidx-tide-bfi-comparison-20261208"
+    "original_outputs": "outputs/fidx-tide-bfi-comparison-20261208",
+    "indexed_columns": {
+      "fidx": 6,
+      "bfi": 2
+    },
+    "storage_build_fairness": "historical different-work observation; use id-entropy-fairness"
+  },
+  "two_column_entropy_comparison": {
+    "status": "measured",
+    "report": "id-entropy-fairness/report.md",
+    "provenance": "id-entropy-fairness/source-provenance.json",
+    "base_revision": "b9addc780a6c4c09829fdc4d95647e45c61b230a",
+    "scoped_patch_sha256": "6c2541089173c6c934ec1a8ab4b457fe95a927641362b6c1badfca873a197053",
+    "indexed_columns": {
+      "fidx": 2,
+      "bfi": 2
+    },
+    "logical_pmap_positions": 6,
+    "populated_pmap_positions": 2,
+    "same_original_id_payloads": true,
+    "real_records": 600,
+    "synthetic_records": 208,
+    "entropy_chunks": 98,
+    "rows_per_id_column": 14051789,
+    "runtime": "cf-framework in-place; same pinned Arrow/Parquet 8 Tide fork and core FIDX library",
+    "nmem": "nowledgemem://memory/47349bf6-9f13-4e00-a188-a01ea3d7eefb"
   }
 }

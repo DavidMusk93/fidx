@@ -11,6 +11,7 @@ harness is needed. The same bundle is retained in Flowkit at
 | [ID tail-eight](id-tail8/report.md) | `a18ba4a38746e454f316d98c96a6ebc74d3dca00` | 14,051,789 rows; 113 independent ID equality queries | 300 |
 | [Full-ID versus tail-eight](id-hash-comparison/report.md) | Same ID revision and corpus | Same queries; only the two ID pipeline literals differ | 450, plus 192 synthetic |
 | [FIDX versus actual Tide BFI3](tide-bfi/report.md) | FIDX benchmark adapter on this branch; Tide `40547f42b157158fbe78597a7c032623e292e0e5` | Same ID corpus and queries; fresh CF Arrow/Parquet 8 scan/full/tail/BFI arms | 600, plus 208 synthetic |
+| [Two-column fairness and ID entropy](id-entropy-fairness/report.md) | ID-only benchmark adapter; same pinned Tide library | Both indexes build two columns; exact 98-chunk entropy/page census; fresh paired CF replay | 600, plus 208 synthetic |
 
 For the current task, use only independent `log_id = value` and
 `device_id = value` point queries. The older four-column baseline has different
@@ -28,13 +29,16 @@ this corpus; the committed default at the measured revision still uses
 Read [test details](test-details.md) for exact checks, coverage and sampling
 limits, [reproduction](reproduce.md) to run from FIDX alone, and
 [next iterations](next-iterations.md) for the continuation contract and actual
-Tide BFI comparison. **The CF Tide BFI3 comparison is complete.** Full-ID FIDX
-is 15.62x faster warm for sampled one-hit log representatives and 4.15x faster
-for sampled one-hit device representatives. BFI uses 70.255 MB for both ID
-columns versus FIDX's 215.790 MB of ID-column bytes. BFI is faster for sampled
-device suffix-sharing misses; read the case table and timing limits before
-generalizing. [CF reproduction](tide-bfi/reproduce.md) requires the private
-Tide SDK and corpus, but no Flowkit harness.
+Tide BFI comparison. **Use the corrected two-column comparison:** full-ID FIDX
+is 15.37x faster warm for sampled one-hit log representatives and 4.18x faster
+for device representatives. Complete files use 215.817 MB for FIDX versus
+70.255 MB for BFI. The historical six-column FIDX build is not an equal-work
+storage/build baseline. BFI wins sampled device suffix-sharing misses.
+Device entropy is lower (9.55 versus 18.11 bits within row groups); larger
+pages and dictionary dependencies explain the measured device-hit work.
+Read [fairness and entropy](id-entropy-fairness/report.md) and its
+[reproduction guide](id-entropy-fairness/reproduce.md) before generalizing.
+The private Tide SDK and corpus are required, but no Flowkit harness is needed.
 The repository's generic Parquet split-block Bloom benchmark is a different
 implementation.
 
@@ -48,5 +52,7 @@ Fresh local datasets can use the same preparation and replay path.
 [manifest.json](manifest.json) identifies the original artifacts and measured
 revisions. Results and evidence archives are copied byte for byte. The
 full-versus-tail report's ASCII diagram was reformatted without changing its
-measurements. Verify the bundle with `sha256sum -c SHA256SUMS` from this
+measurements. The historical BFI reproduction guide also carries a frozen-source
+warning; its original import hash remains in the manifest. Verify the bundle
+with `sha256sum -c SHA256SUMS` from this
 directory. FIDX and Flowkit copies use the same checksums.

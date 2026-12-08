@@ -15,6 +15,12 @@ verified_by:
 
 # Reproduce the CF Tide BFI3 comparison
 
+The historical comparison built six FIDX members. Later benchmark code builds
+only the two ID members in the BFI adapter. For exact historical reproduction,
+use the frozen replay sources in this directory's archive rather than the
+current checkout's replay sources. For the corrected two-column experiment,
+follow [its reproduction guide](../id-entropy-fairness/reproduce.md).
+
 The replay and archived campaign require no Flowkit module. The CF in-place
 lane builds two executables per variant: `bfi_replay` and a small
 `cf_campaign` wrapper that starts `/work/campaign.py`. The full executable

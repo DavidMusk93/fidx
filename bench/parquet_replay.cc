@@ -779,13 +779,18 @@ using Writer =
     std::unique_ptr<fidx_col_writer, decltype(&fidx_col_writer_close)>;
 
 size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
-                    const Bytes &source, const char *path, Metrics &io) {
+                    const ColumnSet &selected, const Bytes &source,
+                    const char *path, Metrics &io) {
   std::vector<Writer> writers;
-  fidx_col_writer *columns[BW_COLS];
+  std::array<fidx_col_writer *, BW_COLS> columns{};
+  std::vector<fidx_col_writer *> published;
   for (unsigned col = 0; col < work.columns; ++col) {
+    if (!selected[col])
+      continue;
     check(fidx_col_writer_open(&columns[col], bw_names[col], bw_pipes[col],
                                1729, work.groups, work.rows));
     writers.emplace_back(columns[col], fidx_col_writer_close);
+    published.push_back(columns[col]);
   }
   std::vector<uint8_t> map(directoryEnd(work.groups, work.columns));
   std::memcpy(map.data(), "PMAP", 4);
@@ -794,6 +799,8 @@ size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
   toLe(map.data() + 12, work.columns, 4);
   for (uint32_t g = 0; g < work.groups; ++g) {
     for (unsigned col = 0; col < work.columns; ++col) {
+      if (!selected[col])
+        continue;
       auto &chunk = chunks[g][col];
       auto *writer = columns[col];
       bool skip = chunk.rows < FIDX_MIN_ROWS;
@@ -815,8 +822,8 @@ size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
       chunk.data.clear();
     }
   }
-  check(fidx_publish(path, source.data(), columns, work.columns, map.data(),
-                     map.size()));
+  check(fidx_publish(path, source.data(), published.data(), published.size(),
+                     map.data(), map.size()));
   return map.size();
 }
 
@@ -1014,14 +1021,25 @@ int main(int argc, char **argv) try {
     auto footer = readFooter(*file, size);
     auto source = footer.identity(size);
     ColumnSet all{};
+#ifdef FIDX_ID_COLUMNS_ONLY
+    // Keep logical schema ordinals in PMAP; publish only the two ID members.
+    all[4] = all[5] = true;
+#else
     std::fill_n(all.begin(), work.columns, true);
+#endif
     auto metadata = footer.metadata();
     auto chunks = chunksFor(*metadata, footer.start, work, all);
     Metrics io;
     size_t map_bytes =
-        buildSidecar(*file, chunks, work, source, sidecar_path, io);
+        buildSidecar(*file, chunks, work, all, source, sidecar_path, io);
     double elapsed = seconds(start);
     check(fidx_verify_file(sidecar_path));
+    fidx_file *raw = nullptr;
+    check(fidx_open(&raw, sidecar_path, source.data(), FIDX_OPEN_FAST));
+    Block block(raw, fidx_close);
+    const auto kColumns = std::count(all.begin(), all.end(), true);
+    require(fidx_column_count(block.get()) == kColumns,
+            "published column count differs from selected columns");
     require(!stat(sidecar_path, &sidecar_stat),
             "cannot stat published sidecar");
     std::cout << "{\"phase\":\"build\",\"elapsed_s\":" << elapsed
@@ -1029,8 +1047,7 @@ int main(int argc, char **argv) try {
               << ",\"footer_bytes\":" << footer.bytes
               << ",\"parquet_bytes\":" << io.bytes
               << ",\"ranges\":" << io.ranges << ",\"groups\":" << work.groups
-              << ",\"columns\":" << work.columns
-              << ",\"map_bytes\":" << map_bytes
+              << ",\"columns\":" << kColumns << ",\"map_bytes\":" << map_bytes
               << ",\"data_pages\":" << io.data_pages
               << ",\"sidecar_file_bytes\":" << sidecar_stat.st_size << "}\n";
     return 0;
