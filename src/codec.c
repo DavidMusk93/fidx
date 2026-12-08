@@ -1,8 +1,7 @@
 #include "internal.h"
 
-#include <emmintrin.h>
 #include <fcntl.h>
-#include <immintrin.h>
+#include <math.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -33,232 +32,110 @@ bool fx_buf_append(fx_buf *b, const void *src, size_t n)
     return true;
 }
 
-uint32_t fx_bucket_count_for(uint32_t distinct)
+static uint32_t choose_seg_len(uint32_t n)
 {
-    uint32_t n = FX_MIN_BUCKETS;
-    /* 90% max load factor with 16-way buckets: avg probe length ~1.03 buckets. */
-    while ((uint64_t)n * FX_BUCKET_SLOTS * 90u < (uint64_t)distinct * 100u) n *= 2u;
-    return n;
+    if (n <= 32u) return 4u;
+    double l = floor(log((double)n) / log(3.33) + 2.25);
+    unsigned p = l < 2.0 ? 2u : (l > 18.0 ? 18u : (unsigned)l);
+    return 1u << p;
 }
 
-__attribute__((target("avx2")))
-static unsigned match_mask_avx2(const uint8_t *tag_block32, uint16_t fp)
+static double size_factor(uint32_t n)
 {
-    __m256i key = _mm256_set1_epi16((short)fp);
-    __m256i vec = _mm256_loadu_si256((const __m256i_u *)(const void *)tag_block32);
-    return (unsigned)_mm256_movemask_epi8(_mm256_cmpeq_epi16(vec, key)) & 0x55555555u;
+    if (n < 64u) return 1.35;
+    double f = 0.875 + 0.25 * (log(1000000.0) / log((double)n));
+    return f < 1.125 ? 1.125 : (f > 1.35 ? 1.35 : f);
 }
 
-static unsigned match_mask_sse2(const uint8_t *tag_block32, uint16_t fp)
+/* Linear-time 3-wise Binary Fuse Map builder:
+ * Stores (fp10 << 6) | payload6 in u16[capacity] (~2.25 B/distinct key!). */
+bool fx_fuse_build(const fx_kv *kvs, uint32_t n, uint16_t **table_out,
+                   uint32_t *seg_len_out, uint32_t *seg_count_out, uint32_t *seed_out)
 {
-    __m128i key = _mm_set1_epi16((short)fp);
-    __m128i lo = _mm_loadu_si128((const __m128i *)(const void *)tag_block32);
-    __m128i hi = _mm_loadu_si128((const __m128i *)(const void *)(tag_block32 + 16));
-    unsigned m0 = (unsigned)_mm_movemask_epi8(_mm_cmpeq_epi16(lo, key)) & 0x5555u;
-    unsigned m1 = (unsigned)_mm_movemask_epi8(_mm_cmpeq_epi16(hi, key)) & 0x5555u;
-    return m0 | (m1 << 16);
-}
+    *table_out = NULL;
+    *seg_len_out = *seg_count_out = *seed_out = 0u;
+    if (!n) return true;
 
-unsigned fx_tag_match_mask(const uint8_t *tag_block32, uint16_t fp)
-{
-    return fx_has_avx2() ? match_mask_avx2(tag_block32, fp) : match_mask_sse2(tag_block32, fp);
-}
+    uint32_t seg_len = choose_seg_len(n);
+    uint32_t target = (uint32_t)((double)n * size_factor(n)) + 2u * seg_len;
+    uint32_t seg_count = (target + seg_len - 1u) / seg_len;
+    if (seg_count < 3u) seg_count = 3u;
 
-/* ---- Entropy-coded Postings:
- *  - Short (2 <= K < 128): 1-byte header [count (2..127)] + StreamVByte deltas (ZERO 16B header waste!)
- *  - Long  (K >= 128):     1-byte marker [0x80] + 16B skip header (rem, last, prev, next_ref)
- *                          + 4-lane BP128 (if take==128) or StreamVByte tail (if take<128) ---- */
+    uint32_t *order_idx = malloc((size_t)n * sizeof(*order_idx));
+    uint32_t *order_pos = malloc((size_t)n * sizeof(*order_pos));
+    if (!order_idx || !order_pos) { free(order_idx); free(order_pos); return false; }
 
-static unsigned bit_width32(uint32_t v)
-{
-    return v ? (unsigned)(32 - __builtin_clz(v)) : 1u;
-}
-
-static size_t encode_svb(uint8_t *dst, const uint32_t *deltas, uint32_t count)
-{
-    uint32_t ctrl_bytes = fx_ceil(count, 4u);
-    uint8_t *ctrl = dst;
-    uint8_t *data = dst + ctrl_bytes;
-    memset(ctrl, 0, ctrl_bytes);
-    for (uint32_t i = 0; i < count; ++i) {
-        uint32_t v = deltas[i];
-        unsigned len = v <= 0xffu ? 1u : (v <= 0xffffu ? 2u : (v <= 0xffffffu ? 3u : 4u));
-        ctrl[i >> 2] |= (uint8_t)((len - 1u) << ((i & 3u) * 2u));
-        for (unsigned b = 0; b < len; ++b) *data++ = (uint8_t)(v >> (8u * b));
-    }
-    return (size_t)(data - dst);
-}
-
-static size_t encode_bp128(uint8_t *dst, const uint32_t *deltas)
-{
-    uint32_t max_d = 0;
-    for (uint32_t i = 0; i < FX_FRAME_ROWS; ++i) max_d |= deltas[i];
-    unsigned w = bit_width32(max_d);
-    if (w > 24u) w = 24u;
-    dst[0] = (uint8_t)w;
-    uint8_t *out = dst + 1;
-    uint32_t lanes[4][32];
-    for (uint32_t widx = 0; widx < w; ++widx)
-        lanes[0][widx] = lanes[1][widx] = lanes[2][widx] = lanes[3][widx] = 0;
-    uint32_t mask = (1u << w) - 1u;
-    for (uint32_t i = 0; i < 32u; ++i) {
-        for (unsigned l = 0; l < 4u; ++l) {
-            uint32_t val = deltas[i * 4u + l] & mask;
-            uint32_t bit = i * w;
-            uint32_t word = bit >> 5;
-            unsigned shift = bit & 31u;
-            lanes[l][word] |= val << shift;
-            if (shift + w > 32u) lanes[l][word + 1u] |= val >> (32u - shift);
+    for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
+        if (attempt > 0u && (attempt % 8u) == 0u) ++seg_count;
+        uint32_t cap = seg_len * seg_count;
+        uint32_t *t2count = calloc(cap, sizeof(*t2count));
+        uint32_t *t2xor   = calloc(cap, sizeof(*t2xor));
+        uint32_t *alone   = malloc((size_t)cap * sizeof(*alone));
+        if (!t2count || !t2xor || !alone) {
+            free(t2count); free(t2xor); free(alone);
+            free(order_idx); free(order_pos);
+            return false;
         }
-    }
-    for (uint32_t widx = 0; widx < w; ++widx) {
-        for (unsigned l = 0; l < 4u; ++l) {
-            fx_put32(out, lanes[l][widx]);
-            out += 4;
+
+        uint32_t seed = attempt + 1u;
+        for (uint32_t i = 0; i < n; ++i) {
+            uint32_t h0, h1, h2;
+            fx_fuse_locs(kvs[i].hash, seed, seg_len, seg_count, &h0, &h1, &h2);
+            ++t2count[h0]; t2xor[h0] ^= i;
+            ++t2count[h1]; t2xor[h1] ^= i;
+            ++t2count[h2]; t2xor[h2] ^= i;
         }
-    }
-    return (size_t)(out - dst);
-}
 
-bool fx_encode_postings(fx_buf *out, const uint32_t *rows, uint32_t count, uint32_t *ref_out)
-{
-    if (out->n + 1u > (size_t)FX_REF_PAYLOAD) return false;
-    *ref_out = (uint32_t)(out->n + 1u);
+        uint32_t qsize = 0;
+        for (uint32_t pos = 0; pos < cap; ++pos)
+            if (t2count[pos] == 1u) alone[qsize++] = pos;
 
-    uint32_t deltas[FX_FRAME_ROWS];
-    uint8_t frame_buf[1u + 16u + 1u + 16u * 24u + 64u];
-
-    /* Short posting fast path (2..127 rows): 1-byte header + StreamVByte! */
-    if (count < FX_FRAME_ROWS) {
-        uint32_t prev = 0;
-        for (uint32_t i = 0; i < count; ++i) {
-            deltas[i] = i == 0 ? rows[i] : (rows[i] - prev);
-            prev = rows[i];
+        uint32_t stack = 0;
+        while (qsize > 0u) {
+            uint32_t pos = alone[--qsize];
+            if (t2count[pos] != 1u) continue;
+            uint32_t idx = t2xor[pos];
+            order_idx[stack] = idx;
+            order_pos[stack] = pos;
+            ++stack;
+            uint32_t h0, h1, h2;
+            fx_fuse_locs(kvs[idx].hash, seed, seg_len, seg_count, &h0, &h1, &h2);
+            if (--t2count[h0] == 1u) alone[qsize++] = h0;
+            t2xor[h0] ^= idx;
+            if (--t2count[h1] == 1u) alone[qsize++] = h1;
+            t2xor[h1] ^= idx;
+            if (--t2count[h2] == 1u) alone[qsize++] = h2;
+            t2xor[h2] ^= idx;
         }
-        frame_buf[0] = (uint8_t)count;
-        size_t body = encode_svb(frame_buf + 1u, deltas, count);
-        return fx_buf_append(out, frame_buf, 1u + body);
-    }
 
-    /* Long posting (>= 128 rows): 0x80 marker + 16B skip header + BP128 / SVB tail. */
-    uint32_t pos = 0, prev = 0;
-    while (pos < count) {
-        uint32_t rem = count - pos;
-        uint32_t take = rem > FX_FRAME_ROWS ? FX_FRAME_ROWS : rem;
-        for (uint32_t i = 0; i < take; ++i) {
-            uint32_t r = rows[pos + i];
-            deltas[i] = (pos + i == 0) ? r : (r - prev);
-            prev = r;
-        }
-        size_t body = (take == FX_FRAME_ROWS)
-                          ? encode_bp128(frame_buf + 17u, deltas)
-                          : encode_svb(frame_buf + 17u, deltas, take);
-        size_t total = 17u + body;
-        uint32_t next_ref = 0;
-        if (pos + take < count) {
-            if (out->n + total + 1u > (size_t)FX_REF_PAYLOAD) return false;
-            next_ref = (uint32_t)(out->n + total + 1u);
-        }
-        frame_buf[0] = 0x80u;
-        fx_put32(frame_buf + 1u, rem);
-        fx_put32(frame_buf + 5u, rows[pos + take - 1u]);
-        fx_put32(frame_buf + 9u, pos == 0 ? 0u : rows[pos - 1u]);
-        fx_put32(frame_buf + 13u, next_ref);
-        if (!fx_buf_append(out, frame_buf, total)) return false;
-        pos += take;
-    }
-    return true;
-}
+        free(t2count); free(t2xor); free(alone);
 
-bool fx_read_frame_hdr(const uint8_t *postings, size_t post_len, uint32_t ref,
-                       uint32_t group_rows, fx_frame_hdr *hdr, uint32_t *frame_count)
-{
-    if (!ref || ref > FX_REF_PAYLOAD) return false;
-    size_t off = (size_t)(ref - 1u);
-    if (off >= post_len) return false;
-    uint8_t tag = postings[off];
-    if (tag >= 2u && tag < FX_FRAME_ROWS) {
-        hdr->remaining = tag;
-        hdr->last_row  = group_rows - 1u;
-        hdr->prev_row  = 0u;
-        hdr->next_ref  = 0u;
-        hdr->is_short  = true;
-        *frame_count   = tag;
-        return true;
-    }
-    if (tag != 0x80u || post_len - off < 17u) return false;
-    const uint8_t *p = postings + off + 1u;
-    hdr->remaining = fx_u32(p + 0);
-    hdr->last_row  = fx_u32(p + 4);
-    hdr->prev_row  = fx_u32(p + 8);
-    hdr->next_ref  = fx_u32(p + 12);
-    hdr->is_short  = false;
-    if (!hdr->remaining || hdr->remaining > group_rows || hdr->last_row >= group_rows) return false;
-    uint32_t take = hdr->remaining > FX_FRAME_ROWS ? FX_FRAME_ROWS : hdr->remaining;
-    if (hdr->remaining > FX_FRAME_ROWS) {
-        if (!hdr->next_ref || hdr->next_ref <= ref || hdr->next_ref > FX_REF_PAYLOAD) return false;
-    } else if (hdr->next_ref != 0u) {
-        return false;
-    }
-    *frame_count = take;
-    return true;
-}
-
-bool fx_decode_frame(const uint8_t *postings, size_t post_len, uint32_t ref,
-                     uint32_t group_rows, fx_frame_hdr *hdr, uint32_t *out_rows,
-                     uint32_t *out_count)
-{
-    uint32_t take = 0;
-    if (!fx_read_frame_hdr(postings, post_len, ref, group_rows, hdr, &take)) return false;
-    size_t off = (size_t)(ref - 1u) + (hdr->is_short ? 1u : 17u);
-    const uint8_t *p = postings + off;
-    const uint8_t *end = postings + post_len;
-    bool is_first = (hdr->prev_row == 0u);
-    uint32_t row = hdr->prev_row;
-
-    if (!hdr->is_short && take == FX_FRAME_ROWS) {
-        if (p >= end) return false;
-        unsigned w = *p++;
-        if (w < 1u || w > 24u || (size_t)(end - p) < (size_t)w * 16u) return false;
-        uint32_t lanes[4][32];
-        for (uint32_t widx = 0; widx < w; ++widx) {
-            for (unsigned l = 0; l < 4u; ++l) { lanes[l][widx] = fx_u32(p); p += 4; }
-        }
-        uint32_t mask = (1u << w) - 1u;
-        for (uint32_t i = 0; i < 32u; ++i) {
-            uint32_t bit = i * w, word = bit >> 5;
-            unsigned shift = bit & 31u;
-            for (unsigned l = 0; l < 4u; ++l) {
-                uint32_t d = (lanes[l][word] >> shift) & mask;
-                if (shift + w > 32u) d |= (lanes[l][word + 1u] << (32u - shift)) & mask;
-                uint32_t idx = i * 4u + l;
-                if ((idx || !is_first) && !d) return false;
-                if ((idx || !is_first) && d >= group_rows - row) return false;
-                row = (idx == 0 && is_first) ? d : (row + d);
-                if (row >= group_rows) return false;
-                out_rows[idx] = row;
+        if (stack == n) {
+            uint16_t *tbl = calloc(cap, sizeof(*tbl));
+            if (!tbl) { free(order_idx); free(order_pos); return false; }
+            for (uint32_t s = n; s > 0u; --s) {
+                uint32_t idx = order_idx[s - 1u];
+                uint32_t pos = order_pos[s - 1u];
+                uint64_t m = kvs[idx].mask;
+                uint32_t p6 = (__builtin_popcountll(m) == 1)
+                                  ? (uint32_t)__builtin_ctzll(m)
+                                  : FX_OVERFLOW_TAG;
+                uint16_t val = (uint16_t)((fx_fp10(kvs[idx].hash) << 6) | (p6 & 63u));
+                uint32_t h0, h1, h2;
+                fx_fuse_locs(kvs[idx].hash, seed, seg_len, seg_count, &h0, &h1, &h2);
+                tbl[pos] = (uint16_t)(val ^ tbl[h0] ^ tbl[h1] ^ tbl[h2]);
             }
-        }
-    } else {
-        uint32_t ctrl_bytes = fx_ceil(take, 4u);
-        if ((size_t)(end - p) < ctrl_bytes) return false;
-        const uint8_t *ctrl = p;
-        const uint8_t *data = p + ctrl_bytes;
-        for (uint32_t i = 0; i < take; ++i) {
-            unsigned len = ((ctrl[i >> 2] >> ((i & 3u) * 2u)) & 3u) + 1u;
-            if ((size_t)(end - data) < len) return false;
-            uint32_t d = 0;
-            for (unsigned b = 0; b < len; ++b) d |= (uint32_t)data[b] << (8u * b);
-            data += len;
-            if ((i || !is_first) && !d) return false;
-            row = (i == 0 && is_first) ? d : (row + d);
-            if (row >= group_rows) return false;
-            out_rows[i] = row;
+            free(order_idx); free(order_pos);
+            *table_out = tbl;
+            *seg_len_out = seg_len;
+            *seg_count_out = seg_count;
+            *seed_out = seed;
+            return true;
         }
     }
-    if (!hdr->is_short && out_rows[take - 1u] != hdr->last_row) return false;
-    *out_count = take;
-    return true;
+
+    free(order_idx); free(order_pos);
+    return false;
 }
 
 /* ---- Standalone SHA-256 for fast Parquet EOF footer identity (<0.8 ms) ---- */
@@ -352,8 +229,7 @@ fidx_status fidx_parquet_identity(const char *parquet_path, uint8_t out[FIDX_SOU
     if (fd < 0) return FIDX_IO;
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 12) {
-        close(fd);
-        return FIDX_CORRUPT;
+        close(fd); return FIDX_CORRUPT;
     }
     uint64_t file_size = (uint64_t)st.st_size;
     size_t tail_len = file_size < 65536u ? (size_t)file_size : 65536u;

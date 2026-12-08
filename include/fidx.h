@@ -16,14 +16,14 @@ extern "C" {
 #define FIDX_MAX_ROWS      16777216u
 #define FIDX_MAX_GROUPS    1048576u
 #define FIDX_MAX_COLUMNS   1024u
+#define FIDX_BLOCKS        63u /* 63 sub-row-group blocks per RG (bits 0..62) */
 
-/* Dynamic section types in the FIDX section directory (zero redundancy). */
+/* Dynamic section types in the FIDX section directory. */
 typedef enum {
     FIDX_SEC_ROWS     = 1, /* G * u32 Parquet row counts */
-    FIDX_SEC_COLUMNS  = 2, /* C column descriptors + per-group layout table */
-    FIDX_SEC_TAGS     = 3, /* Contiguous 32B blocks: 16 * u16 fp16 (0 = EMPTY sentinel) */
-    FIDX_SEC_REFS     = 4, /* Parallel refs: 16*u16 (REF16) or 16*u32 (REF32 w/ omit count) */
-    FIDX_SEC_POSTINGS = 5, /* Compact entropy-coded postings (1B short / 17B BP128 skip) */
+    FIDX_SEC_COLUMNS  = 2, /* C sorted column descriptors + G * 16B layouts */
+    FIDX_SEC_FUSE     = 3, /* Contiguous u16 3-wise Binary Fuse tables (fp10 | blk6) */
+    FIDX_SEC_OVERFLOW = 4, /* Contiguous sorted (u64 hash, u64 block_mask) for multi-block keys */
     FIDX_SEC_PAGE_MAP = 6  /* Optional embedded binary Parquet page directory */
 } fidx_section_type;
 
@@ -44,11 +44,9 @@ typedef struct fidx_col_writer fidx_col_writer;
 typedef struct fidx_built_group fidx_built_group;
 typedef struct fidx_file fidx_file;
 typedef struct fidx_reader fidx_reader;
-typedef struct fidx_scratch fidx_scratch;
 
-/* Free-function callbacks (reader API never exports internal dynamic arrays). */
-typedef bool (*fidx_row_emit_fn)(void *ctx, uint32_t row);
-typedef void (*fidx_free_fn)(void *ptr);
+/* Free-function callback for streaming coalesced [start_row, end_row) selection pushdown. */
+typedef bool (*fidx_range_emit_fn)(void *ctx, uint32_t start_row, uint32_t end_row);
 
 typedef struct {
     uint32_t count;
@@ -77,16 +75,11 @@ typedef struct {
 } fidx_prepared_key;
 
 typedef struct {
-    fidx_status status;
-    uint32_t count; /* Exact row count even when status == FIDX_UNAVAILABLE (omitted >3%). */
-} fidx_group_probe;
-
-typedef struct {
-    uint32_t occupied_slots;
-    uint32_t omitted_slots;
-    uint32_t omitted_rows;
-    uint32_t largest_slot;
-    uint32_t inline_slots;
+    uint32_t distinct_keys;
+    uint32_t single_block_keys;
+    uint32_t multi_block_keys;
+    uint32_t hot_omitted_keys;
+    uint32_t fuse_slots;
 } fidx_group_stats;
 
 typedef struct {
@@ -120,7 +113,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
                          fidx_col_writer *const *columns, size_t column_count,
                          const void *page_map, size_t page_map_size);
 
-/* ---- Reader API (zero dynamic-array exports; caller buffer or free-function callbacks) ---- */
+/* ---- Reader API (zero dynamic-array exports, 10ns Binary Fuse 63-block pushdown) ---- */
 
 fidx_status fidx_verify_file(const char *path);
 fidx_status fidx_open(fidx_file **out, const char *path,
@@ -137,40 +130,29 @@ fidx_status fidx_page_map_copy(const fidx_file *file, void *out_buf, size_t out_
 fidx_status fidx_column(const fidx_file *file, const char *column, fidx_reader **out);
 void fidx_reader_close(fidx_reader *reader);
 
-fidx_status fidx_scratch_open(fidx_scratch **out);
-fidx_status fidx_scratch_reserve(fidx_scratch *scratch, uint32_t max_rows, size_t max_terms);
-void fidx_scratch_close(fidx_scratch *scratch);
+/* Lookup 63-bit block selection mask (3 array loads + 2 XORs, ~10 ns).
+ * *out_mask == 0 means definite miss (skip entire row group).
+ * Returns FIDX_UNAVAILABLE if group is skipped/hot or predicate unsupported. */
+fidx_status fidx_lookup_blocks(const fidx_reader *reader, uint32_t group, uint32_t group_rows,
+                               fidx_predicate predicate, const void *key, size_t key_size,
+                               uint64_t *out_mask);
 
-/* Writes sorted candidate row IDs into caller's [out_rows, out_rows + out_cap).
- * For omitted slots (> 3% of group_rows), sets *out_count = exact row_count and
- * returns FIDX_UNAVAILABLE (no row IDs stored). */
-fidx_status fidx_lookup_into(const fidx_reader *reader, uint32_t group, uint32_t group_rows,
-                             fidx_predicate predicate, const void *key, size_t key_size,
-                             fidx_scratch *scratch, uint32_t *out_rows, uint32_t out_cap,
-                             uint32_t *out_count);
+/* Multi-column AND conjunction: single bitwise & across terms.
+ * Returns FIDX_UNAVAILABLE if final selection exceeds pushdown cutoff (>50% blocks). */
+fidx_status fidx_and_blocks(uint32_t group, uint32_t group_rows, const fidx_term *terms,
+                            size_t term_count, uint64_t *out_mask);
 
-/* Selection pushdown for AND-chains: intersects usable terms (smallest first),
- * then enforces the <= 1/1000 pushdown threshold. If final selection > 1/1000
- * of group_rows, sets *out_count = final_count and returns FIDX_UNAVAILABLE
- * (do not pushdown; scan group sequentially). */
-fidx_status fidx_and_into(uint32_t group, uint32_t group_rows, const fidx_term *terms,
-                          size_t term_count, fidx_scratch *scratch, uint32_t *out_rows,
-                          uint32_t out_cap, uint32_t *out_count);
-
-/* Free-function streaming pushdown (zero buffer management by caller). */
-fidx_status fidx_select_and(uint32_t group, uint32_t group_rows, const fidx_term *terms,
-                            size_t term_count, fidx_scratch *scratch,
-                            fidx_row_emit_fn emit, void *ctx, uint32_t *out_count);
-
-/* Entropy/Bernoulli page-hit pushdown decision:
- * returns true iff expected Parquet page hit fraction justifies selection pushdown.
- * When pages_in_group == 0, applies the exact 1/1000 threshold. */
-bool fidx_should_pushdown(uint32_t selected, uint32_t group_rows, uint32_t pages_in_group);
-
+/* Prepared cross-group probe: hash once, probe all groups into caller's mask array. */
 fidx_status fidx_key_prepare(const fidx_reader *reader, fidx_predicate predicate,
                              const void *key, size_t key_size, fidx_prepared_key *out);
 fidx_status fidx_probe_groups(const fidx_reader *reader, const fidx_prepared_key *key,
-                              uint32_t first_group, uint32_t count, fidx_group_probe *out);
+                              uint32_t first_group, uint32_t count, uint64_t *out_masks);
+
+/* Convert block index (0..62) or 63-bit mask into coalesced [start_row, end_row) ranges. */
+void fidx_block_row_range(uint32_t group_rows, uint32_t block,
+                          uint32_t *start_row, uint32_t *end_row);
+uint32_t fidx_emit_ranges(uint32_t group_rows, uint64_t block_mask,
+                          fidx_range_emit_fn emit, void *ctx);
 
 fidx_status fidx_parquet_identity(const char *parquet_path, uint8_t out[FIDX_SOURCE_BYTES]);
 const char *fidx_status_string(fidx_status status);

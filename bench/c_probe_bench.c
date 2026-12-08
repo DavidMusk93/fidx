@@ -26,37 +26,36 @@ int main(int argc, char **argv)
     if (fidx_column(f, argv[3], &r) != FIDX_OK) return 4;
 
     uint32_t g = fidx_group_count(f);
-    fidx_group_probe *probes = malloc((size_t)g * sizeof(*probes));
+    uint64_t *masks = malloc((size_t)g * sizeof(*masks));
     fidx_prepared_key pk_miss, pk_hit;
     fidx_key_prepare(r, FIDX_EQ, "999999999", 9, &pk_miss);
     fidx_key_prepare(r, FIDX_EQ, argv[4], strlen(argv[4]), &pk_hit);
 
-    /* Warmup */
     for (int i = 0; i < 1000; ++i) {
-        fidx_probe_groups(r, &pk_miss, 0, g, probes);
-        fidx_probe_groups(r, &pk_hit, 0, g, probes);
+        fidx_probe_groups(r, &pk_miss, 0, g, masks);
+        fidx_probe_groups(r, &pk_hit, 0, g, masks);
     }
 
     const int N = 100000;
     uint64_t t0 = now_ns();
     uint64_t sink = 0;
     for (int i = 0; i < N; ++i) {
-        fidx_probe_groups(r, &pk_miss, 0, g, probes);
-        sink += probes[0].count;
+        fidx_probe_groups(r, &pk_miss, 0, g, masks);
+        sink += masks[0];
     }
     double miss_us = (double)(now_ns() - t0) / (double)N / 1e3;
 
     t0 = now_ns();
     for (int i = 0; i < N; ++i) {
-        fidx_probe_groups(r, &pk_hit, 0, g, probes);
-        for (uint32_t j = 0; j < g; ++j) sink += probes[j].count;
+        fidx_probe_groups(r, &pk_hit, 0, g, masks);
+        for (uint32_t j = 0; j < g; ++j) sink += masks[j];
     }
     double hit_us = (double)(now_ns() - t0) / (double)N / 1e3;
 
-    printf("pure-C warm probe (%s.%s, %u groups): miss=%.3f us (%.1f ns/group) | hit=%.3f us (sink=%llu)\n",
+    printf("pure-C warm Binary-Fuse probe (%s.%s, %u groups): miss=%.3f us (%.1f ns/group) | hit=%.3f us (sink=%llu)\n",
            argv[2], argv[3], g, miss_us, (miss_us * 1e3) / (double)g, hit_us, (unsigned long long)sink);
 
-    free(probes);
+    free(masks);
     fidx_reader_close(r);
     fidx_close(f);
     return 0;

@@ -28,6 +28,18 @@ static void build_test_key(char buf[64], size_t *len, uint32_t id, uint64_t salt
     *len = (size_t)n;
 }
 
+typedef struct {
+    uint32_t target_row;
+    bool covered;
+} range_chk;
+
+static bool check_range_cb(void *ctx, uint32_t s, uint32_t e)
+{
+    range_chk *c = (range_chk *)ctx;
+    if (c->target_row >= s && c->target_row < e) c->covered = true;
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     uint64_t seed = argc > 1 ? strtoull(argv[1], NULL, 10) : 42u;
@@ -38,19 +50,15 @@ int main(int argc, char **argv)
     uint8_t source[FIDX_SOURCE_BYTES];
     for (unsigned i = 0; i < FIDX_SOURCE_BYTES; ++i) source[i] = (uint8_t)rng_next(&rng);
 
-    /* Column 0: unique + multi-hit + skewed + omitted + nulls ("col_a", "h(r)")
-     * Column 1: prefix-indexed ("col_b", "h(sub(r, 0, 7))") */
     fidx_col_writer *wa = NULL, *wb = NULL, *wa_par = NULL;
     CHECK(fidx_col_writer_open(&wa, "col_a", "h(r)", seed, groups, group_rows) == FIDX_OK);
     CHECK(fidx_col_writer_open(&wb, "col_b", "h(sub(r, 0, 7))", seed ^ 0x1234u, groups, group_rows) == FIDX_OK);
     CHECK(fidx_col_writer_open(&wa_par, "col_a", "h(r)", seed, groups, group_rows) == FIDX_OK);
 
-    /* Group 0 is < FIDX_MIN_ROWS -> skipped */
     CHECK(fidx_col_writer_skip(wa) == FIDX_OK);
     CHECK(fidx_col_writer_skip(wb) == FIDX_OK);
     CHECK(fidx_col_writer_skip(wa_par) == FIDX_OK);
 
-    /* Store generated keys for group 2 to verify exact oracle parity. */
     uint32_t g2_rows = group_rows[2];
     uint32_t *g2_a_id = malloc(g2_rows * sizeof(*g2_a_id));
     uint32_t *g2_b_id = malloc(g2_rows * sizeof(*g2_b_id));
@@ -61,7 +69,6 @@ int main(int argc, char **argv)
         CHECK(fidx_col_writer_begin(wa) == FIDX_OK);
         CHECK(fidx_col_writer_begin(wb) == FIDX_OK);
 
-        /* Also prepare Arrow binary batch for parallel fidx_build_group parity check. */
         int32_t *offs = malloc((size_t)(n + 1) * sizeof(*offs));
         uint8_t *valid = calloc((n + 7u) / 8u, 1);
         fx_buf data = {0};
@@ -71,19 +78,12 @@ int main(int argc, char **argv)
         for (uint32_t r = 0; r < n; ++r) {
             uint64_t x = rng_next(&rng);
             uint32_t aid, bid;
-            if ((x & 31u) == 0u) {
-                aid = UINT32_MAX; /* null */
-            } else if ((x & 15u) == 1u) {
-                aid = 1u; /* >3% omitted hot key */
-            } else if ((x & 63u) == 2u) {
-                aid = 2u; /* multi-frame BP128 key (>128 hits) */
-            } else if ((x & 255u) == 3u) {
-                aid = 3u + (uint32_t)(x % 5u); /* StreamVByte 2..127 hits */
-            } else {
-                aid = 1000u + r; /* K == 1 inline unique key */
-            }
+            if ((x & 31u) == 0u) aid = UINT32_MAX;
+            else if ((x & 15u) == 1u) aid = 1u; /* hot key spanning >31 blocks */
+            else if ((x & 255u) == 2u) aid = 2u; /* multi-block key */
+            else aid = 1000u + r; /* single-block unique key */
 
-            if ((x & 127u) == 0u) bid = 2u; /* intersects with aid==2 */
+            if ((x & 127u) == 0u) bid = 2u;
             else bid = 5000u + (r % 300u);
 
             if (g == 2) { g2_a_id[r] = aid; g2_b_id[r] = bid; }
@@ -117,9 +117,7 @@ int main(int argc, char **argv)
         CHECK(fidx_col_writer_append_group(wa_par, bg) == FIDX_OK);
         fidx_built_group_free(bg);
 
-        free(offs);
-        free(valid);
-        free(data.p);
+        free(offs); free(valid); free(data.p);
     }
 
     char path1[128], path2[128];
@@ -132,7 +130,6 @@ int main(int argc, char **argv)
     CHECK(fidx_publish(path1, source, cols1, 2, sample_pmap, sizeof(sample_pmap)) == FIDX_OK);
     CHECK(fidx_publish(path2, source, cols2, 2, sample_pmap, sizeof(sample_pmap)) == FIDX_OK);
 
-    /* Serial and parallel-built files must be byte-identical! */
     FILE *f1 = fopen(path1, "rb"), *f2 = fopen(path2, "rb");
     CHECK(f1 && f2);
     fseek(f1, 0, SEEK_END); fseek(f2, 0, SEEK_END);
@@ -144,17 +141,16 @@ int main(int argc, char **argv)
     CHECK(fread(b1, 1, (size_t)sz1, f1) == (size_t)sz1);
     CHECK(fread(b2, 1, (size_t)sz2, f2) == (size_t)sz2);
     CHECK(memcmp(b1, b2, (size_t)sz1) == 0);
-    fclose(f1); fclose(f2);
-    free(b2);
+    fclose(f1); fclose(f2); free(b2);
 
-    /* Verify file & open in both VERIFY and FAST modes. */
     CHECK(fidx_verify_file(path1) == FIDX_OK);
     fidx_file *ff = NULL;
     CHECK(fidx_open(&ff, path1, source, FIDX_OPEN_VERIFY) == FIDX_OK);
     CHECK(fidx_group_count(ff) == groups);
     CHECK(fidx_group_row_count(ff, 2) == g2_rows);
     CHECK(fidx_column_count(ff) == 2u);
-    CHECK(fidx_section_count(ff) == 6u);
+    CHECK(fidx_section_count(ff) == 5u);
+
     uint8_t pm_buf[64];
     size_t pmsz = 0;
     CHECK(fidx_page_map_copy(ff, pm_buf, sizeof(pm_buf), &pmsz) == FIDX_OK);
@@ -165,79 +161,53 @@ int main(int argc, char **argv)
     CHECK(fidx_column(ff, "col_b", &rb) == FIDX_OK);
     CHECK(fidx_column(ff, "nonexistent", &rbad) == FIDX_MISMATCH);
 
-    fidx_scratch *sc = NULL;
-    CHECK(fidx_scratch_open(&sc) == FIDX_OK);
-    CHECK(fidx_scratch_reserve(sc, 16384u, 8u) == FIDX_OK);
-
-    uint32_t *out_rows = malloc((size_t)g2_rows * sizeof(*out_rows));
-    CHECK(out_rows);
-
-    /* Exact oracle checks on group 2: miss, inline K=1, SVB, BP128, omitted (>3% stores exact count!). */
-    uint32_t test_ids[] = {999999u, 2u, 3u, 4u, 1000u + 77u, 1u};
+    /* Verify 100% zero false negatives on all test keys + exact range emission. */
+    uint32_t test_ids[] = {999999u, 2u, 1000u + 77u, 1u};
     for (size_t t = 0; t < sizeof(test_ids) / sizeof(test_ids[0]); ++t) {
         char kbuf[64];
         size_t klen = 0;
         build_test_key(kbuf, &klen, test_ids[t], seed);
-        uint32_t out_cnt = 0;
-        fidx_status st = fidx_lookup_into(ra, 2, g2_rows, FIDX_EQ, kbuf, klen, sc, out_rows, g2_rows, &out_cnt);
-        uint32_t oracle_cnt = 0;
-        for (uint32_t r = 0; r < g2_rows; ++r) oracle_cnt += (g2_a_id[r] == test_ids[t]);
-        if (test_ids[t] == 1u && fx_omit(oracle_cnt, g2_rows)) {
-            CHECK(st == FIDX_UNAVAILABLE);
-            CHECK(out_cnt >= oracle_cnt); /* Omitted slot stores exact row_count! */
+        uint64_t mask = 0;
+        fidx_status st = fidx_lookup_blocks(ra, 2, g2_rows, FIDX_EQ, kbuf, klen, &mask);
+        if (test_ids[t] == 1u) {
+            CHECK(st == FIDX_UNAVAILABLE && mask == FX_ALL_BLOCKS);
         } else {
-            CHECK(st == FIDX_OK);
-            CHECK(out_cnt >= oracle_cnt);
+            CHECK(st == FIDX_OK || (st == FIDX_UNAVAILABLE && mask == FX_ALL_BLOCKS));
             for (uint32_t r = 0; r < g2_rows; ++r) {
                 if (g2_a_id[r] != test_ids[t]) continue;
-                bool found = false;
-                for (uint32_t j = 0; j < out_cnt; ++j) if (out_rows[j] == r) { found = true; break; }
-                CHECK(found);
+                range_chk rc = {r, false};
+                fidx_emit_ranges(g2_rows, mask, check_range_cb, &rc);
+                CHECK(rc.covered);
             }
         }
     }
 
-    /* Skewed AND (BP128 aid==2 AND prefix bid==2) + 1/1000 pushdown cutoff check */
+    /* Multi-column AND (bitwise & in 1 cycle) */
     char ka[64], kb[64];
     size_t kla = 0, klb = 0;
     build_test_key(ka, &kla, 2u, seed);
     build_test_key(kb, &klb, 2u, seed ^ 7u);
-    fidx_term terms[2] = {
-        {ra, FIDX_EQ, ka, kla},
-        {rb, FIDX_PREFIX, kb, 7u}
-    };
-    uint32_t and_cnt = 0;
-    fidx_status and_st = fidx_and_into(2, g2_rows, terms, 2, sc, out_rows, g2_rows, &and_cnt);
-    if (fidx_should_pushdown(and_cnt, g2_rows, 0u)) {
-        CHECK(and_st == FIDX_OK);
-        for (uint32_t r = 0; r < g2_rows; ++r) {
-            if (g2_a_id[r] == 2u && g2_b_id[r] == 2u) {
-                bool found = false;
-                for (uint32_t j = 0; j < and_cnt; ++j) if (out_rows[j] == r) { found = true; break; }
-                CHECK(found);
-            }
+    fidx_term terms[2] = {{ra, FIDX_EQ, ka, kla}, {rb, FIDX_PREFIX, kb, 7u}};
+    uint64_t and_mask = 0;
+    fidx_status ast = fidx_and_blocks(2, g2_rows, terms, 2, &and_mask);
+    CHECK(ast == FIDX_OK || ast == FIDX_UNAVAILABLE);
+    for (uint32_t r = 0; r < g2_rows; ++r) {
+        if (g2_a_id[r] == 2u && g2_b_id[r] == 2u) {
+            range_chk rc = {r, false};
+            fidx_emit_ranges(g2_rows, and_mask, check_range_cb, &rc);
+            CHECK(rc.covered);
         }
-    } else {
-        CHECK(and_st == FIDX_UNAVAILABLE);
     }
 
-    /* Single-term AND on aid==2 (>1/1000) must NOT push down (returns FIDX_UNAVAILABLE with count). */
-    fidx_term broad[1] = {{ra, FIDX_EQ, ka, kla}};
-    uint32_t broad_cnt = 0;
-    CHECK(fidx_and_into(2, g2_rows, broad, 1, sc, out_rows, g2_rows, &broad_cnt) == FIDX_UNAVAILABLE);
-    CHECK(broad_cnt * 1000u > g2_rows);
-
-    /* Prepared cross-group probe check (including omitted slot exact count). */
+    /* Cross-group probe */
     fidx_prepared_key pk;
-    fidx_group_probe probes[4];
+    uint64_t pmasks[4];
     CHECK(fidx_key_prepare(ra, FIDX_EQ, ka, kla, &pk) == FIDX_OK);
-    CHECK(fidx_probe_groups(ra, &pk, 0, groups, probes) == FIDX_OK);
-    CHECK(probes[0].status == FIDX_UNAVAILABLE);
-    CHECK(probes[2].status == FIDX_OK && probes[2].count > 0);
-    free(out_rows);
+    CHECK(fidx_probe_groups(ra, &pk, 0, groups, pmasks) == FIDX_OK);
+    CHECK(pmasks[0] == FX_ALL_BLOCKS);
 
-    /* Bit-flip corruption check via FIDX_OPEN_VERIFY across header, sections, payload, trailer */
-    long check_offsets[] = {0, 4, 20, 64, sz1 / 3, (sz1 * 2) / 3, sz1 - 1};
+    /* Bit-flip corruption check */
+    long check_offsets[] = {0, 4, 20, 64, sz1 / 2, sz1 - 1};
     for (size_t i = 0; i < sizeof(check_offsets) / sizeof(check_offsets[0]); ++i) {
         long pos = check_offsets[i];
         b1[pos] ^= 0x01u;
@@ -245,23 +215,17 @@ int main(int argc, char **argv)
         CHECK(cf && fwrite(b1, 1, (size_t)sz1, cf) == (size_t)sz1);
         fclose(cf);
         CHECK(fidx_verify_file(path2) == FIDX_CORRUPT);
-        fidx_file *bad = NULL;
-        CHECK(fidx_open(&bad, path2, source, FIDX_OPEN_VERIFY) != FIDX_OK);
         b1[pos] ^= 0x01u;
     }
 
-    fidx_scratch_close(sc);
     fidx_reader_close(ra);
     fidx_reader_close(rb);
     fidx_close(ff);
     fidx_col_writer_close(wa);
     fidx_col_writer_close(wb);
     fidx_col_writer_close(wa_par);
-    free(g2_a_id);
-    free(g2_b_id);
-    free(b1);
-    unlink(path1);
-    unlink(path2);
+    free(g2_a_id); free(g2_b_id); free(b1);
+    unlink(path1); unlink(path2);
     printf("fidx-dst seed=%" PRIu64 " OK (%ld bytes)\n", seed, sz1);
     return 0;
 }

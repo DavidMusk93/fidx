@@ -81,22 +81,20 @@ def load_lib(path: Path):
     lib.fidx_column.argtypes = [ct.c_void_p, ct.c_char_p, ct.POINTER(ct.c_void_p)]
     lib.fidx_column.restype = ct.c_int
     lib.fidx_reader_close.argtypes = [ct.c_void_p]
-    lib.fidx_scratch_open.argtypes = [ct.POINTER(ct.c_void_p)]
-    lib.fidx_scratch_open.restype = ct.c_int
-    lib.fidx_scratch_reserve.argtypes = [ct.c_void_p, ct.c_uint32, ct.c_size_t]
-    lib.fidx_scratch_reserve.restype = ct.c_int
-    lib.fidx_scratch_close.argtypes = [ct.c_void_p]
-    lib.fidx_lookup_into.argtypes = [
+    lib.fidx_lookup_blocks.argtypes = [
         ct.c_void_p, ct.c_uint32, ct.c_uint32, ct.c_int,
-        ct.c_void_p, ct.c_size_t, ct.c_void_p,
-        ct.POINTER(ct.c_uint32), ct.c_uint32, ct.POINTER(ct.c_uint32),
+        ct.c_void_p, ct.c_size_t, ct.POINTER(ct.c_uint64),
     ]
-    lib.fidx_lookup_into.restype = ct.c_int
-    lib.fidx_and_into.argtypes = [
+    lib.fidx_lookup_blocks.restype = ct.c_int
+    lib.fidx_and_blocks.argtypes = [
         ct.c_uint32, ct.c_uint32, ct.POINTER(FidxTerm), ct.c_size_t,
-        ct.c_void_p, ct.POINTER(ct.c_uint32), ct.c_uint32, ct.POINTER(ct.c_uint32),
+        ct.POINTER(ct.c_uint64),
     ]
-    lib.fidx_and_into.restype = ct.c_int
+    lib.fidx_and_blocks.restype = ct.c_int
+    lib.fidx_block_row_range.argtypes = [
+        ct.c_uint32, ct.c_uint32, ct.POINTER(ct.c_uint32), ct.POINTER(ct.c_uint32),
+    ]
+    lib.fidx_block_row_range.restype = None
     return lib
 
 
@@ -254,13 +252,7 @@ def bench_table(lib, name: str, parquet_path: Path, sidecar_path: Path, columns:
 
     # 1. Pure-C index lookup benchmark (cold + warm)
     cold_us, warm_us = {}, {}
-    sc = ct.c_void_p()
-    check(lib.fidx_scratch_open(ct.byref(sc)), "scratch_open")
-    check(lib.fidx_scratch_reserve(sc, max(counts), 8), "scratch_reserve")
-
-    max_grows = max(counts)
-    out_buf = (ct.c_uint32 * max_grows)()
-    out_cnt = ct.c_uint32(0)
+    out_mask = ct.c_uint64(0)
 
     def run_index_query(readers, q):
         hits = []
@@ -269,9 +261,9 @@ def bench_table(lib, name: str, parquet_path: Path, sidecar_path: Path, columns:
             kb = val.encode()
             r = readers[col]
             for g, nr in enumerate(counts):
-                rc = lib.fidx_lookup_into(r, g, nr, FIDX_EQ, kb, len(kb), sc, out_buf, max_grows, ct.byref(out_cnt))
-                if rc == FIDX_OK and out_cnt.value:
-                    hits.append((g, [out_buf[i] for i in range(out_cnt.value)]))
+                rc = lib.fidx_lookup_blocks(r, g, nr, FIDX_EQ, kb, len(kb), ct.byref(out_mask))
+                if rc in (FIDX_OK, FIDX_UNAVAILABLE) and out_mask.value:
+                    hits.append((g, out_mask.value))
         else:
             t_arr = (FidxTerm * len(q["terms"]))()
             kbufs = []
@@ -280,9 +272,9 @@ def bench_table(lib, name: str, parquet_path: Path, sidecar_path: Path, columns:
                 kbufs.append(kb)
                 t_arr[ti] = FidxTerm(readers[col], FIDX_EQ, ct.addressof(kb), len(val))
             for g, nr in enumerate(counts):
-                rc = lib.fidx_and_into(g, nr, t_arr, len(q["terms"]), sc, out_buf, max_grows, ct.byref(out_cnt))
-                if rc == FIDX_OK and out_cnt.value:
-                    hits.append((g, [out_buf[i] for i in range(out_cnt.value)]))
+                rc = lib.fidx_and_blocks(g, nr, t_arr, len(q["terms"]), ct.byref(out_mask))
+                if rc in (FIDX_OK, FIDX_UNAVAILABLE) and out_mask.value:
+                    hits.append((g, out_mask.value))
         return hits
 
     # Cold index queries
@@ -342,15 +334,30 @@ def bench_table(lib, name: str, parquet_path: Path, sidecar_path: Path, columns:
         rg_total += len(counts)
         rg_skipped_total += len(counts) - len(cand_groups)
         fidx_rows = []
-        for g, cand_ids in cand_groups:
+        s_row, e_row = ct.c_uint32(0), ct.c_uint32(0)
+        for g, bmask in cand_groups:
             tbl = pf.read_row_group(g, columns=qcols)
-            sub = tbl.take(cand_ids)
-            mask = None
-            for col, val in q["terms"]:
-                m = pc.equal(sub[col], pa.scalar(val, pa.string()))
-                mask = m if mask is None else pc.and_(mask, m)
-            for local_i in pc.indices_nonzero(mask).to_pylist():
-                fidx_rows.append((g, cand_ids[local_i]))
+            nr = counts[g]
+            if bmask.bit_count() > 8:
+                mask = None
+                for col, val in q["terms"]:
+                    cm = pc.equal(tbl[col], pa.scalar(val, pa.string()))
+                    mask = cm if mask is None else pc.and_(mask, cm)
+                for local_i in pc.indices_nonzero(mask).to_pylist():
+                    fidx_rows.append((g, local_i))
+                continue
+            m = bmask
+            while m:
+                b = (m & -m).bit_length() - 1
+                m &= m - 1
+                lib.fidx_block_row_range(nr, b, ct.byref(s_row), ct.byref(e_row))
+                sub = tbl.slice(s_row.value, e_row.value - s_row.value)
+                mask = None
+                for col, val in q["terms"]:
+                    cm = pc.equal(sub[col], pa.scalar(val, pa.string()))
+                    mask = cm if mask is None else pc.and_(mask, cm)
+                for local_i in pc.indices_nonzero(mask).to_pylist():
+                    fidx_rows.append((g, s_row.value + local_i))
         fidx_ms = (time.perf_counter() - t0) * 1e3
 
         if fidx_rows != oracle_rows:
@@ -361,7 +368,6 @@ def bench_table(lib, name: str, parquet_path: Path, sidecar_path: Path, columns:
     for r in readers.values():
         lib.fidx_reader_close(r)
     lib.fidx_close(ff)
-    lib.fidx_scratch_close(sc)
 
     return {
         "table": name,

@@ -1,49 +1,33 @@
-# FIDX Binary Format Specification (Entropy-Optimal Dynamic Struct)
+# FIDX Binary Format Specification (3-Wise Binary Fuse 63-Block Map)
 
 One standalone `.fidx` file indexes 1–1,024 columns of one immutable Parquet
-snapshot. It is designed to live completely isolated on local NVMe/SSD while
-Parquet stays on HDD or object storage, mapped zero-copy via `mmap`.
+snapshot. Designed to live isolated on local NVMe/SSD while Parquet stays cold
+on HDD/S3, mapped zero-copy via `mmap`.
 
 All integers are little-endian. One hash (`XXH3-64`) and one file-level
 checksum (`CRC32C` trailer, verified on demand via `FIDX_OPEN_VERIFY` /
 `fidx_verify_file`, never on the hot lookup path).
 
-## Information-Theoretic Design (Zero Redundancy)
+## Information-Theoretic Design (BFI-Class Storage + Sub-RG Page Pushdown)
 
-1. **No redundant Bloom filter**: A separate Bloom filter duplicates membership
-   information already present in the 16-bit fingerprint table. Instead, FIDX
-   splits buckets into **Structure-of-Arrays (`TAGS` || `REFS`)** with `fp == 0`
-   reserved as the **EMPTY sentinel** (real `0` maps to `1`, preserving
-   15.99998 bits of entropy):
-   - **Miss**: touches **only 1 cache line** (32 B in `TAGS`), runs 1 AVX2
-     `VPCMPEQW` (or 2 SSE2 `PCMPEQW`), sees `tags[15] == 0`, and stops without
-     ever touching `REFS` — **0.02% FPR** (50× tighter than a 10-bit Bloom!).
-   - **Hit**: the exact `(bucket, slot)` is already known → 1 direct load from
-     `REFS` (zero separate Bloom probe).
-2. **Entropy-adaptive `REF16` mode**: When a row group has `rows <= 65,536` and
-   all keys are unique (`K == 1`), `REFS` stores **16-bit row IDs** (`2 B/slot`
-   instead of `4 B/slot`), approaching the Shannon lower bound (`~4.5 B/row`).
-3. **1-byte header for short postings (`2 <= K < 128`)**: Eliminates 16-byte
-   skip-frame header waste on short postings; long postings (`K >= 128`) use
-   `0x80` + 16-byte skip header + 4-lane BP128 for O(log K) frame-skipping.
-4. **Selection Pushdown & Entropy-Grounded Thresholds (`3/100` and `1/1000`)**:
-   - **Omitted slot (`K > 3/100 * N`)**: `REF32` encodes `0x40000000 | K` —
-     **zero row IDs stored**, exact `row_count` preserved for cardinality
-     estimation in 0 posting bytes.
-   - **AND-chain pushdown cutoff (`final_count > 1/1000 * N`)**: `fidx_and_into`
-     and `fidx_select_and` return `FIDX_UNAVAILABLE` (with exact `out_count`),
-     instructing the Parquet engine **not to push down** and to scan the row
-     group sequentially instead.
-   - **Information-theoretic duality**: For Parquet data pages holding
-     $r_{\text{page}} \approx 1{,}000$ rows each, the Bernoulli expected page
-     hit fraction for scattered selectivity $p = K/N$ is
-     $P_{\text{hit}} = 1 - (1 - p)^{r_{\text{page}}} \approx 1 - e^{-p \cdot r_{\text{page}}}$.
-     At $p = 1/1000$, $P_{\text{hit}} = 63.2\%$ (the random-seek vs sequential
-     scan crossover). Two independent predicates at the storage cutoff
-     $p_1 = p_2 = 3/100$ intersect to $p_1 p_2 = 0.0009 < 1/1000$ — making
-     `3/100` (per-slot storage) and `1/1000` (final selection pushdown) exact
-     mathematical duals. When `PAGE_MAP` provides the exact page count $M$,
-     `fidx_should_pushdown(K, N, M)` evaluates $K / M \le \ln 2 \approx 0.69$.
+Parquet skips I/O at **data-page / block granularity**, not single-row
+granularity. Instead of storing 32-bit row IDs + multi-byte postings
+(`8–12 B/key`), FIDX divides each row group into **63 blocks (`0..62`)** and
+encodes every column/group as a **16-bit 3-wise Binary Fuse Map**
+(`~2.26 bytes / distinct key`):
+
+- **Each `u16` slot stores `(fp10 << 6) | blk6`**:
+  - `fp10` (bits `6..15`): 10-bit fingerprint → **0.097% FPR** (10× tighter
+    than BFI5's 1% Bloom filter).
+  - `blk6` (bits `0..5`):
+    - `0..62`: **single-block key** — exact block ID recovered in the same 3
+      array loads + 2 XORs (**~13–19 ns/group**, 0 overflow bytes, skips
+      62/63 = **98.4%** of the row group!).
+    - `63`: **multi-block overflow sentinel** — binary searches the compact
+      sorted `(u64 hash, u64 block_mask)` `OVERFLOW` section (keys spanning
+      `> 31` blocks store `FX_ALL_BLOCKS` and fall back to sequential scan).
+- **Multi-column `AND` (`fidx_and_blocks`)**: a single 1-cycle bitwise `&`
+  across 63-bit block masks — zero posting decoding, zero heap allocations.
 
 ## Container Layout (Dynamic Section Directory)
 
@@ -62,10 +46,9 @@ checksum (`CRC32C` trailer, verified on demand via `FIDX_OPEN_VERIFY` /
 | Dynamic Section Directory (S * 24 bytes)                          |
 |   { u32 type, u32 flags, u64 offset, u64 size } x S               |
 |     type 1 = ROWS      (G * u32 Parquet row counts)               |
-|     type 2 = COLUMNS   (C sorted column descriptors + G * 12 B)   |
-|     type 3 = TAGS      (Contiguous 32B blocks: 16 * u16 fp16)     |
-|     type 4 = REFS      (Parallel 16*u16 [REF16] or 16*u32 [REF32])|
-|     type 5 = POSTINGS  (Compact 1B-short SVB / 0x80 skip BP128)   |
+|     type 2 = COLUMNS   (C sorted column descriptors + G * 16 B)   |
+|     type 3 = FUSE      (Contiguous u16 3-wise Binary Fuse tables) |
+|     type 4 = OVERFLOW  (Sorted (u64 hash, u64 mask) multi-block)  |
 |     type 6 = PAGE_MAP  (Optional embedded Parquet page directory) |
 +-------------------------------------------------------------------+
 | Contiguous Section Payloads                                       |

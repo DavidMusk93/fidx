@@ -19,6 +19,7 @@ add_library(fidx
   src/codec.c
   src/build.c
   src/lookup.c)
+target_link_libraries(fidx PRIVATE m)
 target_include_directories(fidx PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")

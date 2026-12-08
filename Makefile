@@ -19,10 +19,10 @@ build/libfidx.a: $(OBJS)
 	ar rcs $@ $^
 
 build/libfidx.so: $(OBJS)
-	$(CC) -shared $(OBJS) -o $@
+	$(CC) -shared $(OBJS) -lm -o $@
 
 build/fidx-dst: tests/dst.c build/libfidx.a
-	$(CC) $(CFLAGS) $(INC) tests/dst.c build/libfidx.a -o $@
+	$(CC) $(CFLAGS) $(INC) tests/dst.c build/libfidx.a -lm -o $@
 
 test: build/fidx-dst
 	./build/fidx-dst 1
