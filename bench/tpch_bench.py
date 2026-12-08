@@ -88,12 +88,13 @@ def load_lib(path: Path):
     lib.fidx_scratch_close.argtypes = [ct.c_void_p]
     lib.fidx_lookup_into.argtypes = [
         ct.c_void_p, ct.c_uint32, ct.c_uint32, ct.c_int,
-        ct.c_void_p, ct.c_size_t, ct.c_void_p, ct.POINTER(FidxRows),
+        ct.c_void_p, ct.c_size_t, ct.c_void_p,
+        ct.POINTER(ct.c_uint32), ct.c_uint32, ct.POINTER(ct.c_uint32),
     ]
     lib.fidx_lookup_into.restype = ct.c_int
     lib.fidx_and_into.argtypes = [
         ct.c_uint32, ct.c_uint32, ct.POINTER(FidxTerm), ct.c_size_t,
-        ct.c_void_p, ct.POINTER(FidxRows),
+        ct.c_void_p, ct.POINTER(ct.c_uint32), ct.c_uint32, ct.POINTER(ct.c_uint32),
     ]
     lib.fidx_and_into.restype = ct.c_int
     return lib
@@ -257,19 +258,20 @@ def bench_table(lib, name: str, parquet_path: Path, sidecar_path: Path, columns:
     check(lib.fidx_scratch_open(ct.byref(sc)), "scratch_open")
     check(lib.fidx_scratch_reserve(sc, max(counts), 8), "scratch_reserve")
 
+    max_grows = max(counts)
+    out_buf = (ct.c_uint32 * max_grows)()
+    out_cnt = ct.c_uint32(0)
+
     def run_index_query(readers, q):
-        total = 0
         hits = []
         if len(q["terms"]) == 1:
             col, val = q["terms"][0]
             kb = val.encode()
             r = readers[col]
-            out = FidxRows()
             for g, nr in enumerate(counts):
-                rc = lib.fidx_lookup_into(r, g, nr, FIDX_EQ, kb, len(kb), sc, ct.byref(out))
-                if rc == FIDX_OK and out.count:
-                    total += out.count
-                    hits.append((g, [out.rows[i] for i in range(out.count)]))
+                rc = lib.fidx_lookup_into(r, g, nr, FIDX_EQ, kb, len(kb), sc, out_buf, max_grows, ct.byref(out_cnt))
+                if rc == FIDX_OK and out_cnt.value:
+                    hits.append((g, [out_buf[i] for i in range(out_cnt.value)]))
         else:
             t_arr = (FidxTerm * len(q["terms"]))()
             kbufs = []
@@ -277,12 +279,10 @@ def bench_table(lib, name: str, parquet_path: Path, sidecar_path: Path, columns:
                 kb = ct.create_string_buffer(val.encode())
                 kbufs.append(kb)
                 t_arr[ti] = FidxTerm(readers[col], FIDX_EQ, ct.addressof(kb), len(val))
-            out = FidxRows()
             for g, nr in enumerate(counts):
-                rc = lib.fidx_and_into(g, nr, t_arr, len(q["terms"]), sc, ct.byref(out))
-                if rc == FIDX_OK and out.count:
-                    total += out.count
-                    hits.append((g, [out.rows[i] for i in range(out.count)]))
+                rc = lib.fidx_and_into(g, nr, t_arr, len(q["terms"]), sc, out_buf, max_grows, ct.byref(out_cnt))
+                if rc == FIDX_OK and out_cnt.value:
+                    hits.append((g, [out_buf[i] for i in range(out_cnt.value)]))
         return hits
 
     # Cold index queries
