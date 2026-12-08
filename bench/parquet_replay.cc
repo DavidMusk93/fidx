@@ -641,16 +641,23 @@ Buffer gather(File &file, const std::vector<Range> &ranges, Metrics &io) {
   return Buffer(std::move(joined));
 }
 
+struct RowRange {
+  uint32_t first;
+  uint32_t end;
+};
+
 struct Selection {
   Rows rows;
+  std::vector<RowRange> ranges;
   bool all = false;
-  bool active() const { return all || !rows.empty(); }
+  bool active() const { return all || !rows.empty() || !ranges.empty(); }
 };
 
 struct Probe {
   const bw_term *term;
   Selection *selection;
   Rows::const_iterator cursor;
+  size_t range_cursor;
   Rows kept;
   bool enabled;
 };
@@ -694,6 +701,20 @@ void refine(File &file, const Chunk &chunk, std::vector<Probe> &probes,
     if (probe.selection->all) {
       std::fill(needed.begin(), needed.end(), true);
       break;
+    }
+    if (!probe.selection->ranges.empty()) {
+      auto &ranges = std::as_const(probe.selection->ranges);
+      size_t r = 0;
+      for (size_t p = 0; p < chunk.data.size() && r < ranges.size(); ++p) {
+        auto &page = chunk.data[p];
+        while (r < ranges.size() && ranges[r].end <= page.first)
+          ++r;
+        if (r < ranges.size() && ranges[r].first < page.end)
+          needed[p] = true;
+      }
+      require(ranges.back().end <= chunk.rows,
+              "candidate lies outside row group");
+      continue;
     }
     auto &candidates = std::as_const(probe.selection->rows);
     auto at = candidates.begin();
@@ -745,6 +766,16 @@ void refine(File &file, const Chunk &chunk, std::vector<Probe> &probes,
                       probe.kept.push_back(row);
                       return;
                     }
+                    if (!probe.selection->ranges.empty()) {
+                      auto &ranges = std::as_const(probe.selection->ranges);
+                      while (probe.range_cursor < ranges.size() &&
+                             ranges[probe.range_cursor].end <= row)
+                        ++probe.range_cursor;
+                      if (probe.range_cursor < ranges.size() &&
+                          row >= ranges[probe.range_cursor].first)
+                        probe.kept.push_back(row);
+                      return;
+                    }
                     auto last = probe.selection->rows.cend();
                     if (probe.cursor != last && *probe.cursor < row)
                       probe.cursor = std::lower_bound(probe.cursor, last, row);
@@ -757,6 +788,7 @@ void refine(File &file, const Chunk &chunk, std::vector<Probe> &probes,
   }
   for (auto &probe : probes) {
     probe.selection->all = false;
+    probe.selection->ranges.clear();
     probe.selection->rows = std::move(probe.kept);
   }
 }
@@ -839,18 +871,6 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
     readers.emplace_back(raw, fidx_reader_close);
   }
   io.reader_open_s = seconds(reader_start);
-  fidx_scratch *raw = nullptr;
-  check(fidx_scratch_open(&raw));
-  std::unique_ptr<fidx_scratch, decltype(&fidx_scratch_close)> scratch(
-      raw, fidx_scratch_close);
-  const uint32_t capacity =
-      *std::max_element(work.rows, work.rows + work.groups);
-  const bool kHasAnd =
-      std::any_of(work.queries, work.queries + work.query_count,
-                  [](const bw_query &query) { return query.count > 1; });
-  if (kHasAnd)
-    check(fidx_scratch_reserve(raw, capacity, BW_COLS));
-  std::unique_ptr<uint32_t[]> result(new uint32_t[capacity]);
   Hits hits(work.query_count);
   for (uint32_t g = 0; g < work.groups; ++g) {
     std::vector<Selection> candidates(work.query_count);
@@ -863,22 +883,35 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
                     static_cast<fidx_predicate>(term.predicate), term.key,
                     term.size};
       }
-      uint32_t count = 0;
+      uint64_t mask = 0;
       auto probe_start = Clock::now();
       auto status = query.count == 1
-                        ? fidx_lookup_into(terms[0].index, g, work.rows[g],
-                                           terms[0].predicate, terms[0].key,
-                                           terms[0].key_size, raw, result.get(),
-                                           capacity, &count)
-                        : fidx_and_into(g, work.rows[g], terms, query.count,
-                                        raw, result.get(), capacity, &count);
+                        ? fidx_lookup_blocks(terms[0].index, g, work.rows[g],
+                                             terms[0].predicate, terms[0].key,
+                                             terms[0].key_size, &mask)
+                        : fidx_and_blocks(g, work.rows[g], terms, query.count,
+                                          &mask);
       io.lookup_s += seconds(probe_start);
       if (status == FIDX_OK) {
         ++io.index_groups;
-        io.candidates += count;
-        io.empty_selections += count == 0;
-        if (count)
-          candidates[q].rows.assign(result.get(), result.get() + count);
+        if (mask == 0) {
+          ++io.empty_selections;
+        } else {
+          struct RangeCollector {
+            std::vector<RowRange> *ranges;
+            uint64_t count;
+          } collector{&candidates[q].ranges, 0};
+          fidx_emit_ranges(
+              work.rows[g], mask,
+              [](void *ctx, uint32_t start_row, uint32_t end_row) -> bool {
+                auto *c = static_cast<RangeCollector *>(ctx);
+                c->ranges->push_back({start_row, end_row});
+                c->count += end_row - start_row;
+                return true;
+              },
+              &collector);
+          io.candidates += collector.count;
+        }
       } else {
         require(status == FIDX_UNAVAILABLE, fidx_status_string(status));
         ++io.fallback_groups;
@@ -901,7 +934,7 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
           auto &term = query.terms[t];
           if (term.column == col)
             probes.push_back(
-                {&term, &selection, selection.rows.cbegin(), {}, true});
+                {&term, &selection, selection.rows.cbegin(), 0, {}, true});
         }
       }
       if (!probes.empty()) {

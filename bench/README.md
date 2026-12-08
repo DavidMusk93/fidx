@@ -64,14 +64,17 @@ FIDX APIs and are separate from this supported replay path.
 Both replay arms require exact ordered rows and `result_digest` to match
 `oracle.rows`. A source-bound standalone `.fidx` contains all column indexes
 and a compressed-page map recorded during the build's decode pass. Replay
-uses the current column-writer, file, copied-page-map and caller-owned row
-APIs. Sidecar identity uses the Parquet file size and SHA-256 of its footer.
+uses the current column-writer, file, copied-page-map, and 62-block Dual Binary
+Fuse selection APIs (`fidx_lookup_blocks`, `fidx_and_blocks`, `fidx_emit_ranges`).
+Sidecar identity uses the Parquet file size and SHA-256 of its footer.
 The private workload separately records the full source-file SHA-256.
 
 ## Selection and decoding
 
-The indexed arm obtains row candidates and intersects conjunctions through
-`fidx_and_into` before reading Parquet. Empty selections avoid data-page reads.
+The indexed arm obtains 62-bit sub-row-group block masks and intersects
+conjunctions through `fidx_lookup_blocks` / `fidx_and_blocks`, then emits
+coalesced `[start_row, end_row)` ranges via `fidx_emit_ranges` before reading
+Parquet. Empty selections avoid data-page reads.
 Unavailable indexes or declined pushdown fall back to exact Parquet filtering;
 corrupt sidecar opens fail. Dictionary-only columns are evaluated first.
 Surviving row selections choose compressed pages, adjacent ranges are merged,
