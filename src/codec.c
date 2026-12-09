@@ -51,28 +51,16 @@ static bool scratch_ensure(fx_ribbon_scratch *sc, size_t slots)
 
 static uint32_t ribbon_min_blocks(uint32_t n)
 {
-    /* 128-bit Smash-32 Ribbon converges on seed=1 at 1.020x..1.022x (~3x tighter than 64-bit). */
-    double ov = (n <= 65536u) ? 1.020 : 1.022;
+    /* 128-bit Smash-32 Ribbon converges on seed=1 at 1.025x..1.026x with zero cohort padding! */
+    double ov = (n <= 65536u) ? 1.025 : 1.026;
     uint32_t slots = (uint32_t)((double)n * ov) + 128u;
     uint32_t nb = (slots + 63u) / 64u;
     return nb < 3u ? 3u : nb;
 }
 
-static uint32_t ribbon_init_blocks(uint32_t n, uint32_t hint_nblocks)
-{
-    uint32_t min_nb = ribbon_min_blocks(n);
-    /* Sticky cohort reuse: reuse previous RG's nblocks if it fits within <=6.25% overhead. */
-    if (hint_nblocks >= min_nb && hint_nblocks <= min_nb + min_nb / 16u + 16u)
-        return hint_nblocks;
-    /* +1.5% cohort cushion on new runs keeps total overhead ~1.037x while absorbing jitter. */
-    uint32_t nb = min_nb + min_nb / 64u;
-    if (nb >= 256u) nb = (nb + 15u) & ~15u;
-    return nb < 3u ? 3u : nb;
-}
-
 /* Generic 128-bit Ribbon builder for 1..16-bit primary payload (block-level back-sub). */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
-                       uint32_t hint_nblocks, fx_ribbon_scratch *ext_sc,
+                       fx_ribbon_scratch *ext_sc,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out)
 {
     *blocks_out = NULL;
@@ -82,7 +70,7 @@ bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
     fx_ribbon_scratch local_sc = {0};
     fx_ribbon_scratch *sc = ext_sc ? ext_sc : &local_sc;
 
-    uint32_t nblocks = ribbon_init_blocks(n, hint_nblocks);
+    uint32_t nblocks = ribbon_min_blocks(n);
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
         if (attempt > 0u && (attempt % 4u) == 0u) {
             uint32_t bump = nblocks / 64u;

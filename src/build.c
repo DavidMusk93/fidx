@@ -46,8 +46,6 @@ struct fidx_col_writer {
     uint32_t kv2_cap;
     fx_ribbon_scratch scratch;
     uint32_t entry_count;
-    uint32_t prev_r1_nblocks;
-    uint8_t prev_blk_bits;
     bool prev_high_card;
     fidx_group_stats stats;
     bool active;
@@ -185,7 +183,6 @@ static void emit_key(uint64_t h, uint64_t mask, uint8_t blk_bits, uint32_t fp_bi
 
 static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint32_t group_rows,
                                         const uint32_t *page_ends, uint32_t page_count,
-                                        uint32_t hint_nblocks, uint8_t hint_blk_bits,
                                         fidx_col_writer *ws,
                                         fx_group_layout *layout, fidx_group_stats *stats,
                                         uint64_t **out_r1, uint64_t **out_r2,
@@ -332,9 +329,8 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
 
     uint64_t *r1 = NULL, *r2 = NULL;
     fx_ribbon_desc d1 = {0}, d2 = {0};
-    uint32_t nb_hint = (blk_bits == hint_blk_bits) ? hint_nblocks : 0u;
     fx_ribbon_scratch *sc = ws ? &ws->scratch : NULL;
-    bool ok = fx_ribbon_build16(kv1, distinct, fx_r1_bits(blk_bits), nb_hint, sc, &r1, &d1);
+    bool ok = fx_ribbon_build16(kv1, distinct, fx_r1_bits(blk_bits), sc, &r1, &d1);
     if (ok && multi) ok = fx_ribbon_build64(kv2, multi, fx_r2_bits(blk_bits), sc, &r2, &d2);
     if (!ws) { free(kv1); free(kv2); }
     if (!ok) { free(r1); free(r2); return FIDX_NOMEM; }
@@ -522,8 +518,7 @@ fidx_status fidx_col_writer_end(fidx_col_writer *w)
     fx_group_layout layout;
     uint32_t bucket_ends[FIDX_BLOCKS];
     fidx_status st = encode_group_entries(w->entries, w->entry_count, w->rows[w->next],
-                                          w->page_ends, w->page_count,
-                                          w->prev_r1_nblocks, w->prev_blk_bits, w,
+                                          w->page_ends, w->page_count, w,
                                           &layout, &w->stats, &r1, &r2, bucket_ends);
     if (st == FIDX_OK) {
         size_t b1 = fx_ribbon_bytes(layout.r1.nblocks, fx_r1_bits(layout.blk_bits));
@@ -535,10 +530,6 @@ fidx_status fidx_col_writer_end(fidx_col_writer *w)
     }
     free(r1); free(r2);
     if (st != FIDX_OK) { w->poisoned = true; return st; }
-    if (layout.r1.nblocks >= 2u) {
-        w->prev_r1_nblocks = layout.r1.nblocks;
-        w->prev_blk_bits = layout.blk_bits;
-    }
     w->layouts[w->next++] = layout;
     return FIDX_OK;
 }
@@ -566,7 +557,7 @@ fidx_status fidx_build_group(const fidx_col_writer *w, uint32_t group,
     if (!bg) { free(entries); return FIDX_NOMEM; }
     bg->group = group;
     uint32_t dummy_ends[FIDX_BLOCKS];
-    fidx_status st = encode_group_entries(entries, n, rows, NULL, 0, 0u, 0u, NULL,
+    fidx_status st = encode_group_entries(entries, n, rows, NULL, 0, NULL,
                                           &bg->layout, &bg->stats,
                                           &bg->ribbon1, &bg->ribbon2, dummy_ends);
     free(entries);
@@ -681,31 +672,19 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
             !fx_buf_append(&col_sec, w->pipe_text, plen)) {
             free(col_sec.p); free(sorted); return FIDX_NOMEM;
         }
-        for (uint32_t g = 0; g < groups;) {
-            uint32_t run = 1u;
-            if (w->layouts[g].r1.nblocks >= 2u) {
-                while (g + run < groups &&
-                       w->layouts[g + run].r1.nblocks == w->layouts[g].r1.nblocks &&
-                       w->layouts[g + run].r1.seed == w->layouts[g].r1.seed &&
-                       w->layouts[g + run].blk_bits == w->layouts[g].blk_bits)
-                    ++run;
+        for (uint32_t g = 0; g < groups; ++g) {
+            const fx_group_layout *gl = &w->layouts[g];
+            uint32_t seed_bits = ((uint32_t)gl->blk_bits << 24) |
+                                 (gl->exact_pages ? FX_FLAG_EXACT_PAGES : 0u) |
+                                 (gl->r1.seed & FX_SEED_MASK);
+            uint8_t gd[FX_GROUP_DESC];
+            fx_put32(gd + 0,  gl->r1.nblocks);
+            fx_put32(gd + 4,  seed_bits);
+            fx_put32(gd + 8,  gl->r2.nblocks);
+            fx_put32(gd + 12, gl->r2.seed);
+            if (!fx_buf_append(&col_sec, gd, sizeof(gd))) {
+                free(col_sec.p); free(sorted); return FIDX_NOMEM;
             }
-            for (uint32_t k = 0; k < run; ++k) {
-                const fx_group_layout *gl = &w->layouts[g + k];
-                uint32_t seed_bits = ((uint32_t)gl->blk_bits << 24) |
-                                     (run >= 2u ? FX_FLAG_INTERLEAVED : 0u) |
-                                     (gl->exact_pages ? FX_FLAG_EXACT_PAGES : 0u) |
-                                     (gl->r1.seed & FX_SEED_MASK);
-                uint8_t gd[FX_GROUP_DESC];
-                fx_put32(gd + 0,  gl->r1.nblocks);
-                fx_put32(gd + 4,  seed_bits);
-                fx_put32(gd + 8,  gl->r2.nblocks);
-                fx_put32(gd + 12, gl->r2.seed);
-                if (!fx_buf_append(&col_sec, gd, sizeof(gd))) {
-                    free(col_sec.p); free(sorted); return FIDX_NOMEM;
-                }
-            }
-            g += run;
         }
         f_total += w->fuse1.n;
         o_total += w->fuse2.n;
@@ -771,41 +750,42 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
               write_all(fd, sec_raw, (size_t)sc * FX_SEC_ENTRY, &crc);
     if (ok && rows_bytes) ok = write_all(fd, (const uint8_t *)rows, (size_t)rows_bytes, &crc);
     if (ok && col_sec.n) ok = write_all(fd, col_sec.p, col_sec.n, &crc);
+    /* Write RIBBON1 in 256 proportional stripes per column so ALL RGs (regardless of nblocks!)
+     * co-locate at the same fractional hash position -> 1 single contiguous disk read per file! */
+    uint8_t *wbuf = malloc(65536u);
+    size_t *g_off = groups ? malloc((size_t)groups * sizeof(*g_off)) : NULL;
+    if (!wbuf || (groups && !g_off)) ok = false;
     for (size_t i = 0; ok && i < column_count; ++i) {
         fidx_col_writer *w = sorted[i];
+        if (!w->fuse1.n) continue;
         size_t pos = 0;
-        for (uint32_t g = 0; ok && g < groups;) {
-            uint32_t run = 1u;
-            if (w->layouts[g].r1.nblocks >= 2u) {
-                while (g + run < groups &&
-                       w->layouts[g + run].r1.nblocks == w->layouts[g].r1.nblocks &&
-                       w->layouts[g + run].r1.seed == w->layouts[g].r1.seed &&
-                       w->layouts[g + run].blk_bits == w->layouts[g].blk_bits)
-                    ++run;
-            }
-            size_t b1 = fx_ribbon_bytes(w->layouts[g].r1.nblocks, fx_r1_bits(w->layouts[g].blk_bits));
-            if (run == 1u) {
-                if (b1) ok = write_all(fd, w->fuse1.p + pos, b1, &crc);
-                pos += b1;
-            } else {
-                /* Band-interleave K groups block-by-block so all K RGs share 1 OS page! */
-                size_t blk_bytes = (size_t)fx_r1_bits(w->layouts[g].blk_bits) * 8u;
-                uint32_t total_blks = w->layouts[g].r1.nblocks + 1u;
-                uint8_t *stripe = malloc((size_t)run * blk_bytes);
-                if (!stripe) { ok = false; break; }
-                for (uint32_t blk = 0; ok && blk < total_blks; ++blk) {
-                    for (uint32_t k = 0; k < run; ++k)
-                        memcpy(stripe + (size_t)k * blk_bytes,
-                               w->fuse1.p + pos + (size_t)k * b1 + (size_t)blk * blk_bytes,
-                               blk_bytes);
-                    ok = write_all(fd, stripe, (size_t)run * blk_bytes, &crc);
-                }
-                free(stripe);
-                pos += (size_t)run * b1;
-            }
-            g += run;
+        for (uint32_t g = 0; g < groups; ++g) {
+            g_off[g] = pos;
+            pos += fx_ribbon_bytes(w->layouts[g].r1.nblocks, fx_r1_bits(w->layouts[g].blk_bits));
         }
+        size_t wfill = 0;
+        for (uint32_t k = 0; ok && k < FX_STRIPES; ++k) {
+            for (uint32_t g = 0; ok && g < groups; ++g) {
+                uint32_t nb = w->layouts[g].r1.nblocks;
+                if (!nb) continue;
+                uint32_t tblks = nb + 1u;
+                uint32_t s0 = fx_stripe_start(tblks, k);
+                uint32_t s1 = fx_stripe_start(tblks, k + 1u);
+                if (s1 <= s0) continue;
+                size_t blk_bytes = (size_t)fx_r1_bits(w->layouts[g].blk_bits) * 8u;
+                const uint8_t *src = w->fuse1.p + g_off[g] + (size_t)s0 * blk_bytes;
+                size_t len = (size_t)(s1 - s0) * blk_bytes;
+                if (wfill + len > 65536u) {
+                    if (wfill) { ok = write_all(fd, wbuf, wfill, &crc); wfill = 0; }
+                    if (ok && len >= 65536u) { ok = write_all(fd, src, len, &crc); continue; }
+                }
+                if (ok) { memcpy(wbuf + wfill, src, len); wfill += len; }
+            }
+        }
+        if (ok && wfill) ok = write_all(fd, wbuf, wfill, &crc);
     }
+    free(wbuf);
+    free(g_off);
     for (size_t i = 0; ok && i < column_count; ++i)
         if (sorted[i]->fuse2.n) ok = write_all(fd, sorted[i]->fuse2.p, sorted[i]->fuse2.n, &crc);
     if (ok && b_total) {

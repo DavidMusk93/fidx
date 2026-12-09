@@ -15,10 +15,10 @@ enum {
     FX_CRC_BYTES      = 4,
     FX_COLUMN_MAX     = 4096,
     FX_PIPE_MAX       = 64,
-    FX_SMASH          = 32u
+    FX_SMASH          = 32u,
+    FX_STRIPES        = 256u
 };
 
-#define FX_FLAG_INTERLEAVED UINT32_C(0x00800000)
 #define FX_FLAG_EXACT_PAGES UINT32_C(0x00400000)
 #define FX_SEED_MASK        UINT32_C(0x003fffff)
 
@@ -147,9 +147,20 @@ static inline void fx_ribbon_scratch_free(fx_ribbon_scratch *sc)
     *sc = (fx_ribbon_scratch){0};
 }
 
+/* Proportional stripe partitioning (256 stripes, exact O(1) bijection for any total_blks >= 1). */
+static inline uint32_t fx_stripe_start(uint32_t total_blks, uint32_t k)
+{
+    return (uint32_t)(((uint64_t)k * (uint64_t)total_blks) >> 8);
+}
+
+static inline uint32_t fx_block_stripe(uint32_t total_blks, uint32_t b)
+{
+    return (uint32_t)((((uint64_t)(b + 1u) << 8) - UINT64_C(1)) / (uint64_t)total_blks);
+}
+
 /* Generic bit-sliced 128-bit Ribbon builders (in codec.c). */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
-                       uint32_t hint_nblocks, fx_ribbon_scratch *sc,
+                       fx_ribbon_scratch *sc,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out);
 bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
                        fx_ribbon_scratch *sc,

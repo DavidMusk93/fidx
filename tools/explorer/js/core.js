@@ -211,41 +211,42 @@ export class FidxFileView {
       const pipeline = parsePipeline(pipelineText);
       const groups = [];
       let colF1 = 0, colF2 = 0;
-      for (let g = 0; g < groupCount;) {
+      const colR1Base = f1Off;
+      for (let g = 0; g < groupCount; g++) {
         const nb1 = u32(colBytes, cp), sb1 = u32(colBytes, cp + 4);
         const blkBits = sb1 >>> 24;
-        const isInter = (sb1 & 0x00800000) !== 0;
+        const exactPages = (sb1 & 0x00400000) !== 0;
         const seed1 = sb1 & 0x003fffff;
         const fpBits = blkBits === 4 ? 8 : 9;
         const r1Bits = fpBits + blkBits;
-        let run = 1;
-        if (isInter && nb1 >= 2) {
-          while (g + run < groupCount) {
-            const np = cp + run * 16;
-            const nNb = u32(colBytes, np), nSb = u32(colBytes, np + 4);
-            if ((nSb & 0x00800000) === 0 || nNb !== nb1 || (nSb >>> 24) !== blkBits || (nSb & 0x003fffff) !== seed1) break;
-            run++;
-          }
-        }
         const blkBytes = r1Bits * 8;
         const b1Each = ribbonBytes(nb1, r1Bits);
-        const runBase = f1Off;
-        for (let k = 0; k < run; k++) {
-          const kSb = u32(colBytes, cp + 4);
-          const exactPages = (kSb & 0x00400000) !== 0;
-          const f1 = { nblocks: nb1, seed: seed1, blkBits, fpBits, rBits: r1Bits, stride: run * blkBytes, runLen: run };
-          const f2 = { nblocks: u32(colBytes, cp + 8), seed: u32(colBytes, cp + 12), rBits: blkBits ? (1 << blkBits) : 0 };
-          cp += 16;
-          const b2 = ribbonBytes(f2.nblocks, f2.rBits);
-          const bk = exactPages ? ((1 << blkBits) - 1) * 4 : 0;
-          groups.push({ group: g + k, rows: rows[g + k], blkBits, exactPages, f1, f2,
-                        f1Off: runBase + k * blkBytes, f2Off, bkOff, b1: b1Each, b2 });
-          f2Off += b2; bkOff += bk; colF1 += b1Each; colF2 += b2;
-        }
-        f1Off += run * b1Each;
-        g += run;
+        const f1 = { nblocks: nb1, seed: seed1, blkBits, fpBits, rBits: r1Bits, stride: blkBytes, runLen: groupCount };
+        const f2 = { nblocks: u32(colBytes, cp + 8), seed: u32(colBytes, cp + 12), rBits: blkBits ? (1 << blkBits) : 0 };
+        cp += 16;
+        const b2 = ribbonBytes(f2.nblocks, f2.rBits);
+        const bk = exactPages ? ((1 << blkBits) - 1) * 4 : 0;
+        groups.push({ group: g, rows: rows[g], blkBits, exactPages, f1, f2,
+                      f1Off: colR1Base, f2Off, bkOff, b1: b1Each, b2 });
+        f1Off += b1Each; f2Off += b2; bkOff += bk; colF1 += b1Each; colF2 += b2;
       }
-      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2 });
+      const stripeOff = new Array(257);
+      const gStripeOff = new Array(groupCount * 256);
+      let cur = 0;
+      for (let k = 0; k < 256; k++) {
+        stripeOff[k] = cur;
+        for (let g = 0; g < groupCount; g++) {
+          gStripeOff[g * 256 + k] = cur;
+          const nb = groups[g].f1.nblocks;
+          if (!nb) continue;
+          const tblks = nb + 1;
+          const s0 = Math.floor((k * tblks) / 256);
+          const s1 = Math.floor(((k + 1) * tblks) / 256);
+          if (s1 > s0) cur += (s1 - s0) * groups[g].f1.rBits * 8;
+        }
+      }
+      stripeOff[256] = cur;
+      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2, colR1Base, stripeOff, gStripeOff });
     }
     return { name: this.name, size: this.size, magic, version, flags, secCount, sourceId,
              bodySize, groupCount, colCount, expectedCrc, sections, byType, rows, columns, view: this };
@@ -308,9 +309,16 @@ export class FidxFileView {
     };
     const r1 = ribbonRow(hash, gv.f1.seed, gv.f1.nblocks);
     const b1 = r1.start >>> 6, sh1 = BigInt(r1.start & 63), rsh1 = 63n - sh1;
-    const win0 = await this.read(gv.f1Off + b1 * gv.f1.stride, r1Bits * 8);
-    const win1 = await this.read(gv.f1Off + (b1 + 1) * gv.f1.stride, r1Bits * 8);
-    const win2 = await this.read(gv.f1Off + (b1 + 2) * gv.f1.stride, r1Bits * 8);
+    const tblks1 = gv.f1.nblocks + 1;
+    const r1BlkBytes = r1Bits * 8;
+    const r1BlkOff = blk => {
+      const k = Math.floor(((blk + 1) * 256 - 1) / tblks1);
+      const localB = blk - Math.floor((k * tblks1) / 256);
+      return col.colR1Base + col.gStripeOff[groupIdx * 256 + k] + localB * r1BlkBytes;
+    };
+    const win0 = await this.read(r1BlkOff(b1), r1BlkBytes);
+    const win1 = await this.read(r1BlkOff(b1 + 1), r1BlkBytes);
+    const win2 = await this.read(r1BlkOff(b1 + 2), r1BlkBytes);
     let val = 0;
     for (let j = 0; j < r1Bits; j++) {
       const w0 = u64(win0, j * 8), w1 = u64(win1, j * 8), w2 = u64(win2, j * 8);
