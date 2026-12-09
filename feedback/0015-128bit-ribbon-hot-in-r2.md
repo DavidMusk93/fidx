@@ -26,3 +26,29 @@ Supersedes `0014` at the new `HEAD` commit on `main`. C API (`fidx_emit_ranges`)
 - **Storage:** Total FIDX `< 53.0 MB` (`<= 1.43×` BFI5, down from `56.72 MB` in `0014`), with `BUCKETS` exact-page bounds reconciled.
 - **12/12 Sweep:** Preserve **12/12 cold** and **12/12 warm** wins over fresh BFI5 (especially `device_id` cold miss `< 10 ms` at `fp9`, 1-page `url_uri / sample_hit` `12,288` rows, and batch `>= 3.6×` cold / `>= 4.4×` warm).
 - **Build & Cohorts:** Report complete build time and per-column interleaved run coverage (note `w=128` trades ~1–2 s extra single-threaded build CPU for ~4–5 MB storage savings).
+
+## Decision & Verification Log
+
+Measured `70c67d5e9ab61d3f34ecb8916cfa3056ac1df831` with the unchanged
+0014 timed adapter source, freshly generated sidecars and the original
+14,051,789-row, 49-group TLB corpus. See the
+[report](../docs/reports/2026-12-09/ribbon128-hot-r2-vs-bfi5/report.md)
+and [results JSON](../docs/reports/2026-12-09/ribbon128-hot-r2-vs-bfi5/results.json).
+
+| Gate | 0014 | 0015 | Result |
+| --- | ---: | ---: | --- |
+| Ordered rows and digests; `fidx_verify_file`; CTest | 702/702; 9/9; 5/5 | 702/702; 9/9; 5/5 | Pass |
+| Total FIDX storage | 56,718,164 B | 53,517,772 B | Miss: <53,000,000 B |
+| Storage vs. BFI5 | 1.52955× | 1.44325× | Miss: ≤1.43× |
+| Isolated cold / warm wins | 12/12 / 12/12 | 12/12 / 12/12 | Pass by median |
+| `device_id` cold miss | 6.175 ms at fp10 for `blk_bits=3` | 6.046 ms at fp9 throughout | Pass: <10 ms |
+| URI sparse hit | 12,288 rows; 12.504 ms warm | 12,288 rows; 12.277 ms warm | Pass: one page per file in every trial |
+| Batch cold / warm speedup | 3.694× / 4.498× | 3.643× / 4.454× | Pass |
+| Complete FIDX build | 24.270 s | 25.536 s | Fresh BFI5: 23.397 s |
+| Interleaved layouts | 127/196 | 130/196 | Domain 44, URI 23, log 46, device 17 |
+
+Storage fell by 3,200,392 B (5.64%); `RIBBON1` fell by 3,203,072 B
+while `RIBBON2` and `BUCKETS` grew by 2,680 B combined. The audit
+reconciled all exact bucket ends with `PAGE_MAP`. Warm Q2 was a
+9 µs median win and won two of three paired trials. The report records
+the two storage misses and all per-file cohort run lengths.

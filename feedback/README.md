@@ -60,3 +60,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | [0012](0012-exact-pages-interleaved-ribbon-l1-dedup.md) | Real-Corpus Re-Run: Exact Parquet Page Buckets + Band-Interleaved RIBBON1 + L1 Low-Cardinality Dedup | P0 | wire-format, lookup, build, io, bench, parquet | done |
 | [0013](0013-unified-ranges-fp-tuning-sticky-cohorts.md) | Unified Range API, Cost-Weighted Fingerprints, and Sticky Cohort Interleaving | P0 | lookup, build, io, bench, parquet | done; two targets missed |
 | [0014](0014-zero-overhead-refinement-and-cohort-tuning.md) | Zero-Overhead Equality Refinement & Wider Sticky Cohort Interleaving | P0 | lookup, build, bench, parquet | done |
+| [0015](0015-128bit-ribbon-hot-in-r2.md) | 128-Bit Smash-32 Ribbon & Hot-in-RIBBON2 Channel Coding | P0 | wire-format, lookup, build, bench, parquet | done; storage caps missed |

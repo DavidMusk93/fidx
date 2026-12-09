@@ -1,0 +1,185 @@
+{
+  "schema": "fidx-ribbon128-hot-in-r2-source-provenance/v1",
+  "measured_fidx_commit": "70c67d5e9ab61d3f34ecb8916cfa3056ac1df831",
+  "prior_refinement_0014_measured_commit": "200ee424b1e1579c2290c1f39fd142ef49d85488",
+  "measured_source_sha256": {
+    "CMakeLists.txt": "e4a9083ca19c28261255807b5c09d775e9bdde62553606eeeb8d1ff8b297911a",
+    "include/fidx.h": "e168702a29a1339c877aaa88e75f5bd76ff961595e6a0c046ce91b9c0feeab2a",
+    "src/build.c": "32af9b51f446cb064b498fb853f28c1c13a8f08949b9c3de088e9a777e8f10aa",
+    "src/internal.h": "f32ec7ab8a8d17563777736c9dafddaf54ccde9add7738b8a68f80b167d37bca",
+    "src/codec.c": "7956d09055941e28c1231354b13721cf53cbb415a70c8acad6adae815811384a",
+    "src/lookup.c": "896c9bc1c9b79b409b371a19516e01772f1f0c450fd7e510f460e5ccacb4ccc2",
+    "bench/parquet_replay.cc": "2cac8c80d7f4a0684d6a15af7bf75d99585d87bbe6b1e3e5398a83b2374eb746",
+    "tools/explorer/test_parser.mjs": "b4e9fb5ad66fb13d5452bd71445f2a4b5cb1812468b44c143bb010ebd4caf4c0",
+    "tools/explorer/js/core.js": "8ce01e4c801753d5e6b49138489d1e3db1c6b91a93ffa45f7f9937d059e43f23",
+    "tools/explorer/js/demo.js": "3925bdd3e3523316823d78b0eb9b051a4c05f5ede346beac984880ac58a97cfb",
+    "docs/reports/2026-12-08/bfi5-four-column/code/parquet_support.h": "c2683d0e6531490814a405150cadee04ffd171e76a494e09940e3eb0e859b30d"
+  },
+  "generated_sources_sha256": {
+    "replay.cc": "946d2f6b940326c79cd5ca8e6dc6e5b9813f195c9f73ada6678af83b97a8f9aa",
+    "workload.cc": "b07048455af99ad1f94821420e4fd293ca37e060a62439faf2e09f9b70a561ee",
+    "workload.h": "971eb24847af3fa75dff7130d1e93b094d94449c8b039d48eb4d1d4d6ba16e42"
+  },
+  "matching_stock_regions_sha256": {
+    "decoder_and_refine": "2d5cd05b32a67bed2a4756c5f9948861bb5938416bb7dce07e39e3733f6d02de",
+    "indexed": "64991ad0e0187df8d2cc94a2321fc2c1b8c48b175fce340ae9e7d657231ec299"
+  },
+  "byte_identical_rebuilt_artifacts": {
+    "native/libfidx.a": "361f7339125b9b5da7985becec5621d2e71cc40048676a3eaeeb04f27f6ffea7",
+    "native/fidx-parquet-replay": "ed182e657900eb921a373cf4f64f9f93babd43a9da45b9dc43992c832dfd6c89",
+    "fidx-four-column-replay": "20b47f988b12452f30d1325d9349cb47d06982fd2d51027003c2e8524ce8edea"
+  },
+  "cmake_output_sha256": {
+    "libfidx.a": "361f7339125b9b5da7985becec5621d2e71cc40048676a3eaeeb04f27f6ffea7",
+    "fidx-parquet-replay": "ed182e657900eb921a373cf4f64f9f93babd43a9da45b9dc43992c832dfd6c89",
+    "fidx-dst": "f2d5632feebfa8307639e2522953c4f37f6b90f867ef90f2698447e3c4cc044f",
+    "fidx-workload-test": "69348387700afb33e2ceb243d8aa6cffd06012e23e395aa8b48518662fcd7cb7"
+  },
+  "executables": {
+    "fidx": "20b47f988b12452f30d1325d9349cb47d06982fd2d51027003c2e8524ce8edea",
+    "bfi": "fe1eef342bb41ddd07be941be2aea1ce82739156026c761c8c319bd23e3bfc15"
+  },
+  "corpus": {
+    "01": {
+      "parquet_sha256": "1e282d9c4b1079f45af64234e47be1ebbf04f5ac8a05bf804c41a2cc1c6c0b1d",
+      "rows": 4500000,
+      "row_groups": 15,
+      "four_chunk_bytes": 907422451,
+      "cases.json_sha256": "a22a3506a8576e2a9a1b7dffc492031118700aec74878c23494bce0cb5bb0712",
+      "workload.bin_sha256": "f9a107272e71421f716b2b446dfbd76cf3700e062f7279cac7a3b8dac001acbb",
+      "oracle.rows_sha256": "9cac35e64982cb4f4efc5bc94f75ed0c4bb84bc77be8c244d2fd7dab6bac2600"
+    },
+    "02": {
+      "parquet_sha256": "4707577cff53de3159a1c59d3ba90c4a14af1f3deed26bc21d42b540f4c0e018",
+      "rows": 4707060,
+      "row_groups": 17,
+      "four_chunk_bytes": 930262009,
+      "cases.json_sha256": "a10a24c56455d5f224b590d69e20711fecac6130037eec612927db6b6d62ec4f",
+      "workload.bin_sha256": "4533584dc8cf551e2f5083cb1ce54a558915b9bcc03c8335c28d9bf2f38410a8",
+      "oracle.rows_sha256": "d59ee7f7d7b5ea4082fbb26c63cd362ae08a36f4ecadaa8325f3de26af4d68bc"
+    },
+    "03": {
+      "parquet_sha256": "99dbe8ab2b0b37ffbf4b3191873d463f10e6ad9c73438f8a7d82e7537eab020e",
+      "rows": 4844729,
+      "row_groups": 17,
+      "four_chunk_bytes": 927730201,
+      "cases.json_sha256": "5f399d4d4076f38cd2de985b66651eb5aad6d5e89823c22ab7febd481f89ea64",
+      "workload.bin_sha256": "36d283632d735ec82c081b48d52d4043b78f96c9065afe0c16f898a150320b83",
+      "oracle.rows_sha256": "6f0224adb30b69be20f6e04f9ee5c2920305d1ca62d55bfc7f3b67e63ddbbeba"
+    }
+  },
+  "runtime_providers": {
+    "ld-linux-x86-64.so.2": "3e7cb1a5fa4d540f582dddfdb0c69958eca738ba8d60c0bbb6719f091192f33f",
+    "libarrow.so.800": "3ff7984242cdac4ca0a439721d4324940f5f3df0b4c4adac67ce97361c92381a",
+    "libc.so.6": "dedb887a5c49294ecd850d86728a0744c0e7ea780be8de2d4fc89f6948386937",
+    "libcrypto.so.1.1": "041659188019a9c023c9046b0c1c30e9672de9c27d4d76da03b192954d55cecb",
+    "libdl.so.2": "c60003f02517b92fafa2b06a3c8a7b18dccc4c17f1ad76b30f41445ea92bf178",
+    "libgcc_s.so.1": "7557f83a5769d557bdf0bfd81220e4af0c7c5bb7a2a61daf3af66918fe077e7a",
+    "libgflags.so.2.2": "13b506ef37e58c14119bacacfd8a22e7811a4d2b155f4e09513ce78dacd8cf3a",
+    "libglog.so.0": "5f554acae5d1572d4bd517b672053eecdbe756d0df545900b19f5386ad02233f",
+    "libjemalloc.so.2": "e09ae02a3f059eaf0f035e919db1853fa6f3b8420b0a7e7959b623094d276b5a",
+    "liblz4.so.1": "a00b610e031a9687eb643ab64132a88afbd89cc6417efede4d02a52972fc4e3a",
+    "liblzma.so.5": "5b8415cf12090162ee1086681eb2183c509962ffafed315225780a49aa35a205",
+    "libm.so.6": "b086093ac75af8a01454d29a8fd6ee8b32881b72d9d458d4dfccc8d2b07433c4",
+    "libparquet.so.800": "f72b1695677294edb2924ad6f0e9e25e5ab3c2c77e98cffa677165e5bf53202e",
+    "libpthread.so.0": "41301d838040c1d334362417ddfeb068a21f56b807d9f3b0081aec9c1730f6cc",
+    "libre2.so.9": "ae0b93bbb77603c1e286a7a644fc873ebf706a48e5bf975304e4c0ba037387d8",
+    "librt.so.1": "11211055deebaec92ceb507ec8dc356e7225abd2914b1a8be2a7a0f284ac7c87",
+    "libsnappy.so.1": "26e3a52a5dfca48c472cc9d852cf315b44254dbaa2ae75ce3312dd38fdab87d2",
+    "libstdc++.so.6": "b62f36dd7e4926c64debe131d5bc55e32abfd9fe3f6306c08388fcc43b50cce0",
+    "libunwind.so.8": "07241711415e746d476486ff1e2afc81ec5ede2ec435ccabfaa7e4c1e28ef949",
+    "libzstd.so.1": "9ce4e577c43f112a7c8a7d4b702d11d09d09e900154cd11d12564dc90314d929"
+  },
+  "loaded_runtime_names": {
+    "fidx": [
+      "/lib64/ld-linux-x86-64.so.2",
+      "libarrow.so.800",
+      "libc.so.6",
+      "libcrypto.so.1.1",
+      "libdl.so.2",
+      "libgcc_s.so.1",
+      "libgflags.so.2.2",
+      "libglog.so.0",
+      "libjemalloc.so.2",
+      "liblz4.so.1",
+      "liblzma.so.5",
+      "libm.so.6",
+      "libparquet.so.800",
+      "libpthread.so.0",
+      "libre2.so.9",
+      "librt.so.1",
+      "libsnappy.so.1",
+      "libstdc++.so.6",
+      "libunwind.so.8",
+      "libzstd.so.1"
+    ],
+    "bfi": [
+      "/lib64/ld-linux-x86-64.so.2",
+      "libarrow.so.800",
+      "libc.so.6",
+      "libcrypto.so.1.1",
+      "libdl.so.2",
+      "libgcc_s.so.1",
+      "libgflags.so.2.2",
+      "libglog.so.0",
+      "libjemalloc.so.2",
+      "liblz4.so.1",
+      "liblzma.so.5",
+      "libm.so.6",
+      "libparquet.so.800",
+      "libpthread.so.0",
+      "libre2.so.9",
+      "librt.so.1",
+      "libsnappy.so.1",
+      "libstdc++.so.6",
+      "libunwind.so.8",
+      "libzstd.so.1"
+    ]
+  },
+  "historical_bfi5_build_receipt_sha256": "6a12460a835abc2f24dd76a1d586db926f4a3bdaad9ca5c5e40481984a29e959",
+  "historical_bfi5_run_receipt_sha256": "13b495cee061733847d093f7e59201609c1ada62c65d818e816b569f3cefad75",
+  "historical_bfi5_cf_source_commit": "a308cb4604bd4b7e7c67848b4d48bb67eb5c51fa",
+  "native_fringedb_commit": "40547f42b157158fbe78597a7c032623e292e0e5",
+  "baseline_results_sha256": "ea33bc0d05d751997c5d69e08f7af99e6fc6249b849a7d59b8c26801642f222a",
+  "refinement_0014_results_sha256": "d2cf4d765425bb40a0fcf6fe1d6853a079d75b95dc5c241ce063ee8579311b68",
+  "refinement_0014_archive_sha256": "0f48217606fdedcfd6b25417ff3d4e4e73d7d84d0c1e75dbfa708045852bff80",
+  "environment": {
+    "affinity": [
+      8
+    ],
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8457C",
+    "filesystem": "ext4",
+    "compiler": "g++ (Debian 8.3.0-6) 8.3.0",
+    "cmake": "cmake version 3.28.3",
+    "host_glibc": "glibc 2.28",
+    "kernel_release": "5.15.198.bsk.1-amd64",
+    "page_size": 4096,
+    "execution": "host processes; pinned Tide ELF loader; LD_BIND_NOW=1"
+  },
+  "archive_members_sha256": {
+    "assemble.py": "9365b5a46f35af9325a6ee250b34708f1b7a97294b9256420e7b6d0273ec8a3d",
+    "audit-symbols.py": "cbbd63eb9d4844b84ad3b151e5660b11a1a33c17e285ae6343b31965105a21ac",
+    "build.log": "0e1cad2023201ba5bef4e1b216e479975f4f441a6ab94d5c5549cb2a6c682107",
+    "campaign.jsonl": "59bde2dd5c857964534598c4c4a76ead95dfaece66444fc47cb10b8e9d928c84",
+    "compare-ribbon128.py": "cc2dcd73d1dfc22079a0bf63473a0698bc2e4ddbf9d0272be5088fdaa9ffa2c4",
+    "compare-sticky.py": "edebe7b483678217e8b4e4bbd6feb0fb9a7ef237e15708b94217f773aee325e6",
+    "configure.log": "79721eb1e4b9bf21afd9fdae8467338d7cef18abeaae57cf5b1143eb225c2883",
+    "ctest.log": "d9a7d66008ccd89bac8ed57b9a601dfa2e054e0f16d5825294670a62697665ad",
+    "explorer-parser.log": "4fc389377422012c7c7e9162257ff399c7ef432a9ad914eecc57605dfc7e17a8",
+    "inspect-corpus.py": "0805c95bda23130ba2df0fb023df1c768b71a11fb2e1b1f4dd0dbebbdce2b2a9",
+    "measured-build.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "physical-columns.json": "b2bbff6bf0948b485be06d191cc58f028da0e5a623cd48e99b5bec5a289bb624",
+    "readback-interleaved.py": "7d07581f323fd6846455cf994acb122a9769641f23eddc1b721ef16f0e778504",
+    "rebuild-proof.json": "26aa3256f89f9c16ccf3ca63ab2167a7f71e932036bcd586c17acb4664f95531",
+    "rebuild-proof.py": "8359651a4060f84bc0f05dda0cf9e841953d31f4c5b85db84475c4c9c1fdfa5d",
+    "rebuild.log": "f4e6b8bebe9ce41742f0c29c431c027427e4e06f71b1d8d0313cda3469f9246f",
+    "rebuild.sh": "ad2ab9b630fc016925ef8f895c06048592251eab5871d1c41e870c949953ee02",
+    "run.py": "80e6c4fb49e3a8218e3e4d4c44da711989afb9662e52bfea117ffa151119ae3c",
+    "sidecar-readback.json": "6a33f574587e3bc6a4cce52a474cfbf30487cbd51c59403b7d05001f60541548",
+    "summarize.py": "d0941b82b5b31beafd4a5cbe70104162763fbf8588c4771f90591b3011057bd7",
+    "symbol-audit.json": "2ae54284810dce1efafebaa7c5d983d6a4de371e9d2f80da13e09f8dfbd8a058",
+    "verification.json": "ffa1a3f4fff354a4a868bce9ca18e5ef94a0c97a30d36ca53cd80dcacef12b30"
+  },
+  "evidence_archive_sha256": "1e16b16fc94e98ea3c6aac6540e4f1213fc5924dfa7c8fb454fef5a796b2b345",
+  "results_sha256": "e1fdf5e8f79ce9fb99b6a136116c08f0b45776e912ad423fba0ce27d16ba271d"
+}
