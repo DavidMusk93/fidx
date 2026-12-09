@@ -32,10 +32,27 @@ bool fx_buf_append(fx_buf *b, const void *src, size_t n)
     return true;
 }
 
+static bool scratch_ensure(fx_ribbon_scratch *sc, size_t slots)
+{
+    if (sc->slots_cap >= slots) {
+        memset(sc->rlo, 0, slots * sizeof(uint64_t));
+        memset(sc->rhi, 0, slots * sizeof(uint64_t));
+        memset(sc->rval, 0, slots * sizeof(uint64_t));
+        return true;
+    }
+    uint64_t *lo = calloc(slots, sizeof(uint64_t));
+    uint64_t *hi = calloc(slots, sizeof(uint64_t));
+    uint64_t *rv = calloc(slots, sizeof(uint64_t));
+    if (!lo || !hi || !rv) { free(lo); free(hi); free(rv); return false; }
+    free(sc->rlo); free(sc->rhi); free(sc->rval);
+    sc->rlo = lo; sc->rhi = hi; sc->rval = rv; sc->slots_cap = slots;
+    return true;
+}
+
 static uint32_t ribbon_min_blocks(uint32_t n)
 {
-    /* 128-bit Smash-32 Ribbon converges on seed=1 at ~1.025x..1.03x (~3x tighter than 64-bit). */
-    double ov = (n <= 65536u) ? 1.025 : 1.030;
+    /* 128-bit Smash-32 Ribbon converges on seed=1 at 1.020x..1.022x (~3x tighter than 64-bit). */
+    double ov = (n <= 65536u) ? 1.020 : 1.022;
     uint32_t slots = (uint32_t)((double)n * ov) + 128u;
     uint32_t nb = (slots + 63u) / 64u;
     return nb < 3u ? 3u : nb;
@@ -44,23 +61,26 @@ static uint32_t ribbon_min_blocks(uint32_t n)
 static uint32_t ribbon_init_blocks(uint32_t n, uint32_t hint_nblocks)
 {
     uint32_t min_nb = ribbon_min_blocks(n);
-    /* Sticky cohort reuse: reuse previous RG's nblocks if it fits within <=10% overhead
-     * so adjacent full RGs pack into 1 band-interleaved OS page! */
-    if (hint_nblocks >= min_nb && hint_nblocks <= min_nb + min_nb / 10u + 32u)
+    /* Sticky cohort reuse: reuse previous RG's nblocks if it fits within <=6.25% overhead. */
+    if (hint_nblocks >= min_nb && hint_nblocks <= min_nb + min_nb / 16u + 16u)
         return hint_nblocks;
-    /* +2.5% cohort cushion on new runs keeps total overhead ~1.05x while absorbing jitter. */
-    uint32_t nb = min_nb + min_nb / 40u;
+    /* +1.5% cohort cushion on new runs keeps total overhead ~1.037x while absorbing jitter. */
+    uint32_t nb = min_nb + min_nb / 64u;
     if (nb >= 256u) nb = (nb + 15u) & ~15u;
     return nb < 3u ? 3u : nb;
 }
 
-/* Generic 128-bit Ribbon builder for 1..16-bit primary payload. */
+/* Generic 128-bit Ribbon builder for 1..16-bit primary payload (block-level back-sub). */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
-                       uint32_t hint_nblocks, uint64_t **blocks_out, fx_ribbon_desc *desc_out)
+                       uint32_t hint_nblocks, fx_ribbon_scratch *ext_sc,
+                       uint64_t **blocks_out, fx_ribbon_desc *desc_out)
 {
     *blocks_out = NULL;
     *desc_out = (fx_ribbon_desc){0};
     if (!n || !r_bits || r_bits > 16u) return n == 0u;
+
+    fx_ribbon_scratch local_sc = {0};
+    fx_ribbon_scratch *sc = ext_sc ? ext_sc : &local_sc;
 
     uint32_t nblocks = ribbon_init_blocks(n, hint_nblocks);
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
@@ -69,10 +89,13 @@ bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
             nblocks += bump ? bump : 1u;
         }
         uint32_t slots = nblocks * 64u;
-        uint64_t *rlo = calloc(slots, sizeof(*rlo));
-        uint64_t *rhi = calloc(slots, sizeof(*rhi));
-        uint16_t *rval = calloc(slots, sizeof(*rval));
-        if (!rlo || !rhi || !rval) { free(rlo); free(rhi); free(rval); return false; }
+        if (!scratch_ensure(sc, slots)) {
+            if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
+            return false;
+        }
+        uint64_t *rlo = sc->rlo;
+        uint64_t *rhi = sc->rhi;
+        uint16_t *rval = (uint16_t *)sc->rval;
 
         uint32_t seed = attempt + 1u;
         bool ok = true;
@@ -102,53 +125,63 @@ bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
             }
             if (!ok) break;
         }
-        if (!ok) { free(rlo); free(rhi); free(rval); continue; }
+        if (!ok) continue;
 
         /* +1 zero guard block makes branchless 128-bit query (b, b+1, b+2) always in-bounds. */
-        uint64_t *blocks = calloc((size_t)(nblocks + 1u) * r_bits, sizeof(*blocks));
-        if (!blocks) { free(rlo); free(rhi); free(rval); return false; }
-
-        uint64_t slo[16] = {0}, shi[16] = {0};
-        for (uint32_t i = slots; i > 0u; --i) {
-            uint32_t row = i - 1u;
-            uint64_t clo = rlo[row];
-            if (clo == 0u) {
-                for (uint32_t j = 0; j < r_bits; ++j) {
-                    shi[j] = (shi[j] << 1) | (slo[j] >> 63);
-                    slo[j] <<= 1;
-                }
-                continue;
-            }
-            uint64_t chi = rhi[row];
-            uint16_t v = rval[row];
-            uint32_t b = row >> 6;
-            unsigned bit = row & 63u;
-            uint64_t *dst = blocks + (size_t)b * r_bits;
-            for (uint32_t j = 0; j < r_bits; ++j) {
-                uint64_t nh = (shi[j] << 1) | (slo[j] >> 63);
-                uint64_t nl = slo[j] << 1;
-                uint64_t sol = ((uint64_t)((v >> j) & 1u)) ^
-                               (uint64_t)__builtin_parityll((nl & clo) ^ (nh & chi));
-                shi[j] = nh;
-                slo[j] = nl | sol;
-                dst[j] |= (sol << bit);
-            }
+        uint64_t *blocks = malloc((size_t)(nblocks + 1u) * r_bits * sizeof(*blocks));
+        if (!blocks) {
+            if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
+            return false;
         }
-        free(rlo); free(rhi); free(rval);
+        memset(blocks + (size_t)nblocks * r_bits, 0, (size_t)r_bits * sizeof(*blocks));
+
+        /* Block-level back-substitution: after 64 left-shifts (bit 63..0), slo[j] IS blocks[b*r_bits+j]! */
+        uint64_t slo[16] = {0}, shi[16] = {0};
+        for (uint32_t b = nblocks; b > 0u; --b) {
+            uint32_t base_row = (b - 1u) << 6;
+            for (uint32_t bit = 64u; bit > 0u; --bit) {
+                uint32_t row = base_row + bit - 1u;
+                uint64_t clo = rlo[row];
+                if (clo == 0u) {
+                    for (uint32_t j = 0; j < r_bits; ++j) {
+                        shi[j] = (shi[j] << 1) | (slo[j] >> 63);
+                        slo[j] <<= 1;
+                    }
+                    continue;
+                }
+                uint64_t chi = rhi[row];
+                uint16_t v = rval[row];
+                for (uint32_t j = 0; j < r_bits; ++j) {
+                    uint64_t nh = (shi[j] << 1) | (slo[j] >> 63);
+                    uint64_t nl = slo[j] << 1;
+                    uint64_t sol = ((uint64_t)((v >> j) & 1u)) ^
+                                   (uint64_t)__builtin_parityll((nl & clo) ^ (nh & chi));
+                    shi[j] = nh;
+                    slo[j] = nl | sol;
+                }
+            }
+            memcpy(blocks + (size_t)(b - 1u) * r_bits, slo, (size_t)r_bits * sizeof(uint64_t));
+        }
+        if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
         *blocks_out = blocks;
         *desc_out = (fx_ribbon_desc){nblocks, seed};
         return true;
     }
+    if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
     return false;
 }
 
-/* Generic 128-bit Ribbon builder for 1..64-bit secondary payload. */
+/* Generic 128-bit Ribbon builder for 1..64-bit secondary payload (block-level back-sub). */
 bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
+                       fx_ribbon_scratch *ext_sc,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out)
 {
     *blocks_out = NULL;
     *desc_out = (fx_ribbon_desc){0};
     if (!n || !r_bits || r_bits > 64u) return n == 0u;
+
+    fx_ribbon_scratch local_sc = {0};
+    fx_ribbon_scratch *sc = ext_sc ? ext_sc : &local_sc;
 
     uint32_t nblocks = ribbon_min_blocks(n);
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
@@ -157,10 +190,13 @@ bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
             nblocks += bump ? bump : 1u;
         }
         uint32_t slots = nblocks * 64u;
-        uint64_t *rlo = calloc(slots, sizeof(*rlo));
-        uint64_t *rhi = calloc(slots, sizeof(*rhi));
-        uint64_t *rval = calloc(slots, sizeof(*rval));
-        if (!rlo || !rhi || !rval) { free(rlo); free(rhi); free(rval); return false; }
+        if (!scratch_ensure(sc, slots)) {
+            if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
+            return false;
+        }
+        uint64_t *rlo = sc->rlo;
+        uint64_t *rhi = sc->rhi;
+        uint64_t *rval = sc->rval;
 
         uint32_t seed = attempt + 1u;
         bool ok = true;
@@ -190,42 +226,47 @@ bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
             }
             if (!ok) break;
         }
-        if (!ok) { free(rlo); free(rhi); free(rval); continue; }
+        if (!ok) continue;
 
-        uint64_t *blocks = calloc((size_t)(nblocks + 1u) * r_bits, sizeof(*blocks));
-        if (!blocks) { free(rlo); free(rhi); free(rval); return false; }
+        uint64_t *blocks = malloc((size_t)(nblocks + 1u) * r_bits * sizeof(*blocks));
+        if (!blocks) {
+            if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
+            return false;
+        }
+        memset(blocks + (size_t)nblocks * r_bits, 0, (size_t)r_bits * sizeof(*blocks));
 
         uint64_t slo[64] = {0}, shi[64] = {0};
-        for (uint32_t i = slots; i > 0u; --i) {
-            uint32_t row = i - 1u;
-            uint64_t clo = rlo[row];
-            if (clo == 0u) {
-                for (uint32_t j = 0; j < r_bits; ++j) {
-                    shi[j] = (shi[j] << 1) | (slo[j] >> 63);
-                    slo[j] <<= 1;
+        for (uint32_t b = nblocks; b > 0u; --b) {
+            uint32_t base_row = (b - 1u) << 6;
+            for (uint32_t bit = 64u; bit > 0u; --bit) {
+                uint32_t row = base_row + bit - 1u;
+                uint64_t clo = rlo[row];
+                if (clo == 0u) {
+                    for (uint32_t j = 0; j < r_bits; ++j) {
+                        shi[j] = (shi[j] << 1) | (slo[j] >> 63);
+                        slo[j] <<= 1;
+                    }
+                    continue;
                 }
-                continue;
+                uint64_t chi = rhi[row];
+                uint64_t v = rval[row];
+                for (uint32_t j = 0; j < r_bits; ++j) {
+                    uint64_t nh = (shi[j] << 1) | (slo[j] >> 63);
+                    uint64_t nl = slo[j] << 1;
+                    uint64_t sol = ((v >> j) & UINT64_C(1)) ^
+                                   (uint64_t)__builtin_parityll((nl & clo) ^ (nh & chi));
+                    shi[j] = nh;
+                    slo[j] = nl | sol;
+                }
             }
-            uint64_t chi = rhi[row];
-            uint64_t v = rval[row];
-            uint32_t b = row >> 6;
-            unsigned bit = row & 63u;
-            uint64_t *dst = blocks + (size_t)b * r_bits;
-            for (uint32_t j = 0; j < r_bits; ++j) {
-                uint64_t nh = (shi[j] << 1) | (slo[j] >> 63);
-                uint64_t nl = slo[j] << 1;
-                uint64_t sol = ((v >> j) & UINT64_C(1)) ^
-                               (uint64_t)__builtin_parityll((nl & clo) ^ (nh & chi));
-                shi[j] = nh;
-                slo[j] = nl | sol;
-                dst[j] |= (sol << bit);
-            }
+            memcpy(blocks + (size_t)(b - 1u) * r_bits, slo, (size_t)r_bits * sizeof(uint64_t));
         }
-        free(rlo); free(rhi); free(rval);
+        if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
         *blocks_out = blocks;
         *desc_out = (fx_ribbon_desc){nblocks, seed};
         return true;
     }
+    if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
     return false;
 }
 

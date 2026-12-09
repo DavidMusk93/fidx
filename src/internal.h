@@ -4,6 +4,7 @@
 #include "fidx.h"
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum {
@@ -132,10 +133,26 @@ uint64_t fx_hash(const void *key, size_t size, fx_pipeline p, uint64_t seed);
 
 uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n);
 
-/* Generic bit-sliced 64-bit Ribbon builders (in codec.c). */
+typedef struct {
+    uint64_t *rlo;
+    uint64_t *rhi;
+    uint64_t *rval;
+    size_t slots_cap;
+} fx_ribbon_scratch;
+
+static inline void fx_ribbon_scratch_free(fx_ribbon_scratch *sc)
+{
+    if (!sc) return;
+    free(sc->rlo); free(sc->rhi); free(sc->rval);
+    *sc = (fx_ribbon_scratch){0};
+}
+
+/* Generic bit-sliced 128-bit Ribbon builders (in codec.c). */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
-                       uint32_t hint_nblocks, uint64_t **blocks_out, fx_ribbon_desc *desc_out);
+                       uint32_t hint_nblocks, fx_ribbon_scratch *sc,
+                       uint64_t **blocks_out, fx_ribbon_desc *desc_out);
 bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
+                       fx_ribbon_scratch *sc,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out);
 
 #endif
