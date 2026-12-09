@@ -17,6 +17,7 @@ extern "C" {
 #define FIDX_MAX_GROUPS    1048576u
 #define FIDX_MAX_COLUMNS   1024u
 #define FIDX_BLOCKS        62u /* 62 exact sub-row-group blocks per RG (bits 0..61) */
+#define FIDX_ALL_BLOCKS    ((UINT64_C(1) << FIDX_BLOCKS) - UINT64_C(1))
 
 /* Dynamic section types in the FIDX section directory. */
 typedef enum {

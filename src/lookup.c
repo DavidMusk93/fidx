@@ -53,6 +53,8 @@ fidx_status fidx_verify_file(const char *path)
     void *m = mmap(NULL, fsize, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (m == MAP_FAILED) return FIDX_IO;
+    /* Disable 128 KB sequential readahead: Ribbon probes 240 B (1 OS page) per RG. */
+    (void)posix_madvise(m, fsize, POSIX_MADV_RANDOM);
     const uint8_t *p = (const uint8_t *)m;
     bool ok = (memcmp(p, FIDX_MAGIC, 4) == 0 &&
                fx_u32(p + 4) == FIDX_VERSION &&
@@ -87,6 +89,8 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     void *m = mmap(NULL, fsize, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (m == MAP_FAILED) return FIDX_IO;
+    /* Disable 128 KB sequential readahead: Ribbon probes 240 B (1 OS page) per RG. */
+    (void)posix_madvise(m, fsize, POSIX_MADV_RANDOM);
 
     const uint8_t *p = (const uint8_t *)m;
     size_t body = fsize - FX_CRC_BYTES;
@@ -397,9 +401,35 @@ fidx_status fidx_probe_groups(const fidx_reader *r, const fidx_prepared_key *key
     if (first_group > r->file->group_count || count > r->file->group_count - first_group)
         return FIDX_MISMATCH;
     bool sup = fx_supports(r->col->pipeline, key->predicate, key->size);
+    if (!sup) {
+        for (uint32_t i = 0; i < count; ++i) out_masks[i] = FX_ALL_BLOCKS;
+        return FIDX_OK;
+    }
+
+    /* Single-threaded async kernel prefetch: issue POSIX_MADV_WILLNEED for all
+     * 240-byte RIBBON1 windows up front so NVMe/SSD serves all RGs in parallel
+     * instead of stalling on serial synchronous page faults (zero threads!). */
+    if (count > 1u) {
+        const size_t win_bytes = 2u * FX_R1_BITS * 8u;
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t g = first_group + i;
+            if (r->file->rows[g] < FIDX_MIN_ROWS) continue;
+            const fx_group_view *gv = &r->col->groups[g];
+            if (!gv->r1.nblocks) continue;
+            uint32_t s;
+            uint64_t c;
+            fx_ribbon_row(key->hash, gv->r1.seed, gv->r1.nblocks, &s, &c);
+            uintptr_t addr = (uintptr_t)(r->file->base + gv->r1_off +
+                                         (size_t)(s >> 6) * (FX_R1_BITS * 8u));
+            uintptr_t pstart = addr & ~(uintptr_t)4095u;
+            uintptr_t pend = (addr + win_bytes + 4095u) & ~(uintptr_t)4095u;
+            (void)posix_madvise((void *)pstart, (size_t)(pend - pstart), POSIX_MADV_WILLNEED);
+        }
+    }
+
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t g = first_group + i;
-        if (!sup || r->file->rows[g] < FIDX_MIN_ROWS) out_masks[i] = FX_ALL_BLOCKS;
+        if (r->file->rows[g] < FIDX_MIN_ROWS) out_masks[i] = FX_ALL_BLOCKS;
         else out_masks[i] = probe_group_mask(r, g, key->hash);
     }
     return FIDX_OK;

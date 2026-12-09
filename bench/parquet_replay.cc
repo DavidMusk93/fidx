@@ -871,27 +871,53 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
     readers.emplace_back(raw, fidx_reader_close);
   }
   io.reader_open_s = seconds(reader_start);
+  std::vector<std::vector<uint64_t>> batch_masks(work.query_count);
+  {
+    auto probe_start = Clock::now();
+    for (uint32_t q = 0; q < work.query_count; ++q) {
+      auto &query = std::as_const(work.queries[q]);
+      if (query.count != 1)
+        continue;
+      auto &term = query.terms[0];
+      fidx_reader *reader = readers[term.column].get();
+      if (!reader)
+        continue;
+      fidx_prepared_key prepared{};
+      check(fidx_key_prepare(reader, static_cast<fidx_predicate>(term.predicate),
+                             term.key, term.size, &prepared));
+      batch_masks[q].resize(work.groups);
+      check(fidx_probe_groups(reader, &prepared, 0, work.groups,
+                              batch_masks[q].data()));
+    }
+    io.lookup_s += seconds(probe_start);
+  }
   Hits hits(work.query_count);
   for (uint32_t g = 0; g < work.groups; ++g) {
     std::vector<Selection> candidates(work.query_count);
     for (uint32_t q = 0; q < work.query_count; ++q) {
-      auto &query = std::as_const(work.queries[q]);
-      fidx_term terms[BW_COLS];
-      for (unsigned t = 0; t < query.count; ++t) {
-        auto &term = query.terms[t];
-        terms[t] = {readers[term.column].get(),
-                    static_cast<fidx_predicate>(term.predicate), term.key,
-                    term.size};
-      }
       uint64_t mask = 0;
-      auto probe_start = Clock::now();
-      auto status = query.count == 1
-                        ? fidx_lookup_blocks(terms[0].index, g, work.rows[g],
-                                             terms[0].predicate, terms[0].key,
-                                             terms[0].key_size, &mask)
-                        : fidx_and_blocks(g, work.rows[g], terms, query.count,
-                                          &mask);
-      io.lookup_s += seconds(probe_start);
+      fidx_status status = FIDX_UNAVAILABLE;
+      if (!batch_masks[q].empty()) {
+        mask = batch_masks[q][g];
+        status = (mask == FIDX_ALL_BLOCKS) ? FIDX_UNAVAILABLE : FIDX_OK;
+      } else {
+        auto &query = std::as_const(work.queries[q]);
+        fidx_term terms[BW_COLS];
+        for (unsigned t = 0; t < query.count; ++t) {
+          auto &term = query.terms[t];
+          terms[t] = {readers[term.column].get(),
+                      static_cast<fidx_predicate>(term.predicate), term.key,
+                      term.size};
+        }
+        auto probe_start = Clock::now();
+        status = query.count == 1
+                     ? fidx_lookup_blocks(terms[0].index, g, work.rows[g],
+                                          terms[0].predicate, terms[0].key,
+                                          terms[0].key_size, &mask)
+                     : fidx_and_blocks(g, work.rows[g], terms, query.count,
+                                       &mask);
+        io.lookup_s += seconds(probe_start);
+      }
       if (status == FIDX_OK) {
         ++io.index_groups;
         if (mask == 0) {
