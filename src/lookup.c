@@ -720,7 +720,11 @@ fidx_status fidx_probe_groups(const fidx_reader *rc, const fidx_prepared_key *ke
         for (uint32_t i = 0; i < count; ++i) {
             uint32_t g = first_group + i;
             const fx_group_view *gv = &r->groups[g];
-            if (r->file->rows[g] < FIDX_MIN_ROWS || !gv->r1.nblocks || gv->r1.seed != 1u) continue;
+            /* Only full-sized RGs (nblocks >= FX_STRIPES) define the main stripe window:
+             * tiny tail RGs (nblocks < 256) span many stripes per 3 blocks and would bloat
+             * the window from ~25 KiB to ~200 KiB! */
+            if (r->file->rows[g] < FIDX_MIN_ROWS || gv->r1.nblocks < FX_STRIPES || gv->r1.seed != 1u)
+                continue;
             uint32_t s;
             uint64_t clo, chi;
             fx_ribbon_row(key->hash, 1u, gv->r1.nblocks, &s, &clo, &chi);
