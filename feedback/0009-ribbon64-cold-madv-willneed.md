@@ -1,7 +1,7 @@
 ---
 id: "0009"
 title: "Real-Corpus Re-Run: Single-Threaded POSIX_MADV_RANDOM + POSIX_MADV_WILLNEED Prefetch on Ribbon64"
-status: proposed
+status: done
 priority: P0
 area: [io, lookup, bench, parquet]
 created: 2026-12-09
@@ -14,13 +14,20 @@ compat: "Final-stage FIDX v1 64-Bit Ribbon (unchanged wire format, pure single-t
 
 ## Summary
 
-`0008` ([ribbon64-vs-bfi5/report.md](../docs/reports/2026-12-09/ribbon64-vs-bfi5/report.md)) revealed that cold misses (`url_uri / miss` 43.6 ms, `device_id / miss` 38.9 ms, `log_id / miss` 40.9 ms) spent `~34 ms` in `lookup_s` and read **`7.0–7.2 MB` of kernel bytes** despite reading `0` Parquet bytes — because:
-1. `fidx_open()` used `mmap` with default `MADV_NORMAL` (128 KB kernel readahead per fault × 49 RGs = 6.3 MB wasted I/O when Ribbon only needs 240 B / 4 KB per RG).
-2. `bench/parquet_replay.cc` called `fidx_lookup_blocks()` one group at a time (49 serial synchronous NVMe faults) instead of `fidx_probe_groups()`.
+`0008` ([report](../docs/reports/2026-12-09/ribbon64-vs-bfi5/report.md))
+measured 38.9–43.6 ms for the cold URI and ID misses, with 7.0–7.2 MB
+of process-accounted reads and zero logical Parquet data bytes. The
+default mapping advice and one-group-at-a-time probe motivated this
+change; those counters did not count faults or establish a read size
+for each fault.
 
 `main` now applies two zero-thread, pure single-threaded fixes (unchanged wire format):
-1. `posix_madvise(m, fsize, POSIX_MADV_RANDOM)` in `fidx_open()` (`src/lookup.c`) disables wasted 128 KB sequential readahead.
-2. `fidx_probe_groups()` issues `posix_madvise(..., POSIX_MADV_WILLNEED)` across all RG 240-byte `RIBBON1` windows before probing (so the Linux kernel dispatches all 49 × 4 KB reads in parallel with **zero threads**), and `bench/parquet_replay.cc` now batch-probes single-term queries via `fidx_key_prepare` + `fidx_probe_groups`.
+1. `fidx_open()` requests `POSIX_MADV_RANDOM` for the sidecar mapping.
+2. `fidx_probe_groups()` requests `POSIX_MADV_WILLNEED` for spans
+   containing the primary Ribbon windows before probing, and
+   `bench/parquet_replay.cc` prepares keys once for single-term
+   queries. No application worker threads are added. The spans are
+   aligned to 4 KiB and can cover more than one page per group.
 
 Measured locally on cold evicted 92-RG `lineitem.fidx` (`32.6 MB`): `9.05 ms` (serial) → **`1.33–1.60 ms`** (**5.7×–6.8× faster cold miss, zero threads!**).
 
@@ -43,3 +50,22 @@ Measured locally on cold evicted 92-RG `lineitem.fidx` (`32.6 MB`): `9.05 ms` (s
 ## Decision & Verification Log
 
 - **2026-12-09**: Proposed after adding `POSIX_MADV_RANDOM` in `fidx_open()`, single-threaded `POSIX_MADV_WILLNEED` prefetch in `fidx_probe_groups()`, and batch `fidx_probe_groups` in `bench/parquet_replay.cc` (`lineitem.fidx` cold 92-RG miss: `9.05 ms -> 1.33-1.60 ms`).
+- **2026-12-09**: Executed at `f266bcdf1445aa509599a184cb11ba4bd9c7d35e`.
+  All five pinned SDK CTest checks, all 702 ordered-row/digest comparisons,
+  and all nine `fidx_verify_file` checks passed. The 18 rebuilt sidecars
+  matched their 0008 counterparts byte for byte.
+  See the [report and evidence](../docs/reports/2026-12-09/ribbon64-madv-vs-bfi5/report.md).
+
+| Metric | 0008 Ribbon64 | 0009 Ribbon64 | Fresh BFI5 v2 | Target result |
+| --- | ---: | ---: | ---: | --- |
+| Cold `url_uri` miss | 43.627 ms / 7,151,616 B | **13.014 ms / 376,832 B** | 25.149 ms / 15,261,696 B | Met |
+| Cold `device_id` miss | 38.874 ms / 6,950,912 B | **13.038 ms / 385,024 B** | 18.323 ms / 7,528,448 B | Met |
+| Cold `log_id` miss | 40.917 ms / 7,172,096 B | **14.574 ms / 385,024 B** | 83.028 ms / 23,834,624 B | Met: 5.70× |
+| Cold `domain` miss | 9.261 ms / 1,536,000 B | **14.486 ms / 335,872 B** | 8.507 ms / 1,179,648 B | Reference; elapsed regressed |
+| Cold batch | 4.415673 s | **4.166846 s** | 9.320990 s | Time met; 2.237× missed 2.25× |
+| Warm batch | 3.318057 s | **3.300126 s** | 8.332820 s | 2.525× met; time missed by 0.126 ms |
+
+Miss cells show elapsed time and Linux process-accounted read bytes,
+not device bytes or page faults. The report gives the recorded lookup
+times and their differing boundaries. The counters describe the
+combined advice and batch-probe change and do not isolate either.

@@ -54,4 +54,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | [0006](0006-dual-fuse-v2-vs-bfi5-real-corpus.md) | Real-Corpus Re-Run: 4-Wise 14-Bit FUSE1 + Exact 30-Block u32 FUSE2 vs. Tide BFI5 v2 | P0 | wire-format, lookup, build, bench, parquet | done |
 | [0007](0007-dual-fuse-v3-exact60-fast-build.md) | Real-Corpus Re-Run: Exact 60-Block u64 FUSE2 + Fast Single-Pass Build vs. Tide BFI5 v2 | P0 | wire-format, lookup, build, bench, parquet | done |
 | [0008](0008-ribbon64-exact62-vs-bfi5.md) | Real-Corpus Re-Run: 1-OS-Page Branchless 64-Bit Ribbon (Exact-62) vs. Tide BFI5 v2 | P0 | wire-format, lookup, build, bench, parquet | done |
-| [0009](0009-ribbon64-cold-madv-willneed.md) | Real-Corpus Re-Run: Single-Threaded POSIX_MADV_RANDOM + POSIX_MADV_WILLNEED Prefetch on Ribbon64 | P0 | io, lookup, bench, parquet | proposed |
+| [0009](0009-ribbon64-cold-madv-willneed.md) | Real-Corpus Re-Run: Single-Threaded POSIX_MADV_RANDOM + POSIX_MADV_WILLNEED Prefetch on Ribbon64 | P0 | io, lookup, bench, parquet | done |
