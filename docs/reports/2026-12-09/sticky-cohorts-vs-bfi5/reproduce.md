@@ -24,6 +24,12 @@ unversioned Arrow/Parquet library links, and `BUNDLE` to the pinned
 runtime libraries and ELF loader. Use GCC/G++ 8.3.0, CMake 3.28.3,
 GNU `nm` and Python 3.12 with PyArrow 20 for footer inspection.
 
+Start with fresh objects and FIDX sidecars. The old four-argument
+`fidx_emit_ranges` shares a symbol name with the new six-argument
+function, and the changed `RIBBON1` layout shares the old format version
+number. A successful link or file CRC check is insufficient to establish
+compatibility. See the [upgrade notes](report.md#upgrade-compatibility).
+
 ```bash
 cmake -S "$FIDX" -B "$WORK/native" \
   -DCMAKE_BUILD_TYPE=Release -DFIDX_PARQUET_REPLAY=ON \

@@ -54,6 +54,24 @@ values. Fresh BFI5 is the paired control and 0012 is a prior run on the
 same inputs. FIDX build times include durable file publication, whereas
 the BFI5 writer closes without equivalent syncs; verification is untimed.
 
+## Upgrade compatibility
+
+Build FIDX sidecars and native callers with the same revision. The 0013
+fingerprint widths change the serialized `RIBBON1` layout while
+`FIDX_VERSION` stays at `1`. An older sidecar can pass `fidx_verify_file`,
+which checks the magic, version, body length and CRC, yet fail `fidx_open`
+when the reader derives different section extents. Regenerate older
+sidecars from Parquet before opening them with 0013.
+
+The C symbol `fidx_emit_ranges` also kept its name when its signature
+changed from four arguments to six. Linking can succeed with an old
+caller object even though it passes the wrong arguments. Recompile
+callers against the 0013 header and relink with the matching library.
+A future format and ABI version change could make both mismatches fail
+at the respective boundary. The reported parity covers fresh sidecars
+and callers built together; the symbol audit cannot establish ABI
+compatibility.
+
 ## Serialized cohorts and storage
 
 An interleaved run is a maximal sequence of at least two flagged groups
@@ -186,7 +204,9 @@ All nine FIDX artifacts passed `fidx_verify_file`. The audit reconciled
 all 18 build hashes and lengths, recovered the per-column sections and
 runs from serialized bytes, and matched every bucket boundary against
 the page map. The rebuilt static archive and timed executable were byte
-identical to the measured ones. The last fresh pair per file feeds replay.
+identical to the measured ones. For the stock replay, the symbol audit
+records the original CMake artifact hash; the independent rebuild covers
+the archive and timed executable. The last fresh pair per file feeds replay.
 
 The [evidence archive](evidence.tar.gz) contains the raw trials, build
 and CTest receipts, symbol audit, and sidecar readback. See

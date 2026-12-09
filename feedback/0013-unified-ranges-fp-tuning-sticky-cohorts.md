@@ -58,3 +58,8 @@ coverage reaches 19/49. Total FIDX storage rises 2.91% to 55,850,628 B;
 fresh BFI5 remains 37,081,536 B. The pinned SDK build and all five
 CTest checks passed. The benchmark is complete with two performance
 targets unmet.
+
+For upgrades, rebuild the sidecars and native callers together. The
+new Ribbon widths still use format version `1`, and the new emitter
+signature shares the old C symbol. The [compatibility notes](../docs/reports/2026-12-09/sticky-cohorts-vs-bfi5/report.md#upgrade-compatibility)
+explain why the benchmark establishes parity for matching builds only.
