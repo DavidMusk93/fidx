@@ -62,3 +62,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | [0014](0014-zero-overhead-refinement-and-cohort-tuning.md) | Zero-Overhead Equality Refinement & Wider Sticky Cohort Interleaving | P0 | lookup, build, bench, parquet | done |
 | [0015](0015-128bit-ribbon-hot-in-r2.md) | 128-Bit Smash-32 Ribbon & Hot-in-RIBBON2 Channel Coding | P0 | wire-format, lookup, build, bench, parquet | done; storage caps missed |
 | [0016](0016-scratch-reuse-block-backsub-tight-128.md) | Reusable Build Scratch, Block-Level Back-Sub, and Tight 128-Bit Ribbon | P0 | build, lookup, bench, parquet | done; host-specific timing gates missed |
+| [0017](0017-proportional-stripe-interleaving-lazy-open.md) | 256-Stripe Proportional Interleaving, Lazy Column Open & Physical-Host Perf Audit | P0 | wire-format, lookup, build, bench, parquet | done; build and latency gates missed |

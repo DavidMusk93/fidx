@@ -28,3 +28,29 @@ Please collect and include in the report/JSON:
 - **Storage:** Total FIDX **`< 52.0 MB`** (`<= 1.40×` BFI5, down from `52.57 MB` in `0016`).
 - **Build:** Complete build **`< 23.0 s`** on the low-load physical host.
 - **12/12 Sweep on Low-Load Physical Host:** Beat fresh BFI5 on **12/12 cold** (fixing `Q5` & `Q9`!) and **12/12 warm** (fixing `Q2`!), with **cold batch `>= 3.6×`** and **warm batch `>= 4.45×`**.
+
+## Decision & Verification Log
+
+Measured `1fe771c3fca1eb8b4954e7b4c0a76c1ff288045b` on the same
+physical host and 14,051,789-row, 49-group corpus as 0016. See the
+[report](../docs/reports/2026-12-09/proportional-stripes-vs-bfi5/report.md)
+and [results JSON](../docs/reports/2026-12-09/proportional-stripes-vs-bfi5/results.json).
+
+| Gate | 0016 | 0017 | Result |
+| --- | ---: | ---: | --- |
+| Exact rows/digests, native file checks, CTest | 702/702; 9/9; 5/5 | 702/702; 9/9; 5/5 | Pass |
+| Storage | 52.567 MB, 1.41762× | 51.718 MB, 1.39472× | Pass |
+| Complete build | 22.975 s | 24.640 s | Miss: <23.0 s |
+| Cold Q5 FIDX / BFI5 | 126.862 / 104.055 ms | 79.577 / 108.277 ms | Pass: 3/3 pairs |
+| Cold Q9 FIDX / BFI5 | 122.214 / 87.832 ms | 79.734 / 77.353 ms | Miss: 1/3 pairs |
+| Warm Q2 FIDX / BFI5 | 0.417 / 0.392 ms | 0.423 / 0.390 ms | Miss: 0/3 pairs |
+| Cold / warm wins | 10/12 / 11/12 | 10/12 / 11/12 | Miss |
+| Cold batch speedup | 2.651× | 2.717× | Miss: ≥3.6× |
+| Warm batch speedup | 4.469× | 4.467× | Pass: ≥4.45× |
+
+Cold Q11 became the other cold loss despite decoding zero rows. All
+196 layouts use proportional stripes; 152 use seed 1. FIDX submitted
+4–5 prefetch requests per file on cold Q5 and Q9, with no advice
+errors. Warm Q2 opened faster than BFI5 in diagnostics but had slower
+lookup and close. The report includes the fault counts, byte counts,
+warm-window hardware counters, build `perf stat`, and top symbols.
