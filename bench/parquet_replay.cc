@@ -556,25 +556,30 @@ void visitColumn(std::unique_ptr<parquet::PageReader> pages, const Chunk &chunk,
   auto reader = parquet::ColumnReader::Make(chunk.descriptor, std::move(pages));
   auto &column = static_cast<Column &>(*reader);
   const int16_t kValid = chunk.descriptor->max_definition_level();
-  int16_t defs[1024];
-  parquet::ByteArray values[1024];
+  int16_t defs[4096];
+  parquet::ByteArray values[4096];
   for (uint32_t row = 0; row < rows;) {
     int64_t read_values;
-    int64_t n = column.ReadBatch(std::min<uint32_t>(1024, rows - row),
+    int64_t n = column.ReadBatch(std::min<uint32_t>(4096, rows - row),
                                  kValid ? defs : nullptr, nullptr, values,
                                  &read_values);
     require(n > 0 && n <= rows - row && read_values >= 0 && read_values <= n,
             "invalid value batch");
-    int64_t value = 0;
-    for (int64_t i = 0; i < n; ++i, ++row) {
-      if (!kValid || defs[i] == kValid) {
-        require(value < read_values, "definition level count mismatch");
-        visit(row, view(values[value++]));
-      } else {
-        visit(row, std::string_view{});
+    if (!kValid || read_values == n) {
+      for (int64_t i = 0; i < n; ++i, ++row)
+        visit(row, view(values[i]));
+    } else {
+      int64_t value = 0;
+      for (int64_t i = 0; i < n; ++i, ++row) {
+        if (defs[i] == kValid) {
+          require(value < read_values, "definition level count mismatch");
+          visit(row, view(values[value++]));
+        } else {
+          visit(row, std::string_view{});
+        }
       }
+      require(value == read_values, "value count mismatch");
     }
-    require(value == read_values, "value count mismatch");
   }
 }
 
@@ -666,6 +671,9 @@ struct Probe {
   size_t range_cursor;
   Rows kept;
   bool enabled;
+  std::vector<Hit> *direct_hits = nullptr;
+  uint32_t group = 0;
+  bool single_term = false;
 };
 
 /* Refine a whole row group's active predicates for this column together.
@@ -673,20 +681,30 @@ struct Probe {
  * to the individual candidate sets after each page is decoded. */
 void refine(File &file, const Chunk &chunk, std::vector<Probe> &probes,
             Metrics &io) {
+  const bool single_eq =
+      probes.size() == 1 && probes[0].term->predicate == FIDX_EQ;
   std::unordered_map<std::string_view, std::vector<size_t>> exact;
   std::vector<size_t> prefixes;
-  for (size_t i = 0; i < probes.size(); ++i) {
-    auto &term = *probes[i].term;
-    if (term.predicate == FIDX_EQ)
-      exact[key(term)].push_back(i);
-    else
-      prefixes.push_back(i);
+  uint64_t exact_len_mask = 0;
+  if (!single_eq) {
+    for (size_t i = 0; i < probes.size(); ++i) {
+      auto &term = *probes[i].term;
+      if (term.predicate == FIDX_EQ) {
+        auto k = key(term);
+        exact[k].push_back(i);
+        exact_len_mask |= UINT64_C(1) << std::min<size_t>(k.size(), 63u);
+      } else {
+        prefixes.push_back(i);
+      }
+    }
   }
   auto dispatch = [&](std::string_view value, auto accept) {
-    auto found = exact.find(value);
-    if (found != exact.end())
-      for (auto i : found->second)
-        accept(probes[i]);
+    if ((exact_len_mask >> std::min<size_t>(value.size(), 63u)) & 1u) {
+      auto found = exact.find(value);
+      if (found != exact.end())
+        for (auto i : found->second)
+          accept(probes[i]);
+    }
     for (auto i : prefixes)
       if (matches(value, *probes[i].term))
         accept(probes[i]);
@@ -758,41 +776,97 @@ void refine(File &file, const Chunk &chunk, std::vector<Probe> &probes,
       appendRange(ranges, page->range);
     io.data_pages += pages.size();
     auto buf = gather(file, ranges, io, dictionary ? dict_buf : nullptr);
-    auto current = pages.begin();
-    uint32_t end = (*current)->end - (*current)->first;
-    visitValues(buf, chunk, selected_rows,
-                [&](uint32_t local, std::string_view value) {
-                  while (local >= end) {
-                    ++current;
-                    end += (*current)->end - (*current)->first;
-                  }
-                  uint32_t row = (*current)->end - (end - local);
-                  dispatch(value, [&](Probe &probe) {
-                    if (!probe.enabled)
-                      return;
-                    if (probe.selection->all) {
-                      probe.kept.push_back(row);
-                      return;
+    const bool all_pages = (selected_rows == chunk.rows);
+    auto emit_probe = [](Probe &probe, uint32_t row) {
+      if (!probe.enabled)
+        return;
+      if (probe.direct_hits) {
+        probe.direct_hits->emplace_back(probe.group, row);
+        return;
+      }
+      if (probe.selection->all || probe.single_term) {
+        probe.kept.push_back(row);
+        return;
+      }
+      if (!probe.selection->ranges.empty()) {
+        auto &rs = std::as_const(probe.selection->ranges);
+        while (probe.range_cursor < rs.size() &&
+               rs[probe.range_cursor].end <= row)
+          ++probe.range_cursor;
+        if (probe.range_cursor < rs.size() &&
+            row >= rs[probe.range_cursor].first)
+          probe.kept.push_back(row);
+        return;
+      }
+      auto last = probe.selection->rows.cend();
+      if (probe.cursor != last && *probe.cursor < row)
+        probe.cursor = std::lower_bound(probe.cursor, last, row);
+      if (probe.cursor != last && *probe.cursor == row) {
+        probe.kept.push_back(row);
+        ++probe.cursor;
+      }
+    };
+    if (single_eq) {
+      auto &probe = probes[0];
+      const std::string_view target = key(*probe.term);
+      const char *t_data = target.data();
+      const size_t t_len = target.size();
+      const bool dict_cache = chunk.dictionary_only;
+      const char *hit_ptr = nullptr;
+      if (all_pages && probe.direct_hits) {
+        auto &out = *probe.direct_hits;
+        const uint32_t g = probe.group;
+        visitValues(buf, chunk, selected_rows,
+                    [&](uint32_t row, std::string_view value) {
+                      if ((dict_cache && value.data() == hit_ptr) ||
+                          (value.size() == t_len &&
+                           (t_len == 0 ||
+                            std::memcmp(value.data(), t_data, t_len) == 0))) {
+                        if (dict_cache)
+                          hit_ptr = value.data();
+                        out.emplace_back(g, row);
+                      }
+                    });
+      } else {
+        auto current = pages.begin();
+        uint32_t end = (*current)->end - (*current)->first;
+        visitValues(buf, chunk, selected_rows,
+                    [&](uint32_t local, std::string_view value) {
+                      if ((dict_cache && value.data() == hit_ptr) ||
+                          (value.size() == t_len &&
+                           (t_len == 0 ||
+                            std::memcmp(value.data(), t_data, t_len) == 0))) {
+                        if (dict_cache)
+                          hit_ptr = value.data();
+                        uint32_t row = local;
+                        if (!all_pages) {
+                          while (local >= end) {
+                            ++current;
+                            end += (*current)->end - (*current)->first;
+                          }
+                          row = (*current)->end - (end - local);
+                        }
+                        emit_probe(probe, row);
+                      }
+                    });
+      }
+    } else {
+      auto current = pages.begin();
+      uint32_t end = (*current)->end - (*current)->first;
+      visitValues(buf, chunk, selected_rows,
+                  [&](uint32_t local, std::string_view value) {
+                    if (!all_pages) {
+                      while (local >= end) {
+                        ++current;
+                        end += (*current)->end - (*current)->first;
+                      }
                     }
-                    if (!probe.selection->ranges.empty()) {
-                      auto &ranges = std::as_const(probe.selection->ranges);
-                      while (probe.range_cursor < ranges.size() &&
-                             ranges[probe.range_cursor].end <= row)
-                        ++probe.range_cursor;
-                      if (probe.range_cursor < ranges.size() &&
-                          row >= ranges[probe.range_cursor].first)
-                        probe.kept.push_back(row);
-                      return;
-                    }
-                    auto last = probe.selection->rows.cend();
-                    if (probe.cursor != last && *probe.cursor < row)
-                      probe.cursor = std::lower_bound(probe.cursor, last, row);
-                    if (probe.cursor != last && *probe.cursor == row) {
-                      probe.kept.push_back(row);
-                      ++probe.cursor;
-                    }
+                    uint32_t row =
+                        all_pages ? local : ((*current)->end - (end - local));
+                    dispatch(value,
+                             [&](Probe &probe) { emit_probe(probe, row); });
                   });
-                });
+    }
   }
   for (auto &probe : probes) {
     probe.selection->all = false;
@@ -994,8 +1068,9 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
         for (uint32_t t = 0; t < query.count; ++t) {
           auto &term = query.terms[t];
           if (term.column == col)
-            probes.push_back(
-                {&term, &selection, selection.rows.cbegin(), 0, {}, true});
+            probes.push_back({&term, &selection, selection.rows.cbegin(), 0, {},
+                              true, query.count == 1 ? &hits[q] : nullptr, g,
+                              query.count == 1});
         }
       }
       if (!probes.empty()) {
@@ -1007,9 +1082,13 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
         io.parquet_s += seconds(parquet_start);
       }
     }
-    for (uint32_t q = 0; q < work.query_count; ++q)
-      for (auto row : candidates[q].rows)
-        hits[q].emplace_back(g, row);
+    for (uint32_t q = 0; q < work.query_count; ++q) {
+      if (!candidates[q].rows.empty()) {
+        hits[q].reserve(hits[q].size() + candidates[q].rows.size());
+        for (auto row : candidates[q].rows)
+          hits[q].emplace_back(g, row);
+      }
+    }
   }
   return hits;
 }

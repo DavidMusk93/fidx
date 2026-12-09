@@ -366,7 +366,7 @@ static uint64_t exact_buckets_to_mask62(const fidx_reader *r, uint32_t group, ui
 
 /* Factorized early-abort 1-OS-page Ribbon probe.
  * When canonical62 is false and gv->exact_pages is true, returns exact B-bit bucket mask
- * for fidx_emit_group_ranges(); otherwise returns canonical 62-bit uniform mask. */
+ * for fidx_emit_ranges(); otherwise returns canonical 62-bit uniform mask. */
 static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t hash,
                                  bool canonical62)
 {

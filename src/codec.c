@@ -43,13 +43,13 @@ static uint32_t ribbon_min_blocks(uint32_t n)
 static uint32_t ribbon_init_blocks(uint32_t n, uint32_t hint_nblocks)
 {
     uint32_t min_nb = ribbon_min_blocks(n);
-    /* Sticky cohort reuse: if previous RG's nblocks fits with <=8.3% overhead,
+    /* Sticky cohort reuse: if previous RG's nblocks fits with <=12.5% overhead,
      * reuse it verbatim so adjacent full RGs pack into 1 band-interleaved OS page! */
-    if (hint_nblocks >= min_nb && hint_nblocks <= min_nb + min_nb / 12u + 32u)
+    if (hint_nblocks >= min_nb && hint_nblocks <= min_nb + min_nb / 8u + 32u)
         return hint_nblocks;
-    /* Give a small +2.5% cohort cushion on new runs so subsequent full RGs
+    /* Give a +4% cohort cushion on new runs so subsequent full RGs
      * with slightly higher distinct counts still fit and converge on seed=1. */
-    uint32_t nb = min_nb + min_nb / 40u;
+    uint32_t nb = min_nb + min_nb / 25u;
     if (nb >= 256u) nb = (nb + 15u) & ~15u;
     return nb < 2u ? 2u : nb;
 }
