@@ -1,39 +1,40 @@
-# FIDX Binary Format Specification (Dual 4-Wise Binary Fuse 60-Block Map)
+# FIDX Binary Format Specification (1-OS-Page Branchless 64-Bit Ribbon, 62-Block Map)
 
 One standalone `.fidx` file indexes 1–1,024 columns of one immutable Parquet
 snapshot. Designed to live isolated on local NVMe/SSD while Parquet stays cold
 on HDD/S3, mapped zero-copy via `mmap`.
 
-All integers are little-endian. One hash (`XXH3-64`) and one file-level
-checksum (`CRC32C` trailer, verified on demand via `FIDX_OPEN_VERIFY` /
+All integers are little-endian. Single final-stage format (`FIDX_VERSION = 1`,
+zero legacy compatibility). One hash (`XXH3-64`) and one file-level checksum
+(`CRC32C` trailer, verified on demand via `FIDX_OPEN_VERIFY` /
 `fidx_verify_file`, never on the hot lookup path).
 
-## Information-Theoretic Design (~1.88 B/key, Exact 60-Block Precision)
+## Information-Theoretic & Cache-Physics Design
 
-Every column/row-group divides its rows into **60 exact fine blocks (`0..59`)**
-and uses **two 4-wise Binary Fuse Maps** (`1.075×` slot overhead, pure O(1)
-4-XOR lookup, zero binary search, zero posting lists):
+Every column/row-group divides its rows into **62 exact fine blocks (`0..61`)**
+(`~4,839` rows/block on 300k-row RGs — matching 4,096-row Parquet pages) and
+uses **two 1-OS-page bit-sliced 64-bit Ribbon Maps** (`~1.07×` slots, zero
+power-of-2 segment rounding, 4× fewer cold OS page faults than 4-wise Fuse):
 
-1. **`FUSE1` (Primary 4-Wise 14-Bit Packed Binary Fuse, `~1.88 B × D`)**:
-   - `val14 = A1[h0] ^ A1[h1] ^ A1[h2] ^ A1[h3]` (~23–24 ns/group).
-   - Bits `5..13`: **9-bit fingerprint (`fp9`)** → **0.195% FPR** (5× tighter
+1. **`RIBBON1` (Primary 15-Bit 64-Row Bit-Sliced Ribbon, `~2.00 B × D`)**:
+   - Single contiguous 240-byte window (`2 × 15 × 8 B` = 1 OS 4 KB page) + 15
+     hardware `POPCNT` parities.
+   - Bits `6..14`: **9-bit fingerprint (`fp9`)** → **0.195% FPR** (5× tighter
      than BFI5's 9-bit SBBF).
-   - Bits `0..4` (`blk5`):
-     - `0..29`: **single 2-block pair** (`[2*blk5, 2*blk5+1]`) — skips 29/30
-       (**96.7%**) of the RG, 0 bytes in `FUSE2`.
-     - `30`: **hot key** (spans `> 30` of 60 fine blocks = `> 50%` of RG) →
-       `FX_ALL_BLOCKS`, 0 bytes in `FUSE2`.
-     - `31`: **multi-block key** (`2..30` fine blocks across `>=2` pairs) →
-       O(1) probe in `FUSE2`.
-   - Packed byte length: `cap ? ((cap * 14 + 7) / 8 + 2) : 0` (2-byte trailing
-     guard allows branchless unaligned 32-bit reads).
-2. **`FUSE2` (Secondary 4-Wise `u64` Binary Fuse, exact 60-block mask)**:
-   - Stores `(fp4 << 60) | exact_mask60` — **exact 1/60 RG block precision**
-     (~5k rows/block on 300k-row RGs, matching 4,096-row Parquet pages) plus a
-     4-bit secondary fingerprint check (`fp4`, rejects 93.75% of multi-block
-     false positives).
+   - Bits `0..5` (`blk6`):
+     - `0..61`: **exact single 1/62 RG block** — skips 61/62 (**98.4%**) of the
+       RG, 0 bytes in `RIBBON2`.
+     - `62`: **hot key** (spans `> 31` of 62 fine blocks = `> 50%` of RG) →
+       `FX_ALL_BLOCKS`, 0 bytes in `RIBBON2`.
+     - `63`: **multi-block key** (`2..31` fine blocks) → O(1) 1-OS-page probe
+       in `RIBBON2`.
+   - **Branchless 97% fast path:** misses, single-block hits, and hot keys
+     resolve via branchless bitmask math (`fp_ok & ((single & ~hot) | (ALL & hot))`).
+2. **`RIBBON2` (Secondary 64-Bit 64-Row Bit-Sliced Ribbon)**:
+   - Stores `(fp2 << 62) | exact_mask62` — **exact 1/62 RG block precision**
+     plus a 2-bit secondary fingerprint check (`fp2`) in 1 contiguous OS page.
 3. **Multi-column `AND` (`fidx_and_blocks`)**: 1-cycle bitwise `&` across
-   60-bit block masks (0 heap allocations, 0 posting decoding).
+   62-bit block masks (0 heap allocations, 0 posting decoding).
 
 ## Container Layout (Dynamic Section Directory)
 
@@ -52,9 +53,9 @@ and uses **two 4-wise Binary Fuse Maps** (`1.075×` slot overhead, pure O(1)
 | Dynamic Section Directory (S * 24 bytes)                          |
 |   { u32 type, u32 flags, u64 offset, u64 size } x S               |
 |     type 1 = ROWS      (G * u32 Parquet row counts)               |
-|     type 2 = COLUMNS   (C sorted column descriptors + G * 24 B)   |
-|     type 3 = FUSE1     (4-wise 14-bit packed: fp9 | blk5)         |
-|     type 4 = FUSE2     (4-wise u64 exact 60-block: fp4 | mask60)  |
+|     type 2 = COLUMNS   (C sorted column descriptors + G * 16 B)   |
+|     type 3 = RIBBON1   (1-OS-page 15-bit Ribbon: fp9 | blk6)      |
+|     type 4 = RIBBON2   (1-OS-page 64-bit Ribbon: fp2 | mask62)    |
 |     type 6 = PAGE_MAP  (Optional embedded Parquet page directory) |
 +-------------------------------------------------------------------+
 | Contiguous Section Payloads                                       |

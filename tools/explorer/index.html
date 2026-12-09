@@ -13,7 +13,7 @@
       <div class="brand">
         <span class="brand-badge">FIDX</span>
         <span class="brand-title">Format Explorer</span>
-        <span class="brand-ver">v1 · 4-Wise Dual Binary Fuse</span>
+        <span class="brand-ver">v1 · 1-OS-Page 64-Bit Ribbon</span>
       </div>
       <div class="topbar-actions">
         <label class="btn btn-primary" for="file-input">Open .fidx</label>
@@ -30,11 +30,11 @@
       <div class="hero-card" id="dropzone">
         <div class="hero-icon">◈</div>
         <h1>Understand FIDX Internals Visually</h1>
-        <p>FIDX is an isolated, SSD-cacheable <strong>selection-pushdown index</strong> for immutable Parquet files. Drop any <code>.fidx</code> sidecar here (lazy <code>Blob.slice</code>, 100% client-side) or launch the built-in TPC-H demo to trace how FIDX rejects misses in <strong>4 XOR loads (~24 ns/group)</strong> at <strong>~1.88 B/key</strong>.</p>
+        <p>FIDX is an isolated, SSD-cacheable <strong>selection-pushdown index</strong> for immutable Parquet files. Drop any <code>.fidx</code> sidecar here (lazy <code>Blob.slice</code>, 100% client-side) or launch the built-in TPC-H demo to trace how FIDX resolves lookups in <strong>1 contiguous OS page (branchless 64-bit Ribbon)</strong> at <strong>~2.0 B/key</strong> with <strong>exact 1/62 RG precision</strong>.</p>
         <div class="hero-pillars">
-          <div class="pillar"><b>4-Wise 14-bit FUSE1</b><span><code>(fp9 &lt;&lt; 5) | blk5</code> at 1.075× overhead (0.195% FPR — 5× tighter than Bloom).</span></div>
-          <div class="pillar"><b>Exact 60-Block FUSE2</b><span>Single-block keys skip 96.7% of RG directly; multi-block keys store exact 60-bit masks.</span></div>
-          <div class="pillar"><b>Selection Pushdown</b><span>&gt;50% hot keys store 0 B in FUSE2 and fall back cleanly to sequential Parquet scan.</span></div>
+          <div class="pillar"><b>1-OS-Page 15-bit RIBBON1</b><span><code>(fp9 &lt;&lt; 6) | blk6</code> at 1.07× overhead (4× fewer cold page faults, 0.195% FPR).</span></div>
+          <div class="pillar"><b>Exact 62-Block Pushdown</b><span>Single-block keys skip 98.4% of RG directly (~4.8k rows); multi-block keys use exact 62-bit RIBBON2.</span></div>
+          <div class="pillar"><b>Branchless Fast Path</b><span>97% of probes (misses, single-block hits, hot keys) execute branchless POPCNT + bitmask math.</span></div>
         </div>
         <div class="hero-cta">
           <label class="btn btn-primary btn-lg" for="file-input">Choose .fidx File</label>
@@ -69,7 +69,7 @@
         <div class="card-head">
           <div>
             <span class="kicker">02 · LIVE LOOKUP TRACER</span>
-            <h2>Trace a Key: XXH3-64 → 14-bit FUSE1 (4-XOR) → Exact 60-Block FUSE2</h2>
+            <h2>Trace a Key: XXH3-64 → 1-OS-Page RIBBON1 (15-bit) → Exact 62-Block RIBBON2</h2>
           </div>
         </div>
         <form id="trace-form" class="trace-bar">
@@ -81,9 +81,9 @@
         </form>
         <div id="trace-presets" class="preset-row" hidden>
           <span class="muted">Try all 4 code paths:</span>
-          <button type="button" class="chip chip-green" data-preset="inline">Single-Block FUSE1 Hit ("42")</button>
-          <button type="button" class="chip chip-cyan" data-preset="miss">4-XOR Definite Miss ("99999999")</button>
-          <button type="button" class="chip chip-amber" data-preset="posting">Exact 60-Block FUSE2 ("Clerk#000000007")</button>
+          <button type="button" class="chip chip-green" data-preset="inline">Exact 1/62 RIBBON1 Hit ("42")</button>
+          <button type="button" class="chip chip-cyan" data-preset="miss">1-OS-Page Miss ("99999999")</button>
+          <button type="button" class="chip chip-amber" data-preset="posting">Exact 62-Block RIBBON2 ("Clerk#000000007")</button>
           <button type="button" class="chip chip-rose" data-preset="omit">Hot Key Fallback ("1-URGENT")</button>
         </div>
         <div id="trace-out" class="trace-pipeline"></div>

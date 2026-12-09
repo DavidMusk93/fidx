@@ -1,4 +1,4 @@
-import { FidxFileView, get14, u64 } from "./core.js";
+import { FidxFileView, u64 } from "./core.js";
 import { DEMO_NAME, demoBytes } from "./demo.js";
 
 const $ = id => document.getElementById(id);
@@ -6,9 +6,9 @@ let state = { meta: null, hexBytes: new Uint8Array(0), hexBase: 0 };
 
 const VIEW_DOCS = {
   header: "<strong>Header (64 B) + Section Directory (S × 24 B):</strong> Self-describing container with fast EOF Parquet footer identity (&lt;1 ms) and single trailing HW CRC32C.",
-  columns: "<strong>Columns Catalog (Section 2):</strong> Sorted lexicographically. Each group stores two 4-wise Binary Fuse descriptors: <code>FUSE1</code> (14-bit packed <code>fp9|blk5</code>) and <code>FUSE2</code> (exact 60-block <code>u64</code> mask). <em>Click any column row to inspect its FUSE1 table.</em>",
-  fuse1: "<strong>Primary 4-Wise Binary Fuse (<code>FUSE1</code>, ~1.88 B/key):</strong> Lookup computes <code>A[h0] ^ A[h1] ^ A[h2] ^ A[h3]</code> (14-bit packed, ~24 ns). Bits 5..13 = 9-bit fingerprint (0.195% FPR — 5× tighter than BFI5); bits 0..4 = 2-block pair <code>0..29</code> (96.7% RG skip!), <code>30</code> = hot key, <code>31</code> = multi-block <code>FUSE2</code>.",
-  fuse2: "<strong>Secondary Exact 60-Block Fuse (<code>FUSE2</code>, u64):</strong> Stores <code>(fp4 &lt;&lt; 60) | mask60</code> — exact 1/60 RG block precision (~5k rows/block) with 4-bit secondary fingerprint!",
+  columns: "<strong>Columns Catalog (Section 2):</strong> Sorted lexicographically. Each group stores two 64-bit Ribbon descriptors: <code>RIBBON1</code> (15-bit bit-sliced <code>fp9|blk6</code>) and <code>RIBBON2</code> (64-bit bit-sliced <code>fp2|mask62</code>). <em>Click any column row to inspect its RIBBON1 blocks.</em>",
+  fuse1: "<strong>Primary 64-Bit Ribbon (<code>RIBBON1</code>, 1-OS-page contiguous):</strong> Reads 1 contiguous 240-byte window (4× fewer cold page faults than 4-wise Fuse) and computes 15 branchless <code>POPCNT</code> parities. Bits 6..14 = <code>fp9</code> (0.195% FPR); bits 0..5 = exact block <code>0..61</code> (98.4% RG skip!), <code>62</code> = hot, <code>63</code> = <code>RIBBON2</code>.",
+  fuse2: "<strong>Secondary Exact 62-Block Ribbon (<code>RIBBON2</code>, u64):</strong> 1-OS-page contiguous 64-bit Ribbon storing <code>(fp2 &lt;&lt; 62) | mask62</code> — exact 1/62 RG block precision (~4.8k rows/block)!",
   pagemap: "<strong>Embedded Parquet PAGE_MAP (Section 6):</strong> Stored inside the same SSD-cached <code>.fidx</code> file so selective Parquet reads know exact page byte offsets in &lt;0.1 ms.",
 };
 
@@ -178,28 +178,17 @@ async function renderInspector() {
     const desc = isF1 ? gv.f1 : gv.f2;
     const off = isF1 ? gv.f1Off : gv.f2Off;
     const bytesLen = isF1 ? gv.b1 : gv.b2;
-    $("inspect-heading").textContent = `${isF1 ? "FUSE1 (4-wise 14-bit fp9|blk5)" : "FUSE2 (4-wise u64 exact 60-block mask)"} · ${col.name} · Group ${grpIdx}`;
-    if (!desc.segLen) { pane.innerHTML = `<p class="muted">0 bytes in ${view.toUpperCase()} for this group${!isF1 ? " (all keys are single-block or hot!)" : ""}.</p>`; renderHex(new Uint8Array(0), 0); return; }
+    $("inspect-heading").textContent = `${isF1 ? "RIBBON1 (64b 15-bit fp9|blk6)" : "RIBBON2 (64b u64 exact 62-block mask)"} · ${col.name} · Group ${grpIdx}`;
+    if (!desc.nblocks) { pane.innerHTML = `<p class="muted">0 bytes in ${isF1 ? "RIBBON1" : "RIBBON2"} for this group${!isF1 ? " (all keys are single-block or hot!)" : ""}.</p>`; renderHex(new Uint8Array(0), 0); return; }
     const slice = await meta.view.read(off, Math.min(bytesLen, 512));
     renderHex(slice, off);
     let cells = "";
-    const totalSlots = desc.segCount * desc.segLen;
-    if (isF1) {
-      const showSlots = Math.min(32, totalSlots, Math.floor(Math.max(0, slice.length - 2) * 8 / 14));
-      for (let i = 0; i < showSlots; i++) {
-        const v = get14(slice, i);
-        const boff = (i * 14) >>> 3;
-        cells += `<div class="slot-box" data-hi="${boff}:${boff + 3}"><div class="muted">#${i}</div><div>0x${v.toString(16).padStart(4, "0")}</div></div>`;
-      }
-      pane.innerHTML = `<div class="muted">4-Wise Segments: <b>${desc.segCount} × ${desc.segLen}</b> (${totalSlots.toLocaleString()} × 14-bit packed = <b>${fmtBytes(bytesLen)}</b>) · Peel seed: <code>${desc.seed}</code></div><div class="bucket-grid">${cells}</div>`;
-    } else {
-      const showSlots = Math.min(24, totalSlots, Math.floor(slice.length / 8));
-      for (let i = 0; i < showSlots; i++) {
-        const v = u64(slice, i * 8);
-        cells += `<div class="slot-box" data-hi="${i * 8}:${i * 8 + 8}"><div class="muted">#${i}</div><div>0x${v.toString(16).padStart(16, "0")}</div></div>`;
-      }
-      pane.innerHTML = `<div class="muted">4-Wise Segments: <b>${desc.segCount} × ${desc.segLen}</b> (${totalSlots.toLocaleString()} × u64 slots = <b>${fmtBytes(bytesLen)}</b>) · Peel seed: <code>${desc.seed}</code></div><div class="bucket-grid">${cells}</div>`;
+    const showWords = Math.min(24, Math.floor(slice.length / 8));
+    for (let i = 0; i < showWords; i++) {
+      const v = u64(slice, i * 8);
+      cells += `<div class="slot-box" data-hi="${i * 8}:${i * 8 + 8}"><div class="muted">w#${i}</div><div>0x${v.toString(16).padStart(16, "0")}</div></div>`;
     }
+    pane.innerHTML = `<div class="muted">64-Row Ribbon Blocks: <b>${desc.nblocks} (+1 guard)</b> (${(desc.nblocks * 64).toLocaleString()} rows × ${isF1 ? 15 : 64} bit-planes = <b>${fmtBytes(bytesLen)}</b>) · Seed: <code>${desc.seed}</code></div><div class="bucket-grid">${cells}</div>`;
     bindHighlights(pane);
     return;
   }
@@ -220,17 +209,17 @@ async function runTrace() {
   const colIdx = Number($("trace-col").value), grpIdx = Number($("trace-group").value);
   const res = await meta.view.traceLookup(meta, colIdx, grpIdx, $("trace-key").value, $("trace-hex").checked);
   const cards = [];
-  cards.push(`<div class="step-card"><div class="step-title">1 · XXH3-64 Hash</div><div class="step-main">${res.hashHex}</div><div class="step-sub">fp9 = 0x${res.fp9.toString(16).padStart(3, "0")} (0.195% FPR) · fp4 = 0x${res.fp4.toString(16)}</div></div>`);
+  cards.push(`<div class="step-card"><div class="step-title">1 · XXH3-64 Hash</div><div class="step-main">${res.hashHex}</div><div class="step-sub">fp9 = 0x${res.fp9.toString(16).padStart(3, "0")} (0.195% FPR) · fp2 = ${res.fp2}</div></div>`);
   if (res.fuse1) {
     const f = res.fuse1;
-    cards.push(`<div class="step-card clickable ${f.match ? "hit" : "miss"}" id="trace-f1"><div class="step-title">2 · FUSE1 4-XOR 14-bit (~24 ns) →</div><div class="step-main">${f.match ? `fp9 MATCH · blk5 = ${f.blk5}` : "DEFINITE MISS"}</div><div class="step-sub">A[${f.locs[0]}] ^ A[${f.locs[1]}] ^ A[${f.locs[2]}] ^ A[${f.locs[3]}] = 0x${f.xor.toString(16).padStart(4, "0")}</div></div>`);
+    cards.push(`<div class="step-card clickable ${f.match ? "hit" : "miss"}" id="trace-f1"><div class="step-title">2 · RIBBON1 1-OS-Page 15-bit →</div><div class="step-main">${f.match ? `fp9 MATCH · blk6 = ${f.blk6}` : "DEFINITE MISS"}</div><div class="step-sub">row=${f.start} (blk ${f.block}) · val=0x${f.val.toString(16).padStart(4, "0")}</div></div>`);
   }
   if (res.fuse2) {
     const f2 = res.fuse2;
-    cards.push(`<div class="step-card clickable ${f2.match ? "hit" : "miss"}" id="trace-f2"><div class="step-title">3 · FUSE2 Exact 60-Block u64 →</div><div class="step-main">${f2.match ? `0x${f2.mask60.toString(16).padStart(15, "0")}` : "FUSE2 FP4 MISS"}</div><div class="step-sub">B[${f2.locs[0]}] ^ B[${f2.locs[1]}] ^ B[${f2.locs[2]}] ^ B[${f2.locs[3]}] (exact 1/60 RG blocks!)</div></div>`);
+    cards.push(`<div class="step-card clickable ${f2.match ? "hit" : "miss"}" id="trace-f2"><div class="step-title">3 · RIBBON2 Exact 62-Block u64 →</div><div class="step-main">${f2.match ? `0x${f2.mask62.toString(16).padStart(16, "0")}` : "RIBBON2 FP2 MISS"}</div><div class="step-sub">row=${f2.start} (blk ${f2.block}) · exact 1/62 RG blocks!</div></div>`);
   }
-  const skipPct = ((60 - res.blocks.length) / 60 * 100).toFixed(1);
-  cards.push(`<div class="step-card ${res.blocks.length ? "hit" : "miss"}"><div class="step-title">Result · ${res.outcome}</div><div class="step-main">${res.blocks.length} / 60 blocks (${skipPct}% RG skipped)</div><div class="step-sub">${res.blocks.length ? `Blocks: [${res.blocks.slice(0, 12).join(", ")}${res.blocks.length > 12 ? "…" : ""}]` : "Entire row group skipped (0 Parquet I/O)!"}</div></div>`);
+  const skipPct = ((62 - res.blocks.length) / 62 * 100).toFixed(1);
+  cards.push(`<div class="step-card ${res.blocks.length ? "hit" : "miss"}"><div class="step-title">Result · ${res.outcome}</div><div class="step-main">${res.blocks.length} / 62 blocks (${skipPct}% RG skipped)</div><div class="step-sub">${res.blocks.length ? `Blocks: [${res.blocks.slice(0, 12).join(", ")}${res.blocks.length > 12 ? "…" : ""}]` : "Entire row group skipped (0 Parquet I/O)!"}</div></div>`);
   $("trace-out").innerHTML = cards.join("");
   $("trace-f1")?.addEventListener("click", () => jumpTo("fuse1", colIdx, grpIdx));
   $("trace-f2")?.addEventListener("click", () => jumpTo("fuse2", colIdx, grpIdx));

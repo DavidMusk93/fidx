@@ -1,4 +1,4 @@
-// Bit-exact Dual 4-Wise Binary Fuse 60-Block FIDX v1 parser, XXH3-64, CRC32C & tracer.
+// Bit-exact 1-OS-Page Branchless 64-Bit Ribbon (62-Block) FIDX v1 parser, XXH3-64, CRC32C & tracer.
 
 const MASK64 = (1n << 64n) - 1n;
 const MASK32 = 0xffffffffn;
@@ -24,8 +24,8 @@ const SECRET = new Uint8Array([
 export const SECTION_META = {
   1: { name: "ROWS",     label: "Row Counts",              color: "#38bdf8" },
   2: { name: "COLUMNS",  label: "Columns Catalog",         color: "#818cf8" },
-  3: { name: "FUSE1",    label: "4-Wise 14-bit (fp9|blk5)", color: "#10b981" },
-  4: { name: "FUSE2",    label: "4-Wise u64 Exact 60-Blk",  color: "#f59e0b" },
+  3: { name: "RIBBON1",  label: "64b Ribbon 15-bit (fp9|blk6)", color: "#10b981" },
+  4: { name: "RIBBON2",  label: "64b Ribbon u64 Exact 62-Blk",  color: "#f59e0b" },
   6: { name: "PAGE_MAP", label: "Parquet Page Map",        color: "#a855f7" },
 };
 
@@ -136,24 +136,21 @@ export function mix64(x) {
   return (x ^ (x >> 31n)) & MASK64;
 }
 
-export function fuse1Bytes(cap) { return cap ? Math.floor((cap * 14 + 7) / 8) + 2 : 0; }
-export function fuse2Bytes(cap) { return cap * 8; }
+export function ribbonBytes(nblocks, rBits) { return nblocks ? (nblocks + 1) * rBits * 8 : 0; }
 
-export function get14(b, idx) {
-  const bit = idx * 14;
-  return (u32(b, bit >>> 3) >>> (bit & 7)) & 0x3fff;
+function parity64(x) {
+  let lo = Number(x & MASK32), hi = Number((x >> 32n) & MASK32);
+  let v = lo ^ hi;
+  v ^= v >>> 16; v ^= v >>> 8; v ^= v >>> 4; v ^= v >>> 2; v ^= v >>> 1;
+  return v & 1;
 }
 
-export function fuse4Locs(hash, seed, segLen, segCount) {
+export function ribbonRow(hash, seed, nblocks) {
   const x = mix64(hash ^ ((BigInt(seed) * 0x9e3779b97f4a7c15n) & MASK64));
-  const mask = BigInt(segLen - 1);
-  const seg = Number((x * BigInt(segCount - 3)) >> 64n);
-  const y = mix64(x ^ 0xa0761d6478bd642fn);
-  const h0 = seg * segLen + Number(x & mask);
-  const h1 = (seg + 1) * segLen + Number((x >> 32n) & mask);
-  const h2 = (seg + 2) * segLen + Number(y & mask);
-  const h3 = (seg + 3) * segLen + Number((y >> 32n) & mask);
-  return [h0, h1, h2, h3];
+  const numStarts = BigInt(nblocks * 64 - 63);
+  const start = Number((x * numStarts) >> 64n);
+  const coeff = (mix64(x ^ 0xa0761d6478bd642fn) | 1n) & MASK64;
+  return { start, coeff };
 }
 
 export function parsePipeline(text) {
@@ -211,10 +208,10 @@ export class FidxFileView {
       const groups = [];
       let colF1 = 0, colF2 = 0;
       for (let g = 0; g < groupCount; g++) {
-        const f1 = { segLen: u32(colBytes, cp), segCount: u32(colBytes, cp + 4), seed: u32(colBytes, cp + 8) };
-        const f2 = { segLen: u32(colBytes, cp + 12), segCount: u32(colBytes, cp + 16), seed: u32(colBytes, cp + 20) };
-        cp += 24;
-        const b1 = fuse1Bytes(f1.segLen * f1.segCount), b2 = fuse2Bytes(f2.segLen * f2.segCount);
+        const f1 = { nblocks: u32(colBytes, cp), seed: u32(colBytes, cp + 4) };
+        const f2 = { nblocks: u32(colBytes, cp + 8), seed: u32(colBytes, cp + 12) };
+        cp += 16;
+        const b1 = ribbonBytes(f1.nblocks, 15), b2 = ribbonBytes(f2.nblocks, 64);
         groups.push({ group: g, rows: rows[g], f1, f2, f1Off, f2Off, b1, b2 });
         f1Off += b1; f2Off += b2; colF1 += b1; colF2 += b2;
       }
@@ -241,34 +238,40 @@ export class FidxFileView {
     const hash = xxh3_64(sliced, col.seed);
     const hashHex = "0x" + hash.toString(16).padStart(16, "0");
     const fp9 = Number((hash >> 55n) & 0x1ffn);
-    const fp4 = Number((hash >> 51n) & 0xfn);
-    const res = { col: col.name, group: groupIdx, groupRows: gv.rows, hash, hashHex, fp9, fp4, blocks: [] };
-    if (!gv.f1.segLen) return { ...res, outcome: "EMPTY_OR_SKIPPED" };
+    const fp2 = Number((hash >> 53n) & 0x3n);
+    const res = { col: col.name, group: groupIdx, groupRows: gv.rows, hash, hashHex, fp9, fp2, blocks: [] };
+    if (!gv.f1.nblocks) return { ...res, outcome: "EMPTY_OR_SKIPPED" };
 
-    const [h0, h1, h2, h3] = fuse4Locs(hash, gv.f1.seed, gv.f1.segLen, gv.f1.segCount);
-    const read14 = async idx => {
-      const bit = idx * 14, boff = bit >>> 3;
-      const w = u32(await this.read(gv.f1Off + boff, 4), 0);
-      return (w >>> (bit & 7)) & 0x3fff;
-    };
-    const [v0, v1, v2, v3] = await Promise.all([read14(h0), read14(h1), read14(h2), read14(h3)]);
-    const val = (v0 ^ v1 ^ v2 ^ v3) & 0x3fff;
-    const gotFp = val >>> 5, blk5 = val & 31;
-    res.fuse1 = { locs: [h0, h1, h2, h3], vals: [v0, v1, v2, v3], xor: val, gotFp, blk5, match: gotFp === fp9 };
-    if (gotFp !== fp9) return { ...res, outcome: "FUSE1_MISS" };
-    if (blk5 < 30) return { ...res, outcome: "SINGLE_BLOCK_HIT", blocks: [blk5 * 2, blk5 * 2 + 1] };
-    if (blk5 === 30) return { ...res, outcome: "HOT_KEY_SCAN_RG", blocks: Array.from({ length: 60 }, (_, i) => i) };
+    const r1 = ribbonRow(hash, gv.f1.seed, gv.f1.nblocks);
+    const b1 = r1.start >>> 6, sh1 = BigInt(r1.start & 63), rsh1 = 63n - sh1;
+    const win1 = await this.read(gv.f1Off + b1 * 15 * 8, 2 * 15 * 8);
+    let val = 0;
+    for (let j = 0; j < 15; j++) {
+      const w0 = u64(win1, j * 8), w1 = u64(win1, (15 + j) * 8);
+      const w = ((w0 >> sh1) | (((w1 << 1n) & MASK64) << rsh1)) & MASK64;
+      val |= parity64(w & r1.coeff) << j;
+    }
+    const gotFp = val >>> 6, blk6 = val & 63;
+    res.fuse1 = { start: r1.start, block: b1, coeffHex: "0x" + r1.coeff.toString(16).padStart(16, "0"), val, gotFp, blk6, match: gotFp === fp9 };
+    if (gotFp !== fp9) return { ...res, outcome: "RIBBON1_MISS" };
+    if (blk6 < 62) return { ...res, outcome: "SINGLE_BLOCK_HIT", blocks: [blk6] };
+    if (blk6 === 62) return { ...res, outcome: "HOT_KEY_SCAN_RG", blocks: Array.from({ length: 62 }, (_, i) => i) };
 
-    if (!gv.f2.segLen) return { ...res, outcome: "FUSE1_MISS" };
-    const [g0, g1, g2, g3] = fuse4Locs(hash, gv.f2.seed, gv.f2.segLen, gv.f2.segCount);
-    const read64 = async idx => u64(await this.read(gv.f2Off + idx * 8, 8), 0);
-    const [w0, w1, w2, w3] = await Promise.all([read64(g0), read64(g1), read64(g2), read64(g3)]);
-    const v64 = (w0 ^ w1 ^ w2 ^ w3) & MASK64;
-    const gotFp4 = Number((v64 >> 60n) & 0xfn), mask60 = v64 & ((1n << 60n) - 1n);
-    res.fuse2 = { locs: [g0, g1, g2, g3], vals: [w0, w1, w2, w3], v64, gotFp4, mask60, match: gotFp4 === fp4 };
-    if (gotFp4 !== fp4) return { ...res, outcome: "FUSE2_MISS" };
+    if (!gv.f2.nblocks) return { ...res, outcome: "RIBBON1_MISS" };
+    const r2 = ribbonRow(hash, gv.f2.seed, gv.f2.nblocks);
+    const b2 = r2.start >>> 6, sh2 = BigInt(r2.start & 63), rsh2 = 63n - sh2;
+    const win2 = await this.read(gv.f2Off + b2 * 64 * 8, 2 * 64 * 8);
+    let v64 = 0n;
+    for (let j = 0; j < 64; j++) {
+      const w0 = u64(win2, j * 8), w1 = u64(win2, (64 + j) * 8);
+      const w = ((w0 >> sh2) | (((w1 << 1n) & MASK64) << rsh2)) & MASK64;
+      if (parity64(w & r2.coeff)) v64 |= 1n << BigInt(j);
+    }
+    const gotFp2 = Number((v64 >> 62n) & 0x3n), mask62 = v64 & ((1n << 62n) - 1n);
+    res.fuse2 = { start: r2.start, block: b2, v64, gotFp2, mask62, match: gotFp2 === fp2 };
+    if (gotFp2 !== fp2) return { ...res, outcome: "RIBBON2_MISS" };
     const blocks = [];
-    for (let b = 0; b < 60; b++) if ((mask60 >> BigInt(b)) & 1n) blocks.push(b);
-    return { ...res, outcome: "MULTI_BLOCK_FUSE2_HIT", blocks };
+    for (let b = 0; b < 62; b++) if ((mask62 >> BigInt(b)) & 1n) blocks.push(b);
+    return { ...res, outcome: "MULTI_BLOCK_RIBBON2_HIT", blocks };
   }
 }
