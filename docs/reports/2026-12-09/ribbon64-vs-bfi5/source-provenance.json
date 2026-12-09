@@ -1,0 +1,169 @@
+{
+  "schema": "fidx-ribbon64-source-provenance/v1",
+  "measured_fidx_commit": "977ab20a69163f32acce238095a1506284438765",
+  "prior_dual_fuse_measured_commit": "0b632d23994a45d1513804918a562eedf46c2630",
+  "measured_source_sha256": {
+    "CMakeLists.txt": "e4a9083ca19c28261255807b5c09d775e9bdde62553606eeeb8d1ff8b297911a",
+    "include/fidx.h": "62442c33b9bf5402b71df1fe4511dae803e69f85b077cb75197591ea2f0fcf05",
+    "src/build.c": "0b45698e6045a8ca38835d6bb62b575c0f7f52046c48731011eac69f97b9783d",
+    "src/codec.c": "40634b363b7596acf70793abe7782ad2328776efd9380e2175bdb7a0f08c3974",
+    "src/internal.h": "642b57aa296958c2275ed288b05a54ac6aad148773513e376dcac46cfffc42b7",
+    "src/lookup.c": "365833c13c2928ec866772d0448029bfe6c7a71d54513507bf8b2601b4c757e6",
+    "bench/parquet_replay.cc": "ee79034aff6d98f48c222cc56b276799505d678f6ffd1cc05f86f4b0baeabb73"
+  },
+  "same_generated_sources_as_0007": {
+    "replay.cc": "4deefdc4967ff3ffb14fec62d015c7c0b0269c426634d55bb8b3c3e914374c7f",
+    "workload.cc": "b07048455af99ad1f94821420e4fd293ca37e060a62439faf2e09f9b70a561ee",
+    "workload.h": "971eb24847af3fa75dff7130d1e93b094d94449c8b039d48eb4d1d4d6ba16e42"
+  },
+  "run_py_difference_from_0007": "IDs 3 and 4 are labeled RIBBON1 and RIBBON2",
+  "cmake_output_sha256": {
+    "libfidx.a": "d581ad64b4bafda670a6f6d701c212dc55e228a615cefd4c026f336f56a458a4",
+    "fidx-parquet-replay": "6749f24104ef19ab2e630fb76c91c5a86128420278b9e6d0d6836194515c7aa4",
+    "fidx-dst": "bc7265f4d090a63dbff5fb9c91013e9fa51d651ee6a8611da5f58f4bda88b3c7",
+    "fidx-workload-test": "69348387700afb33e2ceb243d8aa6cffd06012e23e395aa8b48518662fcd7cb7"
+  },
+  "executables": {
+    "fidx": "d462057290f84ea040b827d2766d9e021318b963a16305f0d6aaedaef6cb5515",
+    "bfi": "fe1eef342bb41ddd07be941be2aea1ce82739156026c761c8c319bd23e3bfc15"
+  },
+  "corpus": {
+    "01": {
+      "parquet_sha256": "1e282d9c4b1079f45af64234e47be1ebbf04f5ac8a05bf804c41a2cc1c6c0b1d",
+      "rows": 4500000,
+      "row_groups": 15,
+      "four_chunk_bytes": 907422451,
+      "cases.json_sha256": "a22a3506a8576e2a9a1b7dffc492031118700aec74878c23494bce0cb5bb0712",
+      "workload.bin_sha256": "f9a107272e71421f716b2b446dfbd76cf3700e062f7279cac7a3b8dac001acbb",
+      "oracle.rows_sha256": "9cac35e64982cb4f4efc5bc94f75ed0c4bb84bc77be8c244d2fd7dab6bac2600"
+    },
+    "02": {
+      "parquet_sha256": "4707577cff53de3159a1c59d3ba90c4a14af1f3deed26bc21d42b540f4c0e018",
+      "rows": 4707060,
+      "row_groups": 17,
+      "four_chunk_bytes": 930262009,
+      "cases.json_sha256": "a10a24c56455d5f224b590d69e20711fecac6130037eec612927db6b6d62ec4f",
+      "workload.bin_sha256": "4533584dc8cf551e2f5083cb1ce54a558915b9bcc03c8335c28d9bf2f38410a8",
+      "oracle.rows_sha256": "d59ee7f7d7b5ea4082fbb26c63cd362ae08a36f4ecadaa8325f3de26af4d68bc"
+    },
+    "03": {
+      "parquet_sha256": "99dbe8ab2b0b37ffbf4b3191873d463f10e6ad9c73438f8a7d82e7537eab020e",
+      "rows": 4844729,
+      "row_groups": 17,
+      "four_chunk_bytes": 927730201,
+      "cases.json_sha256": "5f399d4d4076f38cd2de985b66651eb5aad6d5e89823c22ab7febd481f89ea64",
+      "workload.bin_sha256": "36d283632d735ec82c081b48d52d4043b78f96c9065afe0c16f898a150320b83",
+      "oracle.rows_sha256": "6f0224adb30b69be20f6e04f9ee5c2920305d1ca62d55bfc7f3b67e63ddbbeba"
+    }
+  },
+  "runtime_providers": {
+    "ld-linux-x86-64.so.2": "3e7cb1a5fa4d540f582dddfdb0c69958eca738ba8d60c0bbb6719f091192f33f",
+    "libarrow.so.800": "3ff7984242cdac4ca0a439721d4324940f5f3df0b4c4adac67ce97361c92381a",
+    "libc.so.6": "dedb887a5c49294ecd850d86728a0744c0e7ea780be8de2d4fc89f6948386937",
+    "libcrypto.so.1.1": "041659188019a9c023c9046b0c1c30e9672de9c27d4d76da03b192954d55cecb",
+    "libdl.so.2": "c60003f02517b92fafa2b06a3c8a7b18dccc4c17f1ad76b30f41445ea92bf178",
+    "libgcc_s.so.1": "7557f83a5769d557bdf0bfd81220e4af0c7c5bb7a2a61daf3af66918fe077e7a",
+    "libgflags.so.2.2": "13b506ef37e58c14119bacacfd8a22e7811a4d2b155f4e09513ce78dacd8cf3a",
+    "libglog.so.0": "5f554acae5d1572d4bd517b672053eecdbe756d0df545900b19f5386ad02233f",
+    "libjemalloc.so.2": "e09ae02a3f059eaf0f035e919db1853fa6f3b8420b0a7e7959b623094d276b5a",
+    "liblz4.so.1": "a00b610e031a9687eb643ab64132a88afbd89cc6417efede4d02a52972fc4e3a",
+    "liblzma.so.5": "5b8415cf12090162ee1086681eb2183c509962ffafed315225780a49aa35a205",
+    "libm.so.6": "b086093ac75af8a01454d29a8fd6ee8b32881b72d9d458d4dfccc8d2b07433c4",
+    "libparquet.so.800": "f72b1695677294edb2924ad6f0e9e25e5ab3c2c77e98cffa677165e5bf53202e",
+    "libpthread.so.0": "41301d838040c1d334362417ddfeb068a21f56b807d9f3b0081aec9c1730f6cc",
+    "libre2.so.9": "ae0b93bbb77603c1e286a7a644fc873ebf706a48e5bf975304e4c0ba037387d8",
+    "librt.so.1": "11211055deebaec92ceb507ec8dc356e7225abd2914b1a8be2a7a0f284ac7c87",
+    "libsnappy.so.1": "26e3a52a5dfca48c472cc9d852cf315b44254dbaa2ae75ce3312dd38fdab87d2",
+    "libstdc++.so.6": "b62f36dd7e4926c64debe131d5bc55e32abfd9fe3f6306c08388fcc43b50cce0",
+    "libunwind.so.8": "07241711415e746d476486ff1e2afc81ec5ede2ec435ccabfaa7e4c1e28ef949",
+    "libzstd.so.1": "9ce4e577c43f112a7c8a7d4b702d11d09d09e900154cd11d12564dc90314d929"
+  },
+  "loaded_runtime_names": {
+    "fidx": [
+      "/lib64/ld-linux-x86-64.so.2",
+      "libarrow.so.800",
+      "libc.so.6",
+      "libcrypto.so.1.1",
+      "libdl.so.2",
+      "libgcc_s.so.1",
+      "libgflags.so.2.2",
+      "libglog.so.0",
+      "libjemalloc.so.2",
+      "liblz4.so.1",
+      "liblzma.so.5",
+      "libm.so.6",
+      "libparquet.so.800",
+      "libpthread.so.0",
+      "libre2.so.9",
+      "librt.so.1",
+      "libsnappy.so.1",
+      "libstdc++.so.6",
+      "libunwind.so.8",
+      "libzstd.so.1"
+    ],
+    "bfi": [
+      "/lib64/ld-linux-x86-64.so.2",
+      "libarrow.so.800",
+      "libc.so.6",
+      "libcrypto.so.1.1",
+      "libdl.so.2",
+      "libgcc_s.so.1",
+      "libgflags.so.2.2",
+      "libglog.so.0",
+      "libjemalloc.so.2",
+      "liblz4.so.1",
+      "liblzma.so.5",
+      "libm.so.6",
+      "libparquet.so.800",
+      "libpthread.so.0",
+      "libre2.so.9",
+      "librt.so.1",
+      "libsnappy.so.1",
+      "libstdc++.so.6",
+      "libunwind.so.8",
+      "libzstd.so.1"
+    ]
+  },
+  "historical_bfi5_build_receipt_sha256": "6a12460a835abc2f24dd76a1d586db926f4a3bdaad9ca5c5e40481984a29e959",
+  "historical_bfi5_run_receipt_sha256": "13b495cee061733847d093f7e59201609c1ada62c65d818e816b569f3cefad75",
+  "historical_bfi5_cf_source_commit": "a308cb4604bd4b7e7c67848b4d48bb67eb5c51fa",
+  "native_fringedb_commit": "40547f42b157158fbe78597a7c032623e292e0e5",
+  "baseline_results_sha256": "ea33bc0d05d751997c5d69e08f7af99e6fc6249b849a7d59b8c26801642f222a",
+  "dual_fuse_v3_results_sha256": "ef71a46bac12aa200e75772fd10b12faa86b17ac89bd1a04f5ff6a009aa7c6e8",
+  "dual_fuse_v3_archive_sha256": "473a4c3a6855c24942a157745315819c1faadd853a0a8a1da3559238724358eb",
+  "environment": {
+    "affinity": [
+      8
+    ],
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8457C",
+    "filesystem": "ext4",
+    "compiler": "g++ (Debian 8.3.0-6) 8.3.0",
+    "cmake": "cmake version 3.28.3",
+    "host_glibc": "glibc 2.28",
+    "execution": "host processes; pinned Tide ELF loader; LD_BIND_NOW=1"
+  },
+  "archive_members_sha256": {
+    "assemble.py": "14635291eedf428c8859d65b4c6ba06fe4684563189f073fb571be61784ebbee",
+    "build.log": "dd0f1586c8f30a0ef3ffe14b9cd6416ae5228e8b7f819aa198567e5d09563701",
+    "campaign.jsonl": "d26f45ab41b902fac28004bfcafb8c006ee4c3c54181b7be88222e88eacbcb94",
+    "compare-ribbon.py": "739de3a15421f9c5e56387031035e999bf8aac0f65b1e57f00adcffae583776f",
+    "configure.log": "266636c5cc6bd0d18b8ae091f070a6778bcc8cd7c46b475cec7bfc27a19a54e7",
+    "ctest.log": "5f62ad5ceef9e2a508040c318fb71ef4fb03895a80b3f0c81237d75270b5d83e",
+    "inspect-corpus.py": "0805c95bda23130ba2df0fb023df1c768b71a11fb2e1b1f4dd0dbebbdce2b2a9",
+    "measured-build.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "physical-columns.json": "b2bbff6bf0948b485be06d191cc58f028da0e5a623cd48e99b5bec5a289bb624",
+    "readback-ribbon.py": "8c976b78a2ba935e2a18a5735e15ede08c947082a5bf6f2a7d0a7501be19d6c8",
+    "rebuild-proof.json": "773ecaa354fb2aa5fb8067fc6a15af52239030507af782c0add8c41634acbda3",
+    "rebuild-proof.py": "8b245349ac6ef401ab656775ba5ff8d3db06ac4277464867bed93836e32f67b2",
+    "rebuild.log": "d73dd6e7edf32a34569cca026974db6eda97bf8f71264d2102891c8891edce27",
+    "rebuild.sh": "075195359c028e42791bdd790974e09843e0327584731bfca27efcf143e29a08",
+    "run.py": "9f38c6b534d654ae4897560acab7641bd4b7247c4daf4fadc9c26b040756d2bb",
+    "sidecar-readback.json": "9ba7ca3dbc0ae4e8b5e63c74e62666e3c548c4783173948e7abb7e1dafe3c5a1",
+    "summarize.py": "d0941b82b5b31beafd4a5cbe70104162763fbf8588c4771f90591b3011057bd7",
+    "uri-occupancy.json": "725fee177e2df77804545afdd45c163609d70126174c44dd14e2e8383023dc2c",
+    "uri-occupancy.py": "8c0c15fde78c042ea5ee1b82220b705edde9cc385318d477d2212b0328b02ba7",
+    "verification.json": "7a8379e38265e4d5ed1f69586ff22dba65ba1b034e9d54d32e439a183b138afa"
+  },
+  "evidence_archive_sha256": "c28d019538598d2cda60ac89cb70822a15d00ce193091324dbdb1d3b66bebae0",
+  "results_sha256": "cf82103d7f6d87d0556ac7d7506fd1188b44405eb1406a354d199cc66599dc82"
+}
