@@ -750,14 +750,19 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
               write_all(fd, sec_raw, (size_t)sc * FX_SEC_ENTRY, &crc);
     if (ok && rows_bytes) ok = write_all(fd, (const uint8_t *)rows, (size_t)rows_bytes, &crc);
     if (ok && col_sec.n) ok = write_all(fd, col_sec.p, col_sec.n, &crc);
-    /* Write RIBBON1 in 256 proportional stripes per column so ALL RGs (regardless of nblocks!)
-     * co-locate at the same fractional hash position -> 1 single contiguous disk read per file! */
+    /* Write RIBBON1:
+     * - Columns <= FX_STRIPE_MIN (256 KiB, e.g. domain): write contiguously per group (zero stripe math!).
+     * - Large columns (> 256 KiB): write in 256 proportional stripes -> 1 contiguous disk read per file! */
     uint8_t *wbuf = malloc(65536u);
     size_t *g_off = groups ? malloc((size_t)groups * sizeof(*g_off)) : NULL;
     if (!wbuf || (groups && !g_off)) ok = false;
     for (size_t i = 0; ok && i < column_count; ++i) {
         fidx_col_writer *w = sorted[i];
         if (!w->fuse1.n) continue;
+        if (w->fuse1.n <= FX_STRIPE_MIN) {
+            ok = write_all(fd, w->fuse1.p, w->fuse1.n, &crc);
+            continue;
+        }
         size_t pos = 0;
         for (uint32_t g = 0; g < groups; ++g) {
             g_off[g] = pos;

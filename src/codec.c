@@ -51,8 +51,9 @@ static bool scratch_ensure(fx_ribbon_scratch *sc, size_t slots)
 
 static uint32_t ribbon_min_blocks(uint32_t n)
 {
-    /* 128-bit Smash-32 Ribbon converges on seed=1 at 1.025x..1.026x with zero cohort padding! */
-    double ov = (n <= 65536u) ? 1.025 : 1.026;
+    /* 128-bit Smash-32 Ribbon: 1.035x/1.038x guarantees ~100% seed=1 convergence
+     * (1 single WILLNEED disk seek per file + zero build retries!). */
+    double ov = (n <= 65536u) ? 1.035 : 1.038;
     uint32_t slots = (uint32_t)((double)n * ov) + 128u;
     uint32_t nb = (slots + 63u) / 64u;
     return nb < 3u ? 3u : nb;

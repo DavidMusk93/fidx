@@ -227,26 +227,29 @@ export class FidxFileView {
         const b2 = ribbonBytes(f2.nblocks, f2.rBits);
         const bk = exactPages ? ((1 << blkBits) - 1) * 4 : 0;
         groups.push({ group: g, rows: rows[g], blkBits, exactPages, f1, f2,
-                      f1Off: colR1Base, f2Off, bkOff, b1: b1Each, b2 });
+                      f1Off, f2Off, bkOff, b1: b1Each, b2 });
         f1Off += b1Each; f2Off += b2; bkOff += bk; colF1 += b1Each; colF2 += b2;
       }
-      const stripeOff = new Array(257);
-      const gStripeOff = new Array(groupCount * 256);
-      let cur = 0;
-      for (let k = 0; k < 256; k++) {
-        stripeOff[k] = cur;
-        for (let g = 0; g < groupCount; g++) {
-          gStripeOff[g * 256 + k] = cur;
-          const nb = groups[g].f1.nblocks;
-          if (!nb) continue;
-          const tblks = nb + 1;
-          const s0 = Math.floor((k * tblks) / 256);
-          const s1 = Math.floor(((k + 1) * tblks) / 256);
-          if (s1 > s0) cur += (s1 - s0) * groups[g].f1.rBits * 8;
+      const striped = colF1 > 262144;
+      const stripeOff = striped ? new Array(257) : null;
+      const gStripeOff = striped ? new Array(groupCount * 256) : null;
+      if (striped) {
+        let cur = 0;
+        for (let k = 0; k < 256; k++) {
+          stripeOff[k] = cur;
+          for (let g = 0; g < groupCount; g++) {
+            gStripeOff[g * 256 + k] = cur;
+            const nb = groups[g].f1.nblocks;
+            if (!nb) continue;
+            const tblks = nb + 1;
+            const s0 = Math.floor((k * tblks) / 256);
+            const s1 = Math.floor(((k + 1) * tblks) / 256);
+            if (s1 > s0) cur += (s1 - s0) * groups[g].f1.rBits * 8;
+          }
         }
+        stripeOff[256] = cur;
       }
-      stripeOff[256] = cur;
-      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2, colR1Base, stripeOff, gStripeOff });
+      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2, colR1Base, striped, stripeOff, gStripeOff });
     }
     return { name: this.name, size: this.size, magic, version, flags, secCount, sourceId,
              bodySize, groupCount, colCount, expectedCrc, sections, byType, rows, columns, view: this };
@@ -312,6 +315,7 @@ export class FidxFileView {
     const tblks1 = gv.f1.nblocks + 1;
     const r1BlkBytes = r1Bits * 8;
     const r1BlkOff = blk => {
+      if (!col.striped) return gv.f1Off + blk * r1BlkBytes;
       const k = Math.floor(((blk + 1) * 256 - 1) / tblks1);
       const localB = blk - Math.floor((k * tblks1) / 256);
       return col.colR1Base + col.gStripeOff[groupIdx * 256 + k] + localB * r1BlkBytes;

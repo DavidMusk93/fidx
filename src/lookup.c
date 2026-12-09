@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 typedef struct {
+    uint64_t r1_off;
     uint64_t r2_off;
     uint64_t bucket_off;
     fx_ribbon_desc r1;
@@ -50,8 +51,9 @@ struct fidx_reader {
     uint32_t cached_k[2];
     uint64_t cached_s_off[2];
     uint64_t cached_s_end[2];
-    uint64_t *cached_g_off[2]; /* [2][group_count], allocated inline with groups */
+    uint64_t *cached_g_off[2]; /* [2][group_count], allocated inline when striped */
     uint8_t cache_next;
+    bool striped;
 };
 
 fidx_status fidx_verify_file(const char *path)
@@ -103,8 +105,6 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     void *m = mmap(NULL, fsize, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (m == MAP_FAILED) return FIDX_IO;
-    /* Disable 128 KB sequential readahead on large sidecars. */
-    if (fsize > 262144u) (void)posix_madvise(m, fsize, POSIX_MADV_RANDOM);
 
     const uint8_t *p = (const uint8_t *)m;
     size_t body = fsize - FX_CRC_BYTES;
@@ -284,19 +284,30 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
         if (cmp == 0) {
             const fx_col_meta *col = &f->cols[mid];
             uint32_t gc = f->group_count;
-            size_t sz = sizeof(fidx_reader) + (size_t)gc * (sizeof(fx_group_view) + 2u * sizeof(uint64_t));
+            bool striped = (col->r1_size > FX_STRIPE_MIN);
+            size_t extra = striped ? (2u * sizeof(uint64_t)) : 0u;
+            size_t sz = sizeof(fidx_reader) + (size_t)gc * (sizeof(fx_group_view) + extra);
             fidx_reader *r = malloc(sz);
             if (!r) return FIDX_NOMEM;
             r->file = f;
             r->col = col;
+            r->striped = striped;
             r->cached_k[0] = UINT32_MAX;
             r->cached_k[1] = UINT32_MAX;
             r->cache_next = 0;
             r->groups = gc ? (fx_group_view *)(r + 1) : NULL;
-            r->cached_g_off[0] = gc ? (uint64_t *)(r->groups + gc) : NULL;
-            r->cached_g_off[1] = gc ? (r->cached_g_off[0] + gc) : NULL;
+            r->cached_g_off[0] = (gc && striped) ? (uint64_t *)(r->groups + gc) : NULL;
+            r->cached_g_off[1] = (gc && striped) ? (r->cached_g_off[0] + gc) : NULL;
+            if (striped) {
+                /* Disable 128 KB readahead ONLY on large striped columns (0 syscall for domain!). */
+                uintptr_t pstart = (uintptr_t)(f->base + col->r1_off) & ~(uintptr_t)4095u;
+                uintptr_t pend = ((uintptr_t)(f->base + col->r1_off + col->r1_size) + 4095u) & ~(uintptr_t)4095u;
+                if (pend > pstart)
+                    (void)posix_madvise((void *)pstart, (size_t)(pend - pstart), POSIX_MADV_RANDOM);
+            }
             if (gc) {
                 const uint8_t *cp = col->desc_ptr;
+                uint64_t r1_off = col->r1_off;
                 uint64_t r2_off = col->r2_off;
                 uint64_t bk_off = col->bk_off;
                 for (uint32_t g = 0; g < gc; ++g) {
@@ -306,6 +317,7 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
                     uint8_t bb = (uint8_t)(r1_sb >> 24);
                     bool ex_pages = (r1_sb & FX_FLAG_EXACT_PAGES) != 0u;
                     r->groups[g] = (fx_group_view){
+                        .r1_off = r1_off,
                         .r2_off = r2_off,
                         .bucket_off = bk_off,
                         .r1 = {r1_nb, r1_sb & FX_SEED_MASK},
@@ -313,6 +325,7 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
                         .blk_bits = bb,
                         .exact_pages = ex_pages
                     };
+                    r1_off += fx_ribbon_bytes(r1_nb, fx_r1_bits(bb));
                     r2_off += fx_ribbon_bytes(r2_nb, fx_r2_bits(bb));
                     if (ex_pages) bk_off += (uint64_t)fx_num_buckets(bb) * 4u;
                 }
@@ -462,18 +475,25 @@ static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t 
     uint32_t b = s >> 6;
     unsigned sh = s & 63u;
     unsigned rsh = 63u - sh;
-    uint32_t tblks = gv->r1.nblocks + 1u;
     size_t blk_bytes = (size_t)(fp_bits + bb) * 8u;
-    uint32_t k0 = fx_block_stripe(tblks, b);
-    uint32_t slot0 = stripe_slot(r, k0);
-    uint32_t s_end = fx_stripe_start(tblks, k0 + 1u);
-    const uint8_t *b0 = r->file->base + r->col->r1_off +
-                        r->cached_g_off[slot0][group] +
-                        (size_t)(b - fx_stripe_start(tblks, k0)) * blk_bytes;
-    const uint8_t *b1 = (b + 1u < s_end) ? (b0 + blk_bytes)
-                                         : ribbon1_blk_ptr(r, group, tblks, blk_bytes, b + 1u);
-    const uint8_t *b2 = (b + 2u < s_end) ? (b1 + blk_bytes)
-                                         : ribbon1_blk_ptr(r, group, tblks, blk_bytes, b + 2u);
+    const uint8_t *b0, *b1, *b2;
+    if (!r->striped) {
+        b0 = r->file->base + gv->r1_off + (size_t)b * blk_bytes;
+        b1 = b0 + blk_bytes;
+        b2 = b1 + blk_bytes;
+    } else {
+        uint32_t tblks = gv->r1.nblocks + 1u;
+        uint32_t k0 = fx_block_stripe(tblks, b);
+        uint32_t slot0 = stripe_slot(r, k0);
+        uint32_t s_end = fx_stripe_start(tblks, k0 + 1u);
+        b0 = r->file->base + r->col->r1_off +
+             r->cached_g_off[slot0][group] +
+             (size_t)(b - fx_stripe_start(tblks, k0)) * blk_bytes;
+        b1 = (b + 1u < s_end) ? (b0 + blk_bytes)
+                              : ribbon1_blk_ptr(r, group, tblks, blk_bytes, b + 1u);
+        b2 = (b + 2u < s_end) ? (b1 + blk_bytes)
+                              : ribbon1_blk_ptr(r, group, tblks, blk_bytes, b + 2u);
+    }
 
     /* Stage 1: top 4 fp planes (rejects 93.75% of misses in 4 POPCNTs). */
     uint32_t hi4 = 0;
@@ -606,9 +626,9 @@ fidx_status fidx_probe_groups(const fidx_reader *r, const fidx_prepared_key *key
      * - Small columns (<=256 KiB total): 1 WILLNEED for the whole column.
      * - High-cardinality columns: ALL seed==1 RGs map to the same fractional stripe [min_k..max_k]
      *   (~25-50 KB contiguous!), so 1 single POSIX_MADV_WILLNEED prefetches ALL RGs in 1 disk seek! */
-    if (count > 1u && r->col->r1_size > 0u) {
+    if (count > 1u && r->col->r1_size > 65536u) {
         const uint8_t *col_base = r->file->base + r->col->r1_off;
-        if (r->col->r1_size <= 262144u) {
+        if (!r->striped) {
             uintptr_t pstart = (uintptr_t)col_base & ~(uintptr_t)4095u;
             uintptr_t pend   = ((uintptr_t)(col_base + r->col->r1_size) + 4095u) & ~(uintptr_t)4095u;
             (void)posix_madvise((void *)pstart, (size_t)(pend - pstart), POSIX_MADV_WILLNEED);
