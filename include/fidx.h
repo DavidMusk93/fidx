@@ -16,7 +16,7 @@ extern "C" {
 #define FIDX_MAX_ROWS      16777216u
 #define FIDX_MAX_GROUPS    1048576u
 #define FIDX_MAX_COLUMNS   1024u
-#define FIDX_BLOCKS        62u /* 62 exact sub-row-group blocks per RG (bits 0..61) */
+#define FIDX_BLOCKS        63u /* 63 exact sub-row-group blocks per RG (bits 0..62) */
 #define FIDX_ALL_BLOCKS    ((UINT64_C(1) << FIDX_BLOCKS) - UINT64_C(1))
 
 /* Dynamic section types in the FIDX section directory. */
@@ -119,7 +119,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
                          fidx_col_writer *const *columns, size_t column_count,
                          const void *page_map, size_t page_map_size);
 
-/* ---- Reader API (zero dynamic-array exports, 1-OS-page branchless 64-bit Ribbon 62-block pushdown) ---- */
+/* ---- Reader API (zero dynamic-array exports, 1-OS-page branchless 128-bit Ribbon 63-block pushdown) ---- */
 
 fidx_status fidx_verify_file(const char *path);
 fidx_status fidx_open(fidx_file **out, const char *path,
@@ -136,7 +136,7 @@ fidx_status fidx_page_map_copy(const fidx_file *file, void *out_buf, size_t out_
 fidx_status fidx_column(const fidx_file *file, const char *column, fidx_reader **out);
 void fidx_reader_close(fidx_reader *reader);
 
-/* Lookup 62-bit block selection mask (1-OS-page branchless 64-bit Ribbon).
+/* Lookup 63-bit block selection mask (1-OS-page branchless 128-bit Ribbon).
  * *out_mask == 0 means definite miss (skip entire row group).
  * Returns FIDX_UNAVAILABLE if group is skipped/hot or predicate unsupported. */
 fidx_status fidx_lookup_blocks(const fidx_reader *reader, uint32_t group, uint32_t group_rows,
@@ -156,7 +156,7 @@ fidx_status fidx_probe_groups(const fidx_reader *reader, const fidx_prepared_key
 
 /* Convert selection mask into coalesced [start_row, end_row) ranges.
  * Pass reader (non-NULL) for fidx_lookup_blocks / fidx_probe_groups (exact-page aware),
- * or reader == NULL for fidx_and_blocks (uniform 62-bit canonical mask). */
+ * or reader == NULL for fidx_and_blocks (uniform 63-bit canonical mask). */
 void fidx_block_row_range(uint32_t group_rows, uint32_t block,
                           uint32_t *start_row, uint32_t *end_row);
 uint32_t fidx_emit_ranges(const fidx_reader *reader, uint32_t group, uint32_t group_rows,

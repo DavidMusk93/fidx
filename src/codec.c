@@ -34,27 +34,27 @@ bool fx_buf_append(fx_buf *b, const void *src, size_t n)
 
 static uint32_t ribbon_min_blocks(uint32_t n)
 {
-    double ov = (n <= 65536u) ? 1.05 : 1.06;
-    uint32_t slots = (uint32_t)((double)n * ov) + 64u;
+    /* 128-bit Smash-32 Ribbon converges on seed=1 at ~1.025x..1.03x (~3x tighter than 64-bit). */
+    double ov = (n <= 65536u) ? 1.025 : 1.030;
+    uint32_t slots = (uint32_t)((double)n * ov) + 128u;
     uint32_t nb = (slots + 63u) / 64u;
-    return nb < 2u ? 2u : nb;
+    return nb < 3u ? 3u : nb;
 }
 
 static uint32_t ribbon_init_blocks(uint32_t n, uint32_t hint_nblocks)
 {
     uint32_t min_nb = ribbon_min_blocks(n);
-    /* Sticky cohort reuse: if previous RG's nblocks fits with <=12.5% overhead,
-     * reuse it verbatim so adjacent full RGs pack into 1 band-interleaved OS page! */
-    if (hint_nblocks >= min_nb && hint_nblocks <= min_nb + min_nb / 8u + 32u)
+    /* Sticky cohort reuse: reuse previous RG's nblocks if it fits within <=10% overhead
+     * so adjacent full RGs pack into 1 band-interleaved OS page! */
+    if (hint_nblocks >= min_nb && hint_nblocks <= min_nb + min_nb / 10u + 32u)
         return hint_nblocks;
-    /* Give a +4% cohort cushion on new runs so subsequent full RGs
-     * with slightly higher distinct counts still fit and converge on seed=1. */
-    uint32_t nb = min_nb + min_nb / 25u;
+    /* +2.5% cohort cushion on new runs keeps total overhead ~1.05x while absorbing jitter. */
+    uint32_t nb = min_nb + min_nb / 40u;
     if (nb >= 256u) nb = (nb + 15u) & ~15u;
-    return nb < 2u ? 2u : nb;
+    return nb < 3u ? 3u : nb;
 }
 
-/* Generic 64-bit Ribbon builder for 1..16-bit primary payload. */
+/* Generic 128-bit Ribbon builder for 1..16-bit primary payload. */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
                        uint32_t hint_nblocks, uint64_t **blocks_out, fx_ribbon_desc *desc_out)
 {
@@ -65,61 +65,76 @@ bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
     uint32_t nblocks = ribbon_init_blocks(n, hint_nblocks);
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
         if (attempt > 0u && (attempt % 4u) == 0u) {
-            uint32_t bump = nblocks / 32u;
+            uint32_t bump = nblocks / 64u;
             nblocks += bump ? bump : 1u;
         }
         uint32_t slots = nblocks * 64u;
-        uint64_t *rcoeff = calloc(slots, sizeof(*rcoeff));
-        uint16_t *rval   = calloc(slots, sizeof(*rval));
-        if (!rcoeff || !rval) { free(rcoeff); free(rval); return false; }
+        uint64_t *rlo = calloc(slots, sizeof(*rlo));
+        uint64_t *rhi = calloc(slots, sizeof(*rhi));
+        uint16_t *rval = calloc(slots, sizeof(*rval));
+        if (!rlo || !rhi || !rval) { free(rlo); free(rhi); free(rval); return false; }
 
         uint32_t seed = attempt + 1u;
         bool ok = true;
         for (uint32_t i = 0; i < n; ++i) {
             uint32_t s;
-            uint64_t c;
-            fx_ribbon_row(kvs[i].hash, seed, nblocks, &s, &c);
+            uint64_t clo, chi;
+            fx_ribbon_row(kvs[i].hash, seed, nblocks, &s, &clo, &chi);
             uint16_t v = kvs[i].val;
             for (;;) {
-                if (rcoeff[s] == 0u) {
-                    rcoeff[s] = c;
-                    rval[s] = v;
+                if (rlo[s] == 0u) {
+                    rlo[s] = clo; rhi[s] = chi; rval[s] = v;
                     break;
                 }
-                c ^= rcoeff[s];
-                v ^= rval[s];
-                if (c == 0u) {
-                    if (v != 0u) ok = false;
-                    break;
+                clo ^= rlo[s]; chi ^= rhi[s]; v ^= rval[s];
+                if (clo == 0u) {
+                    if (chi == 0u) { if (v != 0u) ok = false; break; }
+                    unsigned tz = (unsigned)__builtin_ctzll(chi);
+                    s += 64u + tz;
+                    clo = chi >> tz;
+                    chi = 0u;
+                } else {
+                    unsigned tz = (unsigned)__builtin_ctzll(clo);
+                    s += tz;
+                    clo = (clo >> tz) | (chi << (64u - tz));
+                    chi >>= tz;
                 }
-                unsigned tz = (unsigned)__builtin_ctzll(c);
-                s += tz;
-                c >>= tz;
             }
             if (!ok) break;
         }
-        if (!ok) { free(rcoeff); free(rval); continue; }
+        if (!ok) { free(rlo); free(rhi); free(rval); continue; }
 
-        /* +1 zero guard block makes branchless query always in-bounds. */
+        /* +1 zero guard block makes branchless 128-bit query (b, b+1, b+2) always in-bounds. */
         uint64_t *blocks = calloc((size_t)(nblocks + 1u) * r_bits, sizeof(*blocks));
-        if (!blocks) { free(rcoeff); free(rval); return false; }
+        if (!blocks) { free(rlo); free(rhi); free(rval); return false; }
 
-        uint64_t state[16] = {0};
+        uint64_t slo[16] = {0}, shi[16] = {0};
         for (uint32_t i = slots; i > 0u; --i) {
             uint32_t row = i - 1u;
-            uint64_t c = rcoeff[row];
+            uint64_t clo = rlo[row];
+            if (clo == 0u) {
+                for (uint32_t j = 0; j < r_bits; ++j) {
+                    shi[j] = (shi[j] << 1) | (slo[j] >> 63);
+                    slo[j] <<= 1;
+                }
+                continue;
+            }
+            uint64_t chi = rhi[row];
             uint16_t v = rval[row];
             uint32_t b = row >> 6;
             unsigned bit = row & 63u;
             uint64_t *dst = blocks + (size_t)b * r_bits;
             for (uint32_t j = 0; j < r_bits; ++j) {
-                uint64_t st = state[j] << 1;
-                uint64_t sol = ((uint64_t)((v >> j) & 1u)) ^ (uint64_t)__builtin_parityll(st & c);
-                state[j] = st | sol;
+                uint64_t nh = (shi[j] << 1) | (slo[j] >> 63);
+                uint64_t nl = slo[j] << 1;
+                uint64_t sol = ((uint64_t)((v >> j) & 1u)) ^
+                               (uint64_t)__builtin_parityll((nl & clo) ^ (nh & chi));
+                shi[j] = nh;
+                slo[j] = nl | sol;
                 dst[j] |= (sol << bit);
             }
         }
-        free(rcoeff); free(rval);
+        free(rlo); free(rhi); free(rval);
         *blocks_out = blocks;
         *desc_out = (fx_ribbon_desc){nblocks, seed};
         return true;
@@ -127,7 +142,7 @@ bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
     return false;
 }
 
-/* Generic 64-bit Ribbon builder for 1..64-bit secondary payload. */
+/* Generic 128-bit Ribbon builder for 1..64-bit secondary payload. */
 bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out)
 {
@@ -138,60 +153,75 @@ bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
     uint32_t nblocks = ribbon_min_blocks(n);
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
         if (attempt > 0u && (attempt % 4u) == 0u) {
-            uint32_t bump = nblocks / 32u;
+            uint32_t bump = nblocks / 64u;
             nblocks += bump ? bump : 1u;
         }
         uint32_t slots = nblocks * 64u;
-        uint64_t *rcoeff = calloc(slots, sizeof(*rcoeff));
-        uint64_t *rval   = calloc(slots, sizeof(*rval));
-        if (!rcoeff || !rval) { free(rcoeff); free(rval); return false; }
+        uint64_t *rlo = calloc(slots, sizeof(*rlo));
+        uint64_t *rhi = calloc(slots, sizeof(*rhi));
+        uint64_t *rval = calloc(slots, sizeof(*rval));
+        if (!rlo || !rhi || !rval) { free(rlo); free(rhi); free(rval); return false; }
 
         uint32_t seed = attempt + 1u;
         bool ok = true;
         for (uint32_t i = 0; i < n; ++i) {
             uint32_t s;
-            uint64_t c;
-            fx_ribbon_row(kvs[i].hash, seed, nblocks, &s, &c);
+            uint64_t clo, chi;
+            fx_ribbon_row(kvs[i].hash, seed, nblocks, &s, &clo, &chi);
             uint64_t v = kvs[i].val;
             for (;;) {
-                if (rcoeff[s] == 0u) {
-                    rcoeff[s] = c;
-                    rval[s] = v;
+                if (rlo[s] == 0u) {
+                    rlo[s] = clo; rhi[s] = chi; rval[s] = v;
                     break;
                 }
-                c ^= rcoeff[s];
-                v ^= rval[s];
-                if (c == 0u) {
-                    if (v != 0u) ok = false;
-                    break;
+                clo ^= rlo[s]; chi ^= rhi[s]; v ^= rval[s];
+                if (clo == 0u) {
+                    if (chi == 0u) { if (v != 0u) ok = false; break; }
+                    unsigned tz = (unsigned)__builtin_ctzll(chi);
+                    s += 64u + tz;
+                    clo = chi >> tz;
+                    chi = 0u;
+                } else {
+                    unsigned tz = (unsigned)__builtin_ctzll(clo);
+                    s += tz;
+                    clo = (clo >> tz) | (chi << (64u - tz));
+                    chi >>= tz;
                 }
-                unsigned tz = (unsigned)__builtin_ctzll(c);
-                s += tz;
-                c >>= tz;
             }
             if (!ok) break;
         }
-        if (!ok) { free(rcoeff); free(rval); continue; }
+        if (!ok) { free(rlo); free(rhi); free(rval); continue; }
 
         uint64_t *blocks = calloc((size_t)(nblocks + 1u) * r_bits, sizeof(*blocks));
-        if (!blocks) { free(rcoeff); free(rval); return false; }
+        if (!blocks) { free(rlo); free(rhi); free(rval); return false; }
 
-        uint64_t state[64] = {0};
+        uint64_t slo[64] = {0}, shi[64] = {0};
         for (uint32_t i = slots; i > 0u; --i) {
             uint32_t row = i - 1u;
-            uint64_t c = rcoeff[row];
+            uint64_t clo = rlo[row];
+            if (clo == 0u) {
+                for (uint32_t j = 0; j < r_bits; ++j) {
+                    shi[j] = (shi[j] << 1) | (slo[j] >> 63);
+                    slo[j] <<= 1;
+                }
+                continue;
+            }
+            uint64_t chi = rhi[row];
             uint64_t v = rval[row];
             uint32_t b = row >> 6;
             unsigned bit = row & 63u;
             uint64_t *dst = blocks + (size_t)b * r_bits;
             for (uint32_t j = 0; j < r_bits; ++j) {
-                uint64_t st = state[j] << 1;
-                uint64_t sol = ((v >> j) & UINT64_C(1)) ^ (uint64_t)__builtin_parityll(st & c);
-                state[j] = st | sol;
+                uint64_t nh = (shi[j] << 1) | (slo[j] >> 63);
+                uint64_t nl = slo[j] << 1;
+                uint64_t sol = ((v >> j) & UINT64_C(1)) ^
+                               (uint64_t)__builtin_parityll((nl & clo) ^ (nh & chi));
+                shi[j] = nh;
+                slo[j] = nl | sol;
                 dst[j] |= (sol << bit);
             }
         }
-        free(rcoeff); free(rval);
+        free(rlo); free(rhi); free(rval);
         *blocks_out = blocks;
         *desc_out = (fx_ribbon_desc){nblocks, seed};
         return true;

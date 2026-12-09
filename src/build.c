@@ -111,12 +111,12 @@ static bool sort_entries(fx_entry *a, uint32_t n)
 
 static uint8_t choose_blk_bits(uint32_t page_hint)
 {
-    if (page_hint == 0u) return 6u; /* Default: full 62-block precision */
+    if (page_hint == 0u) return 6u; /* Default: full 63-block precision */
     if (page_hint <= 2u) return 0u; /* 1-2 pages: pure 9-bit RG membership filter (0B RIBBON2!) */
-    if (page_hint <= 6u) return 3u; /* 6 buckets, 12-bit R1, 8-bit R2 */
-    if (page_hint <= 14u) return 4u; /* 14 buckets, 13-bit R1, 16-bit R2 */
-    if (page_hint <= 30u) return 5u; /* 30 buckets, 14-bit R1, 32-bit R2 */
-    return 6u; /* 62 buckets, 15-bit R1, 64-bit R2 */
+    if (page_hint <= 7u) return 3u; /* 7 buckets, 12-bit R1, 8-bit R2 */
+    if (page_hint <= 15u) return 4u; /* 15 buckets, 12-bit R1, 16-bit R2 */
+    if (page_hint <= 31u) return 5u; /* 31 buckets, 14-bit R1, 32-bit R2 */
+    return 6u; /* 63 buckets, 15-bit R1, 64-bit R2 */
 }
 
 typedef struct {
@@ -126,7 +126,7 @@ typedef struct {
 } fx_l1_slot;
 
 static void emit_key(uint64_t h, uint64_t mask, uint8_t blk_bits, uint32_t fp_bits,
-                     uint32_t B, uint32_t hot_tag, uint32_t multi_tag, uint32_t tag_mask,
+                     uint32_t B, uint32_t esc_tag, uint32_t tag_mask,
                      uint32_t hot_cut, fx_kv16 *kv1, uint32_t *distinct,
                      fx_kv64 **kv2, uint32_t *multi, uint32_t *kv2_cap,
                      fidx_group_stats *stats, bool *oom)
@@ -141,19 +141,24 @@ static void emit_key(uint64_t h, uint64_t mask, uint8_t blk_bits, uint32_t fp_bi
     if (pop == 1) {
         tag = (uint32_t)__builtin_ctzll(mask);
         ++stats->single_block_keys;
-    } else if ((uint32_t)pop > hot_cut) {
-        tag = hot_tag;
-        ++stats->hot_omitted_keys;
     } else {
-        tag = multi_tag;
+        /* Route BOTH multi-bucket AND hot keys through RIBBON2 so a RIBBON1 FP can
+         * NEVER trigger a full-RG scan! Hot keys store all B bits set in RIBBON2. */
+        tag = esc_tag;
+        uint64_t r2_mask = mask;
+        if ((uint32_t)pop > hot_cut) {
+            r2_mask = (UINT64_C(1) << B) - UINT64_C(1);
+            ++stats->hot_omitted_keys;
+        } else {
+            ++stats->multi_block_keys;
+        }
         if (*multi == *kv2_cap) {
             uint32_t ncap = *kv2_cap ? *kv2_cap * 2u : 1024u;
             fx_kv64 *nk = realloc(*kv2, (size_t)ncap * sizeof(*nk));
             if (!nk) { *oom = true; return; }
             *kv2 = nk; *kv2_cap = ncap;
         }
-        (*kv2)[(*multi)++] = (fx_kv64){h, (fx_fp2(h) << B) | mask};
-        ++stats->multi_block_keys;
+        (*kv2)[(*multi)++] = (fx_kv64){h, (fx_fp1(h) << B) | r2_mask};
     }
     kv1[(*distinct)++] = (fx_kv16){h, (uint16_t)((fx_fp(h, fp_bits) << blk_bits) | (tag & tag_mask))};
 }
@@ -208,7 +213,7 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
     }
 
     uint32_t fp_bits = fx_fp_bits(blk_bits);
-    uint32_t hot_tag = B, multi_tag = B + 1u;
+    uint32_t esc_tag = B;
     uint32_t tag_mask = blk_bits ? ((1u << blk_bits) - 1u) : 0u;
     uint32_t hot_cut = B / 2u;
 
@@ -252,7 +257,7 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
         if (!kv1) { free(l1); return FIDX_NOMEM; }
         for (uint32_t s = 0; s < 4096u && !oom; ++s) {
             if (l1[s].used)
-                emit_key(l1[s].hash, l1[s].mask, blk_bits, fp_bits, B, hot_tag, multi_tag,
+                emit_key(l1[s].hash, l1[s].mask, blk_bits, fp_bits, B, esc_tag,
                          tag_mask, hot_cut, kv1, &distinct, &kv2, &multi, &kv2_cap, stats, &oom);
         }
         free(l1);
@@ -273,7 +278,7 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
                     ++j;
                 }
             }
-            emit_key(h, mask, blk_bits, fp_bits, B, hot_tag, multi_tag,
+            emit_key(h, mask, blk_bits, fp_bits, B, esc_tag,
                      tag_mask, hot_cut, kv1, &distinct, &kv2, &multi, &kv2_cap, stats, &oom);
             i = j;
         }

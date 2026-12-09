@@ -315,39 +315,45 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
 
 void fidx_reader_close(fidx_reader *r) { free(r); }
 
-static inline uint64_t ribbon_plane(const uint8_t *b0, const uint8_t *b1,
-                                    uint32_t j, unsigned sh, unsigned rsh, uint64_t c)
+static inline uint64_t ribbon_plane(const uint8_t *b0, const uint8_t *b1, const uint8_t *b2,
+                                    uint32_t j, unsigned sh, unsigned rsh,
+                                    uint64_t clo, uint64_t chi)
 {
-    uint64_t w = (fx_u64(b0 + (size_t)j * 8u) >> sh) |
-                 ((fx_u64(b1 + (size_t)j * 8u) << 1) << rsh);
-    return (uint64_t)__builtin_parityll(w & c);
+    uint64_t w0 = fx_u64(b0 + (size_t)j * 8u);
+    uint64_t w1 = fx_u64(b1 + (size_t)j * 8u);
+    uint64_t w2 = fx_u64(b2 + (size_t)j * 8u);
+    uint64_t wlo = (w0 >> sh) | ((w1 << 1) << rsh);
+    uint64_t whi = (w1 >> sh) | ((w2 << 1) << rsh);
+    return (uint64_t)__builtin_parityll((wlo & clo) ^ (whi & chi));
 }
 
-/* Generic 1-OS-page 64-bit Ribbon query for RIBBON2 (r_bits in 4..64). */
+/* Generic 1-OS-page 128-bit Ribbon query for RIBBON2 (r_bits in 4..64). */
 static inline uint64_t ribbon_query(const uint8_t *base, const fx_ribbon_desc *d,
                                     uint32_t r_bits, uint64_t hash)
 {
     uint32_t s;
-    uint64_t c;
-    fx_ribbon_row(hash, d->seed, d->nblocks, &s, &c);
+    uint64_t clo, chi;
+    fx_ribbon_row(hash, d->seed, d->nblocks, &s, &clo, &chi);
     uint32_t b = s >> 6;
     unsigned sh = s & 63u;
     unsigned rsh = 63u - sh;
-    const uint8_t *b0 = base + (size_t)b * ((size_t)r_bits * 8u);
-    const uint8_t *b1 = b0 + ((size_t)r_bits * 8u);
+    size_t step = (size_t)r_bits * 8u;
+    const uint8_t *b0 = base + (size_t)b * step;
+    const uint8_t *b1 = b0 + step;
+    const uint8_t *b2 = b1 + step;
     uint64_t out = 0;
     for (uint32_t j = 0; j < r_bits; ++j)
-        out |= (ribbon_plane(b0, b1, j, sh, rsh, c) << j);
+        out |= (ribbon_plane(b0, b1, b2, j, sh, rsh, clo, chi) << j);
     return out;
 }
 
-static uint64_t exact_buckets_to_mask62(const fidx_reader *r, uint32_t group, uint64_t bmask)
+static uint64_t exact_buckets_to_mask63(const fidx_reader *r, uint32_t group, uint64_t bmask)
 {
     const fx_group_view *gv = &r->col->groups[group];
     uint32_t rows = r->file->rows[group];
     uint32_t B = fx_num_buckets(gv->blk_bits);
     const uint8_t *bp = r->file->base + gv->bucket_off;
-    uint64_t m62 = 0;
+    uint64_t m63 = 0;
     while (bmask) {
         uint32_t bk = (uint32_t)__builtin_ctzll(bmask);
         bmask &= bmask - 1u;
@@ -359,16 +365,16 @@ static uint64_t exact_buckets_to_mask62(const fidx_reader *r, uint32_t group, ui
         uint32_t f0 = (uint32_t)(((uint64_t)s * FIDX_BLOCKS) / rows);
         uint32_t f1 = (uint32_t)(((uint64_t)(e - 1u) * FIDX_BLOCKS) / rows);
         uint32_t span = f1 - f0 + 1u;
-        m62 |= (span >= 62u) ? FX_ALL_BLOCKS : (((UINT64_C(1) << span) - UINT64_C(1)) << f0);
+        m63 |= (span >= FIDX_BLOCKS) ? FX_ALL_BLOCKS : (((UINT64_C(1) << span) - UINT64_C(1)) << f0);
     }
-    return m62 & FX_ALL_BLOCKS;
+    return m63 & FX_ALL_BLOCKS;
 }
 
-/* Factorized early-abort 1-OS-page Ribbon probe.
- * When canonical62 is false and gv->exact_pages is true, returns exact B-bit bucket mask
- * for fidx_emit_ranges(); otherwise returns canonical 62-bit uniform mask. */
+/* Factorized early-abort 1-OS-page 128-bit Ribbon probe.
+ * When canonical63 is false and gv->exact_pages is true, returns exact B-bit bucket mask
+ * for fidx_emit_ranges(); otherwise returns canonical 63-bit uniform mask. */
 static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t hash,
-                                 bool canonical62)
+                                 bool canonical63)
 {
     const fx_group_view *gv = &r->col->groups[group];
     if (!gv->r1.nblocks) return 0u;
@@ -378,25 +384,26 @@ static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t 
     uint16_t want_fp = fx_fp(hash, fp_bits);
 
     uint32_t s;
-    uint64_t c;
-    fx_ribbon_row(hash, gv->r1.seed, gv->r1.nblocks, &s, &c);
+    uint64_t clo, chi;
+    fx_ribbon_row(hash, gv->r1.seed, gv->r1.nblocks, &s, &clo, &chi);
     uint32_t b = s >> 6;
     unsigned sh = s & 63u;
     unsigned rsh = 63u - sh;
     const uint8_t *b0 = r->file->base + gv->r1_off + (size_t)b * gv->r1_stride;
     const uint8_t *b1 = b0 + gv->r1_stride;
+    const uint8_t *b2 = b1 + gv->r1_stride;
 
     /* Stage 1: top 4 fp planes (rejects 93.75% of misses in 4 POPCNTs). */
     uint32_t hi4 = 0;
     for (uint32_t k = 0; k < 4u; ++k)
-        hi4 |= (uint32_t)(ribbon_plane(b0, b1, bb + fp_bits - 4u + k, sh, rsh, c) << k);
+        hi4 |= (uint32_t)(ribbon_plane(b0, b1, b2, bb + fp_bits - 4u + k, sh, rsh, clo, chi) << k);
     if (hi4 != ((uint32_t)want_fp >> (fp_bits - 4u))) return 0u;
 
     /* Stage 2: remaining fp planes (rejects 99.6%-99.8% before touching blk_bits). */
     uint32_t lo_n = fp_bits - 4u;
     uint32_t lofp = 0;
     for (uint32_t k = 0; k < lo_n; ++k)
-        lofp |= (uint32_t)(ribbon_plane(b0, b1, bb + k, sh, rsh, c) << k);
+        lofp |= (uint32_t)(ribbon_plane(b0, b1, b2, bb + k, sh, rsh, clo, chi) << k);
     if (lofp != ((uint32_t)want_fp & ((1u << lo_n) - 1u))) return 0u;
 
     if (bb == 0u) return FX_ALL_BLOCKS;
@@ -404,33 +411,34 @@ static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t 
     /* Stage 3: decode blk_bits tag (only executed on actual hits!). */
     uint32_t tag = 0;
     for (uint32_t k = 0; k < bb; ++k)
-        tag |= (uint32_t)(ribbon_plane(b0, b1, k, sh, rsh, c) << k);
+        tag |= (uint32_t)(ribbon_plane(b0, b1, b2, k, sh, rsh, clo, chi) << k);
 
     uint32_t B = fx_num_buckets(bb);
-    uint32_t hot_tag = B, multi_tag = B + 1u;
+    uint64_t all_B = (UINT64_C(1) << B) - UINT64_C(1);
     uint64_t bmask = 0;
-    if (__builtin_expect(tag != multi_tag, 1)) {
-        if (tag == hot_tag) return FX_ALL_BLOCKS;
-        bmask = UINT64_C(1) << (tag < B ? tag : 0u);
+    if (__builtin_expect(tag < B, 1)) {
+        bmask = UINT64_C(1) << tag;
     } else {
+        /* Escape tag (tag == B): check RIBBON2 (multi-bucket or hot key). */
         if (!gv->r2.nblocks) return 0u;
         uint64_t v = ribbon_query(r->file->base + gv->r2_off, &gv->r2, fx_r2_bits(bb), hash);
-        uint64_t fp2_ok = -(uint64_t)(((v >> B) & UINT64_C(3)) == fx_fp2(hash));
-        bmask = fp2_ok & v & ((UINT64_C(1) << B) - UINT64_C(1));
+        uint64_t fp1_ok = -(uint64_t)(((v >> B) & UINT64_C(1)) == fx_fp1(hash));
+        bmask = fp1_ok & v & all_B;
         if (!bmask) return 0u;
+        if (bmask == all_B) return FX_ALL_BLOCKS;
     }
 
     if (gv->exact_pages)
-        return canonical62 ? exact_buckets_to_mask62(r, group, bmask) : bmask;
+        return canonical63 ? exact_buckets_to_mask63(r, group, bmask) : bmask;
     if (B == FIDX_BLOCKS) return bmask;
 
-    uint64_t m62 = 0;
+    uint64_t m63 = 0;
     while (bmask) {
         uint32_t bk = (uint32_t)__builtin_ctzll(bmask);
         bmask &= bmask - 1u;
-        m62 |= fx_bucket_to_mask62(bk, B);
+        m63 |= fx_bucket_to_mask63(bk, B);
     }
-    return m62;
+    return m63;
 }
 
 fidx_status fidx_lookup_blocks(const fidx_reader *r, uint32_t group, uint32_t group_rows,
@@ -531,11 +539,11 @@ fidx_status fidx_probe_groups(const fidx_reader *r, const fidx_prepared_key *key
                 uint32_t step = (gv->run_len > 1u && i + gv->run_len <= count) ? gv->run_len : 1u;
                 if (r->file->rows[g] >= FIDX_MIN_ROWS && gv->r1.nblocks) {
                     uint32_t s;
-                    uint64_t c;
-                    fx_ribbon_row(key->hash, gv->r1.seed, gv->r1.nblocks, &s, &c);
+                    uint64_t clo, chi;
+                    fx_ribbon_row(key->hash, gv->r1.seed, gv->r1.nblocks, &s, &clo, &chi);
                     uintptr_t addr = (uintptr_t)(r->file->base + gv->r1_off +
                                                  (size_t)(s >> 6) * gv->r1_stride);
-                    size_t win = 2u * (size_t)gv->r1_stride;
+                    size_t win = 3u * (size_t)gv->r1_stride;
                     uintptr_t pstart = addr & ~(uintptr_t)4095u;
                     uintptr_t pend = (addr + win + 4095u) & ~(uintptr_t)4095u;
                     (void)posix_madvise((void *)pstart, (size_t)(pend - pstart), POSIX_MADV_WILLNEED);

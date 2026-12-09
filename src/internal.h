@@ -14,7 +14,7 @@ enum {
     FX_CRC_BYTES      = 4,
     FX_COLUMN_MAX     = 4096,
     FX_PIPE_MAX       = 64,
-    FX_SMASH          = 16u
+    FX_SMASH          = 32u
 };
 
 #define FX_FLAG_INTERLEAVED UINT32_C(0x00800000)
@@ -72,20 +72,15 @@ static inline uint64_t fx_mix64(uint64_t x)
 }
 
 /* Cost-weighted fingerprint width:
- * - blk_bits == 0 (membership-only, tiny ~100 KB cols): fp9 (0.195% FPR)
- * - blk_bits 2..3 (coarse 2..6 buckets, 1 FP = 50k..300k rows): fp10 (0.098% FPR)
- * - blk_bits == 4 (14 buckets, ~20k rows/bucket): fp8 (0.391% FPR)
- * - blk_bits >= 5 (30..62 exact pages, 4k rows/page): fp9 (0.195% FPR) */
+ * - Hot keys route through RIBBON2 (zero hot_tag FP amplification!), so
+ *   blk_bits 0, 2..3, 5..6 all use fp9 (0.195% FPR); blk_bits 4 uses fp8 (0.391%). */
 static inline uint32_t fx_fp_bits(uint8_t blk_bits)
 {
-    if (blk_bits == 0u) return 9u;
-    if (blk_bits <= 3u) return 10u;
-    if (blk_bits == 4u) return 8u;
-    return 9u;
+    return (blk_bits == 4u) ? 8u : 9u;
 }
 static inline uint32_t fx_r1_bits(uint8_t blk_bits) { return fx_fp_bits(blk_bits) + blk_bits; }
 static inline uint32_t fx_r2_bits(uint8_t blk_bits) { return blk_bits ? (1u << blk_bits) : 0u; }
-static inline uint32_t fx_num_buckets(uint8_t blk_bits) { return blk_bits ? ((1u << blk_bits) - 2u) : 0u; }
+static inline uint32_t fx_num_buckets(uint8_t blk_bits) { return blk_bits ? ((1u << blk_bits) - 1u) : 0u; }
 
 /* +1 guard block so branchless query can always read b0 and b1 without bounds branches. */
 static inline size_t fx_ribbon_bytes(uint32_t nblocks, uint32_t r_bits)
@@ -98,32 +93,33 @@ static inline uint16_t fx_fp(uint64_t hash, uint32_t fp_bits)
     return (uint16_t)(hash >> (64u - fp_bits));
 }
 
-static inline uint64_t fx_fp2(uint64_t hash)
+static inline uint64_t fx_fp1(uint64_t hash)
 {
-    return (hash >> 53) & UINT64_C(0x3);
+    return (hash >> 54) & UINT64_C(1);
 }
 
-/* Map coarse bucket b in [0, B) to exact canonical 62-bit mask (zero false negatives). */
-static inline uint64_t fx_bucket_to_mask62(uint32_t b, uint32_t B)
+/* Map coarse bucket b in [0, B) to exact canonical 63-bit mask (zero false negatives). */
+static inline uint64_t fx_bucket_to_mask63(uint32_t b, uint32_t B)
 {
     uint32_t s = (b * FIDX_BLOCKS + B - 1u) / B;
     uint32_t e = ((b + 1u) * FIDX_BLOCKS + B - 1u) / B;
     return ((UINT64_C(1) << (e - s)) - UINT64_C(1)) << s;
 }
 
-/* Smash-16 64-bit Ribbon row-start & 64-bit coefficient vector (bit 0 forced to 1). */
+/* Smash-32 128-bit Ribbon row-start & 128-bit coefficient vector (bit 0 forced to 1). */
 static inline void fx_ribbon_row(uint64_t hash, uint32_t seed, uint32_t nblocks,
-                                 uint32_t *start_out, uint64_t *coeff_out)
+                                 uint32_t *start_out, uint64_t *clo_out, uint64_t *chi_out)
 {
     uint64_t x = fx_mix64(hash ^ ((uint64_t)seed * UINT64_C(0x9e3779b97f4a7c15)));
-    uint32_t num_starts = nblocks * 64u - 63u;
+    uint32_t num_starts = nblocks * 64u - 127u;
     uint32_t range = num_starts + 2u * FX_SMASH;
     __extension__ uint32_t raw =
         (uint32_t)((((unsigned __int128)x) * (uint64_t)range) >> 64);
     uint32_t s = raw < FX_SMASH ? 0u
                                 : (raw >= FX_SMASH + num_starts ? num_starts - 1u : raw - FX_SMASH);
     *start_out = s;
-    *coeff_out = fx_mix64(x ^ UINT64_C(0xa0761d6478bd642f)) | UINT64_C(1);
+    *clo_out = fx_mix64(x ^ UINT64_C(0xa0761d6478bd642f)) | UINT64_C(1);
+    *chi_out = fx_mix64(x ^ UINT64_C(0xe7037ed1a0b428db));
 }
 
 bool fx_buf_grow(fx_buf *b, size_t extra);
