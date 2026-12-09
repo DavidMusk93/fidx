@@ -40,7 +40,7 @@ typedef struct {
 
 typedef struct {
     fx_fuse_desc f1; /* Primary 4-wise 14-bit Binary Fuse: (fp9 << 5) | blk5 */
-    fx_fuse_desc f2; /* Secondary 4-wise u32 Binary Fuse: (fp2 << 30) | exact 30-bit block mask */
+    fx_fuse_desc f2; /* Secondary 4-wise u64 Binary Fuse: (fp4 << 60) | exact 60-bit block mask */
 } fx_group_layout;
 
 typedef struct {
@@ -50,8 +50,8 @@ typedef struct {
 
 typedef struct {
     uint64_t hash;
-    uint32_t val;
-} fx_kv32;
+    uint64_t val;
+} fx_kv64;
 
 static inline uint16_t fx_u16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static inline uint32_t fx_u32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -79,7 +79,7 @@ static inline size_t fx_fuse1_bytes(uint64_t cap)
 
 static inline size_t fx_fuse2_bytes(uint64_t cap)
 {
-    return (size_t)(cap * 4u);
+    return (size_t)(cap * 8u);
 }
 
 static inline uint16_t fx_get14(const uint8_t *tbl, uint32_t idx)
@@ -93,9 +93,9 @@ static inline uint16_t fx_fp9(uint64_t hash)
     return (uint16_t)((hash >> 55) & 0x1ffu);
 }
 
-static inline uint32_t fx_fp2(uint64_t hash)
+static inline uint64_t fx_fp4(uint64_t hash)
 {
-    return (uint32_t)((hash >> 53) & 0x3u);
+    return (hash >> 51) & UINT64_C(0xf);
 }
 
 /* 4-wise Binary Fuse addressing (4 distinct segments => h0 != h1 != h2 != h3 always). */
@@ -126,6 +126,6 @@ uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n);
 
 /* 4-wise Binary Fuse Map builders (in codec.c). */
 bool fx_fuse_build14(const fx_kv16 *kvs, uint32_t n, uint8_t **packed_out, fx_fuse_desc *desc_out);
-bool fx_fuse_build32(const fx_kv32 *kvs, uint32_t n, uint32_t **table_out, fx_fuse_desc *desc_out);
+bool fx_fuse_build64(const fx_kv64 *kvs, uint32_t n, uint64_t **table_out, fx_fuse_desc *desc_out);
 
 #endif

@@ -16,14 +16,14 @@ extern "C" {
 #define FIDX_MAX_ROWS      16777216u
 #define FIDX_MAX_GROUPS    1048576u
 #define FIDX_MAX_COLUMNS   1024u
-#define FIDX_BLOCKS        30u /* 30 exact sub-row-group blocks per RG (bits 0..29) */
+#define FIDX_BLOCKS        60u /* 60 exact sub-row-group blocks per RG (bits 0..59) */
 
 /* Dynamic section types in the FIDX section directory. */
 typedef enum {
     FIDX_SEC_ROWS     = 1, /* G * u32 Parquet row counts */
     FIDX_SEC_COLUMNS  = 2, /* C sorted column descriptors + G * 24B dual-fuse layouts */
-    FIDX_SEC_FUSE1    = 3, /* Primary 4-wise 14-bit Binary Fuse: (fp9 << 5) | blk5 (0..29, 30=hot, 31=FUSE2) */
-    FIDX_SEC_FUSE2    = 4, /* Secondary 4-wise u32 Binary Fuse: (fp2 << 30) | exact 30-bit block mask */
+    FIDX_SEC_FUSE1    = 3, /* Primary 4-wise 14-bit Binary Fuse: (fp9 << 5) | blk5 (0..29=2-blk pair, 30=hot, 31=FUSE2) */
+    FIDX_SEC_FUSE2    = 4, /* Secondary 4-wise u64 Binary Fuse: (fp4 << 60) | exact 60-bit block mask */
     FIDX_SEC_PAGE_MAP = 6  /* Optional embedded binary Parquet page directory */
 } fidx_section_type;
 
@@ -113,7 +113,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
                          fidx_col_writer *const *columns, size_t column_count,
                          const void *page_map, size_t page_map_size);
 
-/* ---- Reader API (zero dynamic-array exports, 4-wise Binary Fuse 30-block pushdown) ---- */
+/* ---- Reader API (zero dynamic-array exports, 4-wise Binary Fuse 60-block pushdown) ---- */
 
 fidx_status fidx_verify_file(const char *path);
 fidx_status fidx_open(fidx_file **out, const char *path,
@@ -130,7 +130,7 @@ fidx_status fidx_page_map_copy(const fidx_file *file, void *out_buf, size_t out_
 fidx_status fidx_column(const fidx_file *file, const char *column, fidx_reader **out);
 void fidx_reader_close(fidx_reader *reader);
 
-/* Lookup 30-bit block selection mask (4-wise 14-bit Binary Fuse, ~15 ns).
+/* Lookup 60-bit block selection mask (4-wise 14-bit FUSE1 + exact 60-bit u64 FUSE2).
  * *out_mask == 0 means definite miss (skip entire row group).
  * Returns FIDX_UNAVAILABLE if group is skipped/hot or predicate unsupported. */
 fidx_status fidx_lookup_blocks(const fidx_reader *reader, uint32_t group, uint32_t group_rows,
@@ -148,7 +148,7 @@ fidx_status fidx_key_prepare(const fidx_reader *reader, fidx_predicate predicate
 fidx_status fidx_probe_groups(const fidx_reader *reader, const fidx_prepared_key *key,
                               uint32_t first_group, uint32_t count, uint64_t *out_masks);
 
-/* Convert block index (0..29) or 30-bit mask into coalesced [start_row, end_row) ranges. */
+/* Convert block index (0..59) or 60-bit mask into coalesced [start_row, end_row) ranges. */
 void fidx_block_row_range(uint32_t group_rows, uint32_t block,
                           uint32_t *start_row, uint32_t *end_row);
 uint32_t fidx_emit_ranges(uint32_t group_rows, uint64_t block_mask,

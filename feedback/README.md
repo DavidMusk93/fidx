@@ -52,3 +52,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | [0004](0004-format-explorer-fe.md) | Interactive Client-Side FIDX Format Explorer Frontend (sqlite-internals / page_explorer style) | P1 | wire-format, docs, tools | done |
 | [0005](0005-dual-fuse-vs-bfi5-real-corpus.md) | Matched 4-Column Real-Corpus Re-Run: Dual Binary Fuse FIDX vs. Tide BFI5 v2 | P0 | wire-format, lookup, build, bench, parquet | done |
 | [0006](0006-dual-fuse-v2-vs-bfi5-real-corpus.md) | Real-Corpus Re-Run: 4-Wise 14-Bit FUSE1 + Exact 30-Block u32 FUSE2 vs. Tide BFI5 v2 | P0 | wire-format, lookup, build, bench, parquet | done |
+| [0007](0007-dual-fuse-v3-exact60-fast-build.md) | Real-Corpus Re-Run: Exact 60-Block u64 FUSE2 + Fast Single-Pass Build vs. Tide BFI5 v2 | P0 | wire-format, lookup, build, bench, parquet | proposed |

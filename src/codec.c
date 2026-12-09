@@ -47,6 +47,11 @@ static double size_factor4(uint32_t n)
     return f < 1.075 ? 1.075 : (f > 1.35 ? 1.35 : f);
 }
 
+typedef struct {
+    uint32_t xor_idx;
+    uint32_t count;
+} fx_t2;
+
 static bool fuse4_peel(const void *kvs, size_t stride, uint32_t n,
                        uint32_t **order_idx_out, uint32_t **order_pos_out,
                        fx_fuse_desc *desc_out)
@@ -64,11 +69,10 @@ static bool fuse4_peel(const void *kvs, size_t stride, uint32_t n,
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
         if (attempt > 0u && (attempt % 4u) == 0u) ++seg_count;
         uint32_t cap = seg_len * seg_count;
-        uint16_t *t2count = calloc(cap, sizeof(*t2count));
-        uint32_t *t2xor   = calloc(cap, sizeof(*t2xor));
-        uint32_t *alone   = malloc((size_t)cap * sizeof(*alone));
-        if (!t2count || !t2xor || !alone) {
-            free(t2count); free(t2xor); free(alone);
+        fx_t2 *t2      = calloc(cap, sizeof(*t2));
+        uint32_t *alone = malloc((size_t)cap * sizeof(*alone));
+        if (!t2 || !alone) {
+            free(t2); free(alone);
             free(order_idx); free(order_pos);
             return false;
         }
@@ -79,21 +83,21 @@ static bool fuse4_peel(const void *kvs, size_t stride, uint32_t n,
             memcpy(&hash, base + (size_t)i * stride, sizeof(hash));
             uint32_t h0, h1, h2, h3;
             fx_fuse4_locs(hash, seed, seg_len, seg_count, &h0, &h1, &h2, &h3);
-            ++t2count[h0]; t2xor[h0] ^= i;
-            ++t2count[h1]; t2xor[h1] ^= i;
-            ++t2count[h2]; t2xor[h2] ^= i;
-            ++t2count[h3]; t2xor[h3] ^= i;
+            ++t2[h0].count; t2[h0].xor_idx ^= i;
+            ++t2[h1].count; t2[h1].xor_idx ^= i;
+            ++t2[h2].count; t2[h2].xor_idx ^= i;
+            ++t2[h3].count; t2[h3].xor_idx ^= i;
         }
 
         uint32_t qsize = 0;
         for (uint32_t pos = 0; pos < cap; ++pos)
-            if (t2count[pos] == 1u) alone[qsize++] = pos;
+            if (t2[pos].count == 1u) alone[qsize++] = pos;
 
         uint32_t stack = 0;
         while (qsize > 0u) {
             uint32_t pos = alone[--qsize];
-            if (t2count[pos] != 1u) continue;
-            uint32_t idx = t2xor[pos];
+            if (t2[pos].count != 1u) continue;
+            uint32_t idx = t2[pos].xor_idx;
             order_idx[stack] = idx;
             order_pos[stack] = pos;
             ++stack;
@@ -101,17 +105,17 @@ static bool fuse4_peel(const void *kvs, size_t stride, uint32_t n,
             memcpy(&hash, base + (size_t)idx * stride, sizeof(hash));
             uint32_t h0, h1, h2, h3;
             fx_fuse4_locs(hash, seed, seg_len, seg_count, &h0, &h1, &h2, &h3);
-            if (--t2count[h0] == 1u) alone[qsize++] = h0;
-            t2xor[h0] ^= idx;
-            if (--t2count[h1] == 1u) alone[qsize++] = h1;
-            t2xor[h1] ^= idx;
-            if (--t2count[h2] == 1u) alone[qsize++] = h2;
-            t2xor[h2] ^= idx;
-            if (--t2count[h3] == 1u) alone[qsize++] = h3;
-            t2xor[h3] ^= idx;
+            if (--t2[h0].count == 1u) alone[qsize++] = h0;
+            t2[h0].xor_idx ^= idx;
+            if (--t2[h1].count == 1u) alone[qsize++] = h1;
+            t2[h1].xor_idx ^= idx;
+            if (--t2[h2].count == 1u) alone[qsize++] = h2;
+            t2[h2].xor_idx ^= idx;
+            if (--t2[h3].count == 1u) alone[qsize++] = h3;
+            t2[h3].xor_idx ^= idx;
         }
 
-        free(t2count); free(t2xor); free(alone);
+        free(t2); free(alone);
 
         if (stack == n) {
             *order_idx_out = order_idx;
@@ -165,8 +169,8 @@ bool fx_fuse_build14(const fx_kv16 *kvs, uint32_t n, uint8_t **packed_out, fx_fu
     return true;
 }
 
-/* 4-wise 32-bit Binary Fuse Map builder (exact 30-bit block mask + 2-bit fp). */
-bool fx_fuse_build32(const fx_kv32 *kvs, uint32_t n, uint32_t **table_out, fx_fuse_desc *desc_out)
+/* 4-wise 64-bit Binary Fuse Map builder (exact 60-bit block mask + 4-bit fp). */
+bool fx_fuse_build64(const fx_kv64 *kvs, uint32_t n, uint64_t **table_out, fx_fuse_desc *desc_out)
 {
     *table_out = NULL;
     *desc_out = (fx_fuse_desc){0};
@@ -177,7 +181,7 @@ bool fx_fuse_build32(const fx_kv32 *kvs, uint32_t n, uint32_t **table_out, fx_fu
     if (!fuse4_peel(kvs, sizeof(*kvs), n, &order_idx, &order_pos, &d)) return false;
 
     uint32_t cap = d.seg_len * d.seg_count;
-    uint32_t *tbl = calloc(cap, sizeof(*tbl));
+    uint64_t *tbl = calloc(cap, sizeof(*tbl));
     if (!tbl) { free(order_idx); free(order_pos); return false; }
 
     for (uint32_t s = n; s > 0u; --s) {
