@@ -16,23 +16,21 @@ Every column/row-group divides its rows into **62 exact fine blocks (`0..61`)**
 uses **two 1-OS-page bit-sliced 64-bit Ribbon Maps** (`~1.07×` slots, zero
 power-of-2 segment rounding, 4× fewer cold OS page faults than 4-wise Fuse):
 
-1. **`RIBBON1` (Primary 15-Bit 64-Row Bit-Sliced Ribbon, `~2.00 B × D`)**:
-   - Single contiguous 240-byte window (`2 × 15 × 8 B` = 1 OS 4 KB page) + 15
-     hardware `POPCNT` parities.
-   - Bits `6..14`: **9-bit fingerprint (`fp9`)** → **0.195% FPR** (5× tighter
-     than BFI5's 9-bit SBBF).
-   - Bits `0..5` (`blk6`):
-     - `0..61`: **exact single 1/62 RG block** — skips 61/62 (**98.4%**) of the
-       RG, 0 bytes in `RIBBON2`.
-     - `62`: **hot key** (spans `> 31` of 62 fine blocks = `> 50%` of RG) →
-       `FX_ALL_BLOCKS`, 0 bytes in `RIBBON2`.
-     - `63`: **multi-block key** (`2..31` fine blocks) → O(1) 1-OS-page probe
-       in `RIBBON2`.
-   - **Branchless 97% fast path:** misses, single-block hits, and hot keys
-     resolve via branchless bitmask math (`fp_ok & ((single & ~hot) | (ALL & hot))`).
-2. **`RIBBON2` (Secondary 64-Bit 64-Row Bit-Sliced Ribbon)**:
-   - Stores `(fp2 << 62) | exact_mask62` — **exact 1/62 RG block precision**
-     plus a 2-bit secondary fingerprint check (`fp2`) in 1 contiguous OS page.
+1. **`RIBBON1` (Primary `9..15`-Bit 64-Row Bit-Sliced Ribbon, `1.20–2.00 B × D`)**:
+   - Each group chooses minimal `blk_bits ∈ {0, 2, 3, 4, 5, 6}` from Parquet
+     page count (`ceil(log2(P + 2))`), packed into the top byte of `r1.seed`
+     (zero extra descriptor bytes!).
+   - `blk_bits = 0` (`P <= 2` pages, e.g. low-cardinality dictionary columns):
+     pure 9-bit RG membership filter (`1.20 B/key`, 0 bytes in `RIBBON2`).
+   - `blk_bits ∈ 2..6`: `B = (1 << blk_bits) - 2` exact buckets (`2, 6, 14, 30,
+     62`), `r1_bits = 9 + blk_bits` (`fp9` + tag), mapped canonically to the
+     62-bit selection mask (zero false negatives, 1-cycle cross-column `AND`).
+   - **Branchless 97% fast path** + 1-OS-page contiguous read (`POSIX_MADV_RANDOM`
+     + single-threaded `POSIX_MADV_WILLNEED`, with single-span prefetch for
+     small columns `<= 256 KiB`).
+2. **`RIBBON2` (Secondary `4..64`-Bit 64-Row Bit-Sliced Ribbon)**:
+   - Uses only `1 << blk_bits` bit-planes (`4, 8, 16, 32, 64`), storing
+     `(fp2 << B) | exact_maskB` — 4×–8× smaller on 3–14 page columns!
 3. **Multi-column `AND` (`fidx_and_blocks`)**: 1-cycle bitwise `&` across
    62-bit block masks (0 heap allocations, 0 posting decoding).
 

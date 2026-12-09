@@ -188,7 +188,7 @@ async function renderInspector() {
       const v = u64(slice, i * 8);
       cells += `<div class="slot-box" data-hi="${i * 8}:${i * 8 + 8}"><div class="muted">w#${i}</div><div>0x${v.toString(16).padStart(16, "0")}</div></div>`;
     }
-    pane.innerHTML = `<div class="muted">64-Row Ribbon Blocks: <b>${desc.nblocks} (+1 guard)</b> (${(desc.nblocks * 64).toLocaleString()} rows × ${isF1 ? 15 : 64} bit-planes = <b>${fmtBytes(bytesLen)}</b>) · Seed: <code>${desc.seed}</code></div><div class="bucket-grid">${cells}</div>`;
+    pane.innerHTML = `<div class="muted">64-Row Ribbon Blocks: <b>${desc.nblocks} (+1 guard)</b> (${(desc.nblocks * 64).toLocaleString()} rows × ${desc.rBits} bit-planes, blk_bits=${gv.blkBits} = <b>${fmtBytes(bytesLen)}</b>) · Seed: <code>${desc.seed}</code></div><div class="bucket-grid">${cells}</div>`;
     bindHighlights(pane);
     return;
   }

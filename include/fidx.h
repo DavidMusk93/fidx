@@ -23,8 +23,8 @@ extern "C" {
 typedef enum {
     FIDX_SEC_ROWS     = 1, /* G * u32 Parquet row counts */
     FIDX_SEC_COLUMNS  = 2, /* C sorted column descriptors + G * 16B dual-ribbon layouts */
-    FIDX_SEC_RIBBON1  = 3, /* Primary 64-bit Ribbon (15-bit bit-sliced): (fp9 << 6) | blk6 (0..61, 62=hot, 63=RIBBON2) */
-    FIDX_SEC_RIBBON2  = 4, /* Secondary 64-bit Ribbon (64-bit bit-sliced): (fp2 << 62) | exact 62-bit block mask */
+    FIDX_SEC_RIBBON1  = 3, /* Primary 64-bit Ribbon (9..15-bit bit-sliced): (fp9 << blk_bits) | tag */
+    FIDX_SEC_RIBBON2  = 4, /* Secondary 64-bit Ribbon (4..64-bit bit-sliced): (fp2 << B) | exact mask */
     FIDX_SEC_PAGE_MAP = 6  /* Optional embedded binary Parquet page directory */
 } fidx_section_type;
 
@@ -99,6 +99,9 @@ fidx_status fidx_col_writer_skip(fidx_col_writer *writer);
 fidx_status fidx_col_writer_begin(fidx_col_writer *writer);
 fidx_status fidx_col_writer_add(fidx_col_writer *writer, const void *key, size_t key_size);
 fidx_status fidx_col_writer_batch(fidx_col_writer *writer, const fidx_binary_batch *batch);
+/* Optional entropy hint before fidx_col_writer_end(): Parquet data page count for current RG.
+ * Chooses minimal blk_bits = ceil(log2(pages + 2)) in {0, 2..6}; 0 (default) uses full 62 blocks. */
+fidx_status fidx_col_writer_set_page_hint(fidx_col_writer *writer, uint32_t page_count);
 fidx_status fidx_col_writer_end(fidx_col_writer *writer);
 
 fidx_status fidx_build_group(const fidx_col_writer *writer, uint32_t group,

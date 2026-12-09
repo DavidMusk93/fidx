@@ -40,12 +40,13 @@ static uint32_t ribbon_init_blocks(uint32_t n)
     return nb < 2u ? 2u : nb;
 }
 
-/* 64-bit Ribbon builder for 15-bit primary payload ((fp9 << 6) | blk6). */
-bool fx_ribbon_build15(const fx_kv16 *kvs, uint32_t n, uint64_t **blocks_out, fx_ribbon_desc *desc_out)
+/* Generic 64-bit Ribbon builder for 1..16-bit primary payload. */
+bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
+                       uint64_t **blocks_out, fx_ribbon_desc *desc_out)
 {
     *blocks_out = NULL;
     *desc_out = (fx_ribbon_desc){0};
-    if (!n) return true;
+    if (!n || !r_bits || r_bits > 16u) return n == 0u;
 
     uint32_t nblocks = ribbon_init_blocks(n);
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
@@ -86,18 +87,18 @@ bool fx_ribbon_build15(const fx_kv16 *kvs, uint32_t n, uint64_t **blocks_out, fx
         if (!ok) { free(rcoeff); free(rval); continue; }
 
         /* +1 zero guard block makes branchless query always in-bounds. */
-        uint64_t *blocks = calloc((size_t)(nblocks + 1u) * FX_R1_BITS, sizeof(*blocks));
+        uint64_t *blocks = calloc((size_t)(nblocks + 1u) * r_bits, sizeof(*blocks));
         if (!blocks) { free(rcoeff); free(rval); return false; }
 
-        uint64_t state[FX_R1_BITS] = {0};
+        uint64_t state[16] = {0};
         for (uint32_t i = slots; i > 0u; --i) {
             uint32_t row = i - 1u;
             uint64_t c = rcoeff[row];
             uint16_t v = rval[row];
             uint32_t b = row >> 6;
             unsigned bit = row & 63u;
-            uint64_t *dst = blocks + (size_t)b * FX_R1_BITS;
-            for (uint32_t j = 0; j < FX_R1_BITS; ++j) {
+            uint64_t *dst = blocks + (size_t)b * r_bits;
+            for (uint32_t j = 0; j < r_bits; ++j) {
                 uint64_t st = state[j] << 1;
                 uint64_t sol = ((uint64_t)((v >> j) & 1u)) ^ (uint64_t)__builtin_parityll(st & c);
                 state[j] = st | sol;
@@ -112,12 +113,13 @@ bool fx_ribbon_build15(const fx_kv16 *kvs, uint32_t n, uint64_t **blocks_out, fx
     return false;
 }
 
-/* 64-bit Ribbon builder for 64-bit secondary payload ((fp2 << 62) | exact mask62). */
-bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint64_t **blocks_out, fx_ribbon_desc *desc_out)
+/* Generic 64-bit Ribbon builder for 1..64-bit secondary payload. */
+bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
+                       uint64_t **blocks_out, fx_ribbon_desc *desc_out)
 {
     *blocks_out = NULL;
     *desc_out = (fx_ribbon_desc){0};
-    if (!n) return true;
+    if (!n || !r_bits || r_bits > 64u) return n == 0u;
 
     uint32_t nblocks = ribbon_init_blocks(n);
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
@@ -157,18 +159,18 @@ bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint64_t **blocks_out, fx
         }
         if (!ok) { free(rcoeff); free(rval); continue; }
 
-        uint64_t *blocks = calloc((size_t)(nblocks + 1u) * FX_R2_BITS, sizeof(*blocks));
+        uint64_t *blocks = calloc((size_t)(nblocks + 1u) * r_bits, sizeof(*blocks));
         if (!blocks) { free(rcoeff); free(rval); return false; }
 
-        uint64_t state[FX_R2_BITS] = {0};
+        uint64_t state[64] = {0};
         for (uint32_t i = slots; i > 0u; --i) {
             uint32_t row = i - 1u;
             uint64_t c = rcoeff[row];
             uint64_t v = rval[row];
             uint32_t b = row >> 6;
             unsigned bit = row & 63u;
-            uint64_t *dst = blocks + (size_t)b * FX_R2_BITS;
-            for (uint32_t j = 0; j < FX_R2_BITS; ++j) {
+            uint64_t *dst = blocks + (size_t)b * r_bits;
+            for (uint32_t j = 0; j < r_bits; ++j) {
                 uint64_t st = state[j] << 1;
                 uint64_t sol = ((v >> j) & UINT64_C(1)) ^ (uint64_t)__builtin_parityll(st & c);
                 state[j] = st | sol;

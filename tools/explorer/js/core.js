@@ -22,11 +22,11 @@ const SECRET = new Uint8Array([
 ]);
 
 export const SECTION_META = {
-  1: { name: "ROWS",     label: "Row Counts",              color: "#38bdf8" },
-  2: { name: "COLUMNS",  label: "Columns Catalog",         color: "#818cf8" },
-  3: { name: "RIBBON1",  label: "64b Ribbon 15-bit (fp9|blk6)", color: "#10b981" },
-  4: { name: "RIBBON2",  label: "64b Ribbon u64 Exact 62-Blk",  color: "#f59e0b" },
-  6: { name: "PAGE_MAP", label: "Parquet Page Map",        color: "#a855f7" },
+  1: { name: "ROWS",     label: "Row Counts",                   color: "#38bdf8" },
+  2: { name: "COLUMNS",  label: "Columns Catalog",              color: "#818cf8" },
+  3: { name: "RIBBON1",  label: "64b Ribbon 9..15b (fp9|blk)",  color: "#10b981" },
+  4: { name: "RIBBON2",  label: "64b Ribbon 4..64b (fp2|mask)", color: "#f59e0b" },
+  6: { name: "PAGE_MAP", label: "Parquet Page Map",             color: "#a855f7" },
 };
 
 const td = new TextDecoder();
@@ -208,11 +208,13 @@ export class FidxFileView {
       const groups = [];
       let colF1 = 0, colF2 = 0;
       for (let g = 0; g < groupCount; g++) {
-        const f1 = { nblocks: u32(colBytes, cp), seed: u32(colBytes, cp + 4) };
-        const f2 = { nblocks: u32(colBytes, cp + 8), seed: u32(colBytes, cp + 12) };
+        const nb1 = u32(colBytes, cp), sb1 = u32(colBytes, cp + 4);
+        const blkBits = sb1 >>> 24;
+        const f1 = { nblocks: nb1, seed: sb1 & 0xffffff, blkBits, rBits: 9 + blkBits };
+        const f2 = { nblocks: u32(colBytes, cp + 8), seed: u32(colBytes, cp + 12), rBits: blkBits ? (1 << blkBits) : 0 };
         cp += 16;
-        const b1 = ribbonBytes(f1.nblocks, 15), b2 = ribbonBytes(f2.nblocks, 64);
-        groups.push({ group: g, rows: rows[g], f1, f2, f1Off, f2Off, b1, b2 });
+        const b1 = ribbonBytes(f1.nblocks, f1.rBits), b2 = ribbonBytes(f2.nblocks, f2.rBits);
+        groups.push({ group: g, rows: rows[g], blkBits, f1, f2, f1Off, f2Off, b1, b2 });
         f1Off += b1; f2Off += b2; colF1 += b1; colF2 += b2;
       }
       columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2 });
@@ -242,36 +244,45 @@ export class FidxFileView {
     const res = { col: col.name, group: groupIdx, groupRows: gv.rows, hash, hashHex, fp9, fp2, blocks: [] };
     if (!gv.f1.nblocks) return { ...res, outcome: "EMPTY_OR_SKIPPED" };
 
+    const bb = gv.blkBits, r1Bits = gv.f1.rBits, r2Bits = gv.f2.rBits;
+    const B = bb ? ((1 << bb) - 2) : 0;
     const r1 = ribbonRow(hash, gv.f1.seed, gv.f1.nblocks);
     const b1 = r1.start >>> 6, sh1 = BigInt(r1.start & 63), rsh1 = 63n - sh1;
-    const win1 = await this.read(gv.f1Off + b1 * 15 * 8, 2 * 15 * 8);
+    const win1 = await this.read(gv.f1Off + b1 * r1Bits * 8, 2 * r1Bits * 8);
     let val = 0;
-    for (let j = 0; j < 15; j++) {
-      const w0 = u64(win1, j * 8), w1 = u64(win1, (15 + j) * 8);
+    for (let j = 0; j < r1Bits; j++) {
+      const w0 = u64(win1, j * 8), w1 = u64(win1, (r1Bits + j) * 8);
       const w = ((w0 >> sh1) | (((w1 << 1n) & MASK64) << rsh1)) & MASK64;
       val |= parity64(w & r1.coeff) << j;
     }
-    const gotFp = val >>> 6, blk6 = val & 63;
-    res.fuse1 = { start: r1.start, block: b1, coeffHex: "0x" + r1.coeff.toString(16).padStart(16, "0"), val, gotFp, blk6, match: gotFp === fp9 };
+    const gotFp = val >>> bb, blk6 = bb ? (val & ((1 << bb) - 1)) : 0;
+    res.fuse1 = { start: r1.start, block: b1, blkBits: bb, rBits: r1Bits, coeffHex: "0x" + r1.coeff.toString(16).padStart(16, "0"), val, gotFp, blk6, match: gotFp === fp9 };
     if (gotFp !== fp9) return { ...res, outcome: "RIBBON1_MISS" };
-    if (blk6 < 62) return { ...res, outcome: "SINGLE_BLOCK_HIT", blocks: [blk6] };
-    if (blk6 === 62) return { ...res, outcome: "HOT_KEY_SCAN_RG", blocks: Array.from({ length: 62 }, (_, i) => i) };
+    if (bb === 0) return { ...res, outcome: "RG_FILTER_HIT", blocks: Array.from({ length: 62 }, (_, i) => i) };
+    const expandBucket = b => {
+      const s = Math.floor((b * 62 + B - 1) / B), e = Math.floor(((b + 1) * 62 + B - 1) / B);
+      const arr = [];
+      for (let k = s; k < e; k++) arr.push(k);
+      return arr;
+    };
+    if (blk6 < B) return { ...res, outcome: "SINGLE_BLOCK_HIT", blocks: expandBucket(blk6) };
+    if (blk6 === B) return { ...res, outcome: "HOT_KEY_SCAN_RG", blocks: Array.from({ length: 62 }, (_, i) => i) };
 
     if (!gv.f2.nblocks) return { ...res, outcome: "RIBBON1_MISS" };
     const r2 = ribbonRow(hash, gv.f2.seed, gv.f2.nblocks);
     const b2 = r2.start >>> 6, sh2 = BigInt(r2.start & 63), rsh2 = 63n - sh2;
-    const win2 = await this.read(gv.f2Off + b2 * 64 * 8, 2 * 64 * 8);
+    const win2 = await this.read(gv.f2Off + b2 * r2Bits * 8, 2 * r2Bits * 8);
     let v64 = 0n;
-    for (let j = 0; j < 64; j++) {
-      const w0 = u64(win2, j * 8), w1 = u64(win2, (64 + j) * 8);
+    for (let j = 0; j < r2Bits; j++) {
+      const w0 = u64(win2, j * 8), w1 = u64(win2, (r2Bits + j) * 8);
       const w = ((w0 >> sh2) | (((w1 << 1n) & MASK64) << rsh2)) & MASK64;
       if (parity64(w & r2.coeff)) v64 |= 1n << BigInt(j);
     }
-    const gotFp2 = Number((v64 >> 62n) & 0x3n), mask62 = v64 & ((1n << 62n) - 1n);
-    res.fuse2 = { start: r2.start, block: b2, v64, gotFp2, mask62, match: gotFp2 === fp2 };
+    const gotFp2 = Number((v64 >> BigInt(B)) & 0x3n), maskB = v64 & ((1n << BigInt(B)) - 1n);
+    res.fuse2 = { start: r2.start, block: b2, rBits: r2Bits, v64, gotFp2, mask62: maskB, match: gotFp2 === fp2 };
     if (gotFp2 !== fp2) return { ...res, outcome: "RIBBON2_MISS" };
     const blocks = [];
-    for (let b = 0; b < 62; b++) if ((mask62 >> BigInt(b)) & 1n) blocks.push(b);
+    for (let b = 0; b < B; b++) if ((maskB >> BigInt(b)) & 1n) blocks.push(...expandBucket(b));
     return { ...res, outcome: "MULTI_BLOCK_RIBBON2_HIT", blocks };
   }
 }

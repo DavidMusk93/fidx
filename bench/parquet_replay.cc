@@ -590,7 +590,7 @@ void visitValues(const Buffer &buf, const Chunk &chunk, uint32_t rows,
 }
 
 template <class Visit>
-void visitDictionary(File &file, const Chunk &chunk, Metrics &io, Visit visit) {
+Buffer visitDictionary(File &file, const Chunk &chunk, Metrics &io, Visit visit) {
   ++io.dictionary_reads;
   auto buf = read(file, chunk.dictionary, io);
   auto input = std::make_shared<arrow::io::BufferReader>(buf);
@@ -613,6 +613,7 @@ void visitDictionary(File &file, const Chunk &chunk, Metrics &io, Visit visit) {
       visit(view(values[i]));
     remaining -= count;
   }
+  return buf;
 }
 
 void appendRange(std::vector<Range> &ranges, Range next) {
@@ -622,15 +623,20 @@ void appendRange(std::vector<Range> &ranges, Range next) {
     ranges.push_back(next);
 }
 
-Buffer gather(File &file, const std::vector<Range> &ranges, Metrics &io) {
+Buffer gather(File &file, const std::vector<Range> &ranges, Metrics &io,
+              const Buffer &prefix = nullptr) {
   require(!ranges.empty(), "no compressed ranges selected");
-  if (ranges.size() == 1)
+  if (!prefix && ranges.size() == 1)
     return read(file, ranges.front(), io);
-  int64_t size = 0;
+  int64_t size = prefix ? prefix->size() : 0;
   for (auto range : ranges)
     size += range.size;
   auto joined = unwrap(arrow::AllocateBuffer(size));
   auto *out = joined->mutable_data();
+  if (prefix) {
+    std::memcpy(out, prefix->data(), static_cast<size_t>(prefix->size()));
+    out += prefix->size();
+  }
   for (auto range : ranges) {
     ++io.ranges;
     io.bytes += static_cast<uint64_t>(range.size);
@@ -685,10 +691,11 @@ void refine(File &file, const Chunk &chunk, std::vector<Probe> &probes,
       if (matches(value, *probes[i].term))
         accept(probes[i]);
   };
+  Buffer dict_buf;
   if (chunk.dictionary_only) {
     for (auto &probe : probes)
       probe.enabled = false;
-    visitDictionary(file, chunk, io, [&](std::string_view value) {
+    dict_buf = visitDictionary(file, chunk, io, [&](std::string_view value) {
       dispatch(value, [](Probe &probe) { probe.enabled = true; });
     });
     for (const auto &probe : probes)
@@ -742,14 +749,14 @@ void refine(File &file, const Chunk &chunk, std::vector<Probe> &probes,
   if (!pages.empty()) {
     io.decoded_rows += selected_rows;
     std::vector<Range> ranges;
-    if (dictionary) {
+    if (dictionary && !dict_buf) {
       require(chunk.dictionary.size > 0, "missing dictionary page");
       appendRange(ranges, chunk.dictionary);
     }
     for (const Page *page : pages)
       appendRange(ranges, page->range);
     io.data_pages += pages.size();
-    auto buf = gather(file, ranges, io);
+    auto buf = gather(file, ranges, io, dictionary ? dict_buf : nullptr);
     auto current = pages.begin();
     uint32_t end = (*current)->end - (*current)->first;
     visitValues(buf, chunk, selected_rows,
@@ -847,8 +854,13 @@ size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
                 check(fidx_col_writer_add(writer, value.data(), value.size()));
             });
       }
-      if (!skip)
+      if (!skip) {
+        uint32_t hint = (chunk.dictionary_only && chunk.data.size() <= 4)
+                            ? 1u
+                            : static_cast<uint32_t>(chunk.data.size());
+        check(fidx_col_writer_set_page_hint(writer, hint));
         check(fidx_col_writer_end(writer));
+      }
       appendChunk(map, g, col, chunk);
       io.data_pages += chunk.data.size();
       chunk.data.clear();
