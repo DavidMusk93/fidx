@@ -61,3 +61,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | [0013](0013-unified-ranges-fp-tuning-sticky-cohorts.md) | Unified Range API, Cost-Weighted Fingerprints, and Sticky Cohort Interleaving | P0 | lookup, build, io, bench, parquet | done; two targets missed |
 | [0014](0014-zero-overhead-refinement-and-cohort-tuning.md) | Zero-Overhead Equality Refinement & Wider Sticky Cohort Interleaving | P0 | lookup, build, bench, parquet | done |
 | [0015](0015-128bit-ribbon-hot-in-r2.md) | 128-Bit Smash-32 Ribbon & Hot-in-RIBBON2 Channel Coding | P0 | wire-format, lookup, build, bench, parquet | done; storage caps missed |
+| [0016](0016-scratch-reuse-block-backsub-tight-128.md) | Reusable Build Scratch, Block-Level Back-Sub, and Tight 128-Bit Ribbon | P0 | build, lookup, bench, parquet | done; host-specific timing gates missed |
