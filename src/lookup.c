@@ -562,8 +562,8 @@ void fidx_block_row_range(uint32_t group_rows, uint32_t block,
     *end_row = nxt > group_rows ? group_rows : nxt;
 }
 
-uint32_t fidx_emit_ranges(uint32_t group_rows, uint64_t block_mask,
-                          fidx_range_emit_fn emit, void *ctx)
+static uint32_t emit_uniform_ranges(uint32_t group_rows, uint64_t block_mask,
+                                    fidx_range_emit_fn emit, void *ctx)
 {
     uint64_t m = block_mask & FX_ALL_BLOCKS;
     uint32_t emitted = 0;
@@ -583,14 +583,15 @@ uint32_t fidx_emit_ranges(uint32_t group_rows, uint64_t block_mask,
     return emitted;
 }
 
-uint32_t fidx_emit_group_ranges(const fidx_reader *r, uint32_t group, uint64_t block_mask,
-                                fidx_range_emit_fn emit, void *ctx)
+uint32_t fidx_emit_ranges(const fidx_reader *r, uint32_t group, uint32_t group_rows,
+                          uint64_t block_mask, fidx_range_emit_fn emit, void *ctx)
 {
-    if (!r || group >= r->file->group_count) return 0u;
+    if (!r) return emit_uniform_ranges(group_rows, block_mask, emit, ctx);
+    if (group >= r->file->group_count) return 0u;
     const fx_group_view *gv = &r->col->groups[group];
     uint32_t rows = r->file->rows[group];
     if (!gv->exact_pages || block_mask == FX_ALL_BLOCKS)
-        return fidx_emit_ranges(rows, block_mask, emit, ctx);
+        return emit_uniform_ranges(rows, block_mask, emit, ctx);
 
     uint32_t B = fx_num_buckets(gv->blk_bits);
     const uint8_t *bp = r->file->base + gv->bucket_off;

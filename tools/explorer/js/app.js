@@ -218,8 +218,9 @@ async function runTrace() {
     const f2 = res.fuse2;
     cards.push(`<div class="step-card clickable ${f2.match ? "hit" : "miss"}" id="trace-f2"><div class="step-title">3 · RIBBON2 Exact 62-Block u64 →</div><div class="step-main">${f2.match ? `0x${f2.mask62.toString(16).padStart(16, "0")}` : "RIBBON2 FP2 MISS"}</div><div class="step-sub">row=${f2.start} (blk ${f2.block}) · exact 1/62 RG blocks!</div></div>`);
   }
-  const skipPct = ((62 - res.blocks.length) / 62 * 100).toFixed(1);
-  cards.push(`<div class="step-card ${res.blocks.length ? "hit" : "miss"}"><div class="step-title">Result · ${res.outcome}</div><div class="step-main">${res.blocks.length} / 62 blocks (${skipPct}% RG skipped)</div><div class="step-sub">${res.blocks.length ? `Blocks: [${res.blocks.slice(0, 12).join(", ")}${res.blocks.length > 12 ? "…" : ""}]` : "Entire row group skipped (0 Parquet I/O)!"}</div></div>`);
+  const skipPct = res.groupRows ? ((res.groupRows - res.selectedRows) / res.groupRows * 100).toFixed(1) : "100.0";
+  const rangeStr = res.ranges.slice(0, 6).map(([s, e]) => `[${s}, ${e})`).join(", ") + (res.ranges.length > 6 ? "…" : "");
+  cards.push(`<div class="step-card ${res.selectedRows ? "hit" : "miss"}"><div class="step-title">Result · ${res.outcome} (${res.exactPages ? "exact-page BUCKETS" : "uniform 62-block"})</div><div class="step-main">${res.selectedRows.toLocaleString()} / ${res.groupRows.toLocaleString()} rows (${skipPct}% RG skipped)</div><div class="step-sub">${res.ranges.length ? `Ranges: ${rangeStr}` : "Entire row group skipped (0 Parquet I/O)!"}</div></div>`);
   $("trace-out").innerHTML = cards.join("");
   $("trace-f1")?.addEventListener("click", () => jumpTo("fuse1", colIdx, grpIdx));
   $("trace-f2")?.addEventListener("click", () => jumpTo("fuse2", colIdx, grpIdx));

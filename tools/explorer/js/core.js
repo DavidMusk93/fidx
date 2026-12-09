@@ -215,7 +215,7 @@ export class FidxFileView {
         const blkBits = sb1 >>> 24;
         const isInter = (sb1 & 0x00800000) !== 0;
         const seed1 = sb1 & 0x003fffff;
-        const fpBits = blkBits >= 5 ? 9 : 8;
+        const fpBits = blkBits === 0 ? 9 : (blkBits <= 3 ? 10 : (blkBits === 4 ? 8 : 9));
         const r1Bits = fpBits + blkBits;
         let run = 1;
         if (isInter && nb1 >= 2) {
@@ -269,10 +269,42 @@ export class FidxFileView {
     const bb = gv.blkBits, fpBits = gv.f1.fpBits, r1Bits = gv.f1.rBits, r2Bits = gv.f2.rBits;
     const fp9 = Number(hash >> BigInt(64 - fpBits));
     const fp2 = Number((hash >> 53n) & 0x3n);
-    const res = { col: col.name, group: groupIdx, groupRows: gv.rows, hash, hashHex, fp9, fp2, blocks: [] };
+    const res = { col: col.name, group: groupIdx, groupRows: gv.rows, exactPages: gv.exactPages, hash, hashHex, fp9, fp2, blocks: [], ranges: [], selectedRows: 0 };
     if (!gv.f1.nblocks) return { ...res, outcome: "EMPTY_OR_SKIPPED" };
 
     const B = bb ? ((1 << bb) - 2) : 0;
+    const bucketEnds = [];
+    if (gv.exactPages && B > 0) {
+      const bkBytes = await this.read(gv.bkOff, B * 4);
+      for (let i = 0; i < B; i++) bucketEnds.push(u32(bkBytes, i * 4));
+    }
+    const emitExactRanges = maskB => {
+      const ranges = [];
+      let total = 0;
+      for (let b = 0; b < B; ) {
+        if (!((maskB >> BigInt(b)) & 1n)) { b++; continue; }
+        let b1 = b;
+        while (b1 + 1 < B && ((maskB >> BigInt(b1 + 1)) & 1n)) b1++;
+        const s0 = b > 0 ? bucketEnds[b - 1] : 0;
+        const e1 = Math.min(gv.rows, bucketEnds[b1]);
+        if (s0 < e1) { ranges.push([s0, e1]); total += (e1 - s0); }
+        b = b1 + 1;
+      }
+      return { ranges, selectedRows: total };
+    };
+    const emitUniformRanges = blocks => {
+      const ranges = [];
+      let total = 0;
+      for (let i = 0; i < blocks.length; ) {
+        let j = i;
+        while (j + 1 < blocks.length && blocks[j + 1] === blocks[j] + 1) j++;
+        const s0 = Math.floor((blocks[i] * gv.rows + 61) / 62);
+        const e1 = Math.min(gv.rows, Math.floor(((blocks[j] + 1) * gv.rows + 61) / 62));
+        if (s0 < e1) { ranges.push([s0, e1]); total += (e1 - s0); }
+        i = j + 1;
+      }
+      return { ranges, selectedRows: total };
+    };
     const r1 = ribbonRow(hash, gv.f1.seed, gv.f1.nblocks);
     const b1 = r1.start >>> 6, sh1 = BigInt(r1.start & 63), rsh1 = 63n - sh1;
     const win0 = await this.read(gv.f1Off + b1 * gv.f1.stride, r1Bits * 8);
@@ -286,15 +318,19 @@ export class FidxFileView {
     const gotFp = val >>> bb, blk6 = bb ? (val & ((1 << bb) - 1)) : 0;
     res.fuse1 = { start: r1.start, block: b1, blkBits: bb, rBits: r1Bits, coeffHex: "0x" + r1.coeff.toString(16).padStart(16, "0"), val, gotFp, blk6, match: gotFp === fp9 };
     if (gotFp !== fp9) return { ...res, outcome: "RIBBON1_MISS" };
-    if (bb === 0) return { ...res, outcome: "RG_FILTER_HIT", blocks: Array.from({ length: 62 }, (_, i) => i) };
+    if (bb === 0) return { ...res, outcome: "RG_FILTER_HIT", blocks: Array.from({ length: 62 }, (_, i) => i), ranges: [[0, gv.rows]], selectedRows: gv.rows };
     const expandBucket = b => {
       const s = Math.floor((b * 62 + B - 1) / B), e = Math.floor(((b + 1) * 62 + B - 1) / B);
       const arr = [];
       for (let k = s; k < e; k++) arr.push(k);
       return arr;
     };
-    if (blk6 < B) return { ...res, outcome: "SINGLE_BLOCK_HIT", blocks: expandBucket(blk6) };
-    if (blk6 === B) return { ...res, outcome: "HOT_KEY_SCAN_RG", blocks: Array.from({ length: 62 }, (_, i) => i) };
+    if (blk6 < B) {
+      const blocks = expandBucket(blk6);
+      const rinfo = gv.exactPages ? emitExactRanges(1n << BigInt(blk6)) : emitUniformRanges(blocks);
+      return { ...res, outcome: "SINGLE_BLOCK_HIT", blocks, ...rinfo };
+    }
+    if (blk6 === B) return { ...res, outcome: "HOT_KEY_SCAN_RG", blocks: Array.from({ length: 62 }, (_, i) => i), ranges: [[0, gv.rows]], selectedRows: gv.rows };
 
     if (!gv.f2.nblocks) return { ...res, outcome: "RIBBON1_MISS" };
     const r2 = ribbonRow(hash, gv.f2.seed, gv.f2.nblocks);
@@ -311,6 +347,7 @@ export class FidxFileView {
     if (gotFp2 !== fp2) return { ...res, outcome: "RIBBON2_MISS" };
     const blocks = [];
     for (let b = 0; b < B; b++) if ((maskB >> BigInt(b)) & 1n) blocks.push(...expandBucket(b));
-    return { ...res, outcome: "MULTI_BLOCK_RIBBON2_HIT", blocks };
+    const rinfo = gv.exactPages ? emitExactRanges(maskB) : emitUniformRanges(blocks);
+    return { ...res, outcome: "MULTI_BLOCK_RIBBON2_HIT", blocks, ...rinfo };
   }
 }

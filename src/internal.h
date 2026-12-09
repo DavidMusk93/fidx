@@ -71,9 +71,18 @@ static inline uint64_t fx_mix64(uint64_t x)
     return x ^ (x >> 31);
 }
 
-/* Cost-weighted fp_bits: fp8 (0.39% FPR, 2.5x tighter than BFI5) on cheap <=14-page
- * columns (domain/device_id/log_id); fp9 (0.195% FPR) on expensive >14-page string columns. */
-static inline uint32_t fx_fp_bits(uint8_t blk_bits) { return blk_bits >= 5u ? 9u : 8u; }
+/* Cost-weighted fingerprint width:
+ * - blk_bits == 0 (membership-only, tiny ~100 KB cols): fp9 (0.195% FPR)
+ * - blk_bits 2..3 (coarse 2..6 buckets, 1 FP = 50k..300k rows): fp10 (0.098% FPR)
+ * - blk_bits == 4 (14 buckets, ~20k rows/bucket): fp8 (0.391% FPR)
+ * - blk_bits >= 5 (30..62 exact pages, 4k rows/page): fp9 (0.195% FPR) */
+static inline uint32_t fx_fp_bits(uint8_t blk_bits)
+{
+    if (blk_bits == 0u) return 9u;
+    if (blk_bits <= 3u) return 10u;
+    if (blk_bits == 4u) return 8u;
+    return 9u;
+}
 static inline uint32_t fx_r1_bits(uint8_t blk_bits) { return fx_fp_bits(blk_bits) + blk_bits; }
 static inline uint32_t fx_r2_bits(uint8_t blk_bits) { return blk_bits ? (1u << blk_bits) : 0u; }
 static inline uint32_t fx_num_buckets(uint8_t blk_bits) { return blk_bits ? ((1u << blk_bits) - 2u) : 0u; }
@@ -129,7 +138,7 @@ uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n);
 
 /* Generic bit-sliced 64-bit Ribbon builders (in codec.c). */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
-                       uint64_t **blocks_out, fx_ribbon_desc *desc_out);
+                       uint32_t hint_nblocks, uint64_t **blocks_out, fx_ribbon_desc *desc_out);
 bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out);
 

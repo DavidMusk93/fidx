@@ -176,7 +176,7 @@ int main(int argc, char **argv)
             for (uint32_t r = 0; r < g2_rows; ++r) {
                 if (g2_a_id[r] != test_ids[t]) continue;
                 range_chk rc = {r, false};
-                fidx_emit_ranges(g2_rows, mask, check_range_cb, &rc);
+                fidx_emit_ranges(ra, 2, g2_rows, mask, check_range_cb, &rc);
                 CHECK(rc.covered);
             }
         }
@@ -194,7 +194,7 @@ int main(int argc, char **argv)
     for (uint32_t r = 0; r < g2_rows; ++r) {
         if (g2_a_id[r] == 2u && g2_b_id[r] == 2u) {
             range_chk rc = {r, false};
-            fidx_emit_ranges(g2_rows, and_mask, check_range_cb, &rc);
+            fidx_emit_ranges(NULL, 2, g2_rows, and_mask, check_range_cb, &rc);
             CHECK(rc.covered);
         }
     }
@@ -216,6 +216,72 @@ int main(int argc, char **argv)
         fclose(cf);
         CHECK(fidx_verify_file(path2) == FIDX_CORRUPT);
         b1[pos] ^= 0x01u;
+    }
+
+    /* Exact-page BUCKETS + sticky cohort interleaving + cross-column AND test */
+    {
+        uint32_t eg_rows[4] = {4096, 4096, 4096, 4096};
+        uint32_t page_ends[6] = {120, 400, 1500, 2900, 3950, 4096}; /* uneven pages! */
+        fidx_col_writer *we = NULL, *wu = NULL;
+        CHECK(fidx_col_writer_open(&we, "exact_col", "h(r)", seed ^ 0x99u, 4, eg_rows) == FIDX_OK);
+        CHECK(fidx_col_writer_open(&wu, "unif_col",  "h(r)", seed ^ 0xAAu, 4, eg_rows) == FIDX_OK);
+        for (uint32_t g = 0; g < 4; ++g) {
+            CHECK(fidx_col_writer_begin(we) == FIDX_OK);
+            CHECK(fidx_col_writer_set_pages(we, page_ends, 6) == FIDX_OK);
+            CHECK(fidx_col_writer_begin(wu) == FIDX_OK);
+            uint32_t distinct_target = 3900u + (g * 30u); /* slight jitter across RGs */
+            for (uint32_t r = 0; r < 4096u; ++r) {
+                char eb[32], ub[32];
+                int el = snprintf(eb, sizeof(eb), "e:%u:%u", g, r % distinct_target);
+                int ul = snprintf(ub, sizeof(ub), "u:%u:%u", g, r % 1000u);
+                CHECK(fidx_col_writer_add(we, eb, (size_t)el) == FIDX_OK);
+                CHECK(fidx_col_writer_add(wu, ub, (size_t)ul) == FIDX_OK);
+            }
+            CHECK(fidx_col_writer_end(we) == FIDX_OK);
+            CHECK(fidx_col_writer_end(wu) == FIDX_OK);
+        }
+        char path3[128];
+        snprintf(path3, sizeof(path3), "/tmp/fidx_dst_%" PRIu64 "_3.fidx", seed);
+        fidx_col_writer *ecols[2] = {we, wu};
+        CHECK(fidx_publish(path3, source, ecols, 2, NULL, 0) == FIDX_OK);
+        CHECK(fidx_verify_file(path3) == FIDX_OK);
+
+        fidx_file *ef = NULL;
+        fidx_reader *re = NULL, *ru = NULL;
+        CHECK(fidx_open(&ef, path3, source, 0) == FIDX_OK);
+        CHECK(fidx_column(ef, "exact_col", &re) == FIDX_OK);
+        CHECK(fidx_column(ef, "unif_col",  &ru) == FIDX_OK);
+
+        /* Verify every uneven page boundary row is covered by fidx_emit_ranges(re, ...) */
+        uint32_t probe_rows[6] = {0, 119, 120, 1499, 2900, 4095};
+        for (uint32_t g = 0; g < 4; ++g) {
+            uint32_t distinct_target = 3900u + (g * 30u);
+            for (size_t p = 0; p < 6; ++p) {
+                uint32_t r = probe_rows[p];
+                char eb[32];
+                int el = snprintf(eb, sizeof(eb), "e:%u:%u", g, r % distinct_target);
+                uint64_t m = 0;
+                CHECK(fidx_lookup_blocks(re, g, 4096u, FIDX_EQ, eb, (size_t)el, &m) == FIDX_OK);
+                range_chk rc = {r, false};
+                fidx_emit_ranges(re, g, 4096u, m, check_range_cb, &rc);
+                CHECK(rc.covered);
+
+                /* Cross-column AND with uniform column */
+                char ub[32];
+                int ul = snprintf(ub, sizeof(ub), "u:%u:%u", g, r % 1000u);
+                fidx_term et[2] = {{re, FIDX_EQ, eb, (size_t)el}, {ru, FIDX_EQ, ub, (size_t)ul}};
+                uint64_t am = 0;
+                fidx_status ast2 = fidx_and_blocks(g, 4096u, et, 2, &am);
+                CHECK(ast2 == FIDX_OK || ast2 == FIDX_UNAVAILABLE);
+                range_chk arc = {r, false};
+                fidx_emit_ranges(NULL, g, 4096u, am, check_range_cb, &arc);
+                CHECK(arc.covered);
+            }
+        }
+        fidx_reader_close(re); fidx_reader_close(ru);
+        fidx_close(ef);
+        fidx_col_writer_close(we); fidx_col_writer_close(wu);
+        unlink(path3);
     }
 
     fidx_reader_close(ra);

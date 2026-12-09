@@ -960,12 +960,12 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
             c->count += end_row - start_row;
             return true;
           };
-          if (!batch_masks[q].empty()) {
-            fidx_reader *reader = readers[work.queries[q].terms[0].column].get();
-            fidx_emit_group_ranges(reader, g, mask, emit_fn, &collector);
-          } else {
-            fidx_emit_ranges(work.rows[g], mask, emit_fn, &collector);
-          }
+          const fidx_reader *emit_reader =
+              work.queries[q].count == 1
+                  ? readers[work.queries[q].terms[0].column].get()
+                  : nullptr;
+          fidx_emit_ranges(emit_reader, g, work.rows[g], mask, emit_fn,
+                           &collector);
           io.candidates += collector.count;
           any_active = true;
         }

@@ -32,27 +32,37 @@ bool fx_buf_append(fx_buf *b, const void *src, size_t n)
     return true;
 }
 
-static uint32_t ribbon_init_blocks(uint32_t n)
+static uint32_t ribbon_min_blocks(uint32_t n)
 {
-    /* Smash-16 converges on seed=1 at 1.05x (<=65k) and 1.06x (>65k).
-     * Quantize large nblocks to 256-block steps (~1.2% avg) so full RGs in a column
-     * share identical nblocks and pack into 1 band-interleaved OS page! */
     double ov = (n <= 65536u) ? 1.05 : 1.06;
     uint32_t slots = (uint32_t)((double)n * ov) + 64u;
     uint32_t nb = (slots + 63u) / 64u;
-    if (nb >= 2048u) nb = (nb + 255u) & ~255u;
+    return nb < 2u ? 2u : nb;
+}
+
+static uint32_t ribbon_init_blocks(uint32_t n, uint32_t hint_nblocks)
+{
+    uint32_t min_nb = ribbon_min_blocks(n);
+    /* Sticky cohort reuse: if previous RG's nblocks fits with <=8.3% overhead,
+     * reuse it verbatim so adjacent full RGs pack into 1 band-interleaved OS page! */
+    if (hint_nblocks >= min_nb && hint_nblocks <= min_nb + min_nb / 12u + 32u)
+        return hint_nblocks;
+    /* Give a small +2.5% cohort cushion on new runs so subsequent full RGs
+     * with slightly higher distinct counts still fit and converge on seed=1. */
+    uint32_t nb = min_nb + min_nb / 40u;
+    if (nb >= 256u) nb = (nb + 15u) & ~15u;
     return nb < 2u ? 2u : nb;
 }
 
 /* Generic 64-bit Ribbon builder for 1..16-bit primary payload. */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
-                       uint64_t **blocks_out, fx_ribbon_desc *desc_out)
+                       uint32_t hint_nblocks, uint64_t **blocks_out, fx_ribbon_desc *desc_out)
 {
     *blocks_out = NULL;
     *desc_out = (fx_ribbon_desc){0};
     if (!n || !r_bits || r_bits > 16u) return n == 0u;
 
-    uint32_t nblocks = ribbon_init_blocks(n);
+    uint32_t nblocks = ribbon_init_blocks(n, hint_nblocks);
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
         if (attempt > 0u && (attempt % 4u) == 0u) {
             uint32_t bump = nblocks / 32u;
@@ -125,7 +135,7 @@ bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
     *desc_out = (fx_ribbon_desc){0};
     if (!n || !r_bits || r_bits > 64u) return n == 0u;
 
-    uint32_t nblocks = ribbon_init_blocks(n);
+    uint32_t nblocks = ribbon_min_blocks(n);
     for (uint32_t attempt = 0; attempt < 64u; ++attempt) {
         if (attempt > 0u && (attempt % 4u) == 0u) {
             uint32_t bump = nblocks / 32u;

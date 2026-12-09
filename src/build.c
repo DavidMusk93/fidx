@@ -39,6 +39,8 @@ struct fidx_col_writer {
     fx_entry *entries;
     size_t entries_cap;
     uint32_t entry_count;
+    uint32_t prev_r1_nblocks;
+    uint8_t prev_blk_bits;
     fidx_group_stats stats;
     bool active;
     bool poisoned;
@@ -158,6 +160,7 @@ static void emit_key(uint64_t h, uint64_t mask, uint8_t blk_bits, uint32_t fp_bi
 
 static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint32_t group_rows,
                                         const uint32_t *page_ends, uint32_t page_count,
+                                        uint32_t hint_nblocks, uint8_t hint_blk_bits,
                                         fx_group_layout *layout, fidx_group_stats *stats,
                                         uint64_t **out_r1, uint64_t **out_r2,
                                         uint32_t bucket_ends[FIDX_BLOCKS])
@@ -280,7 +283,8 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
 
     uint64_t *r1 = NULL, *r2 = NULL;
     fx_ribbon_desc d1 = {0}, d2 = {0};
-    bool ok = fx_ribbon_build16(kv1, distinct, fx_r1_bits(blk_bits), &r1, &d1);
+    uint32_t nb_hint = (blk_bits == hint_blk_bits) ? hint_nblocks : 0u;
+    bool ok = fx_ribbon_build16(kv1, distinct, fx_r1_bits(blk_bits), nb_hint, &r1, &d1);
     if (ok && multi) ok = fx_ribbon_build64(kv2, multi, fx_r2_bits(blk_bits), &r2, &d2);
     free(kv1); free(kv2);
     if (!ok) { free(r1); free(r2); return FIDX_NOMEM; }
@@ -467,6 +471,7 @@ fidx_status fidx_col_writer_end(fidx_col_writer *w)
     uint32_t bucket_ends[FIDX_BLOCKS];
     fidx_status st = encode_group_entries(w->entries, w->entry_count, w->rows[w->next],
                                           w->page_ends, w->page_count,
+                                          w->prev_r1_nblocks, w->prev_blk_bits,
                                           &layout, &w->stats, &r1, &r2, bucket_ends);
     if (st == FIDX_OK) {
         size_t b1 = fx_ribbon_bytes(layout.r1.nblocks, fx_r1_bits(layout.blk_bits));
@@ -478,6 +483,10 @@ fidx_status fidx_col_writer_end(fidx_col_writer *w)
     }
     free(r1); free(r2);
     if (st != FIDX_OK) { w->poisoned = true; return st; }
+    if (layout.r1.nblocks >= 2u) {
+        w->prev_r1_nblocks = layout.r1.nblocks;
+        w->prev_blk_bits = layout.blk_bits;
+    }
     w->layouts[w->next++] = layout;
     return FIDX_OK;
 }
@@ -505,7 +514,7 @@ fidx_status fidx_build_group(const fidx_col_writer *w, uint32_t group,
     if (!bg) { free(entries); return FIDX_NOMEM; }
     bg->group = group;
     uint32_t dummy_ends[FIDX_BLOCKS];
-    fidx_status st = encode_group_entries(entries, n, rows, NULL, 0,
+    fidx_status st = encode_group_entries(entries, n, rows, NULL, 0, 0u, 0u,
                                           &bg->layout, &bg->stats,
                                           &bg->ribbon1, &bg->ribbon2, dummy_ends);
     free(entries);

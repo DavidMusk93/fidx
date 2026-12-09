@@ -154,14 +154,13 @@ fidx_status fidx_key_prepare(const fidx_reader *reader, fidx_predicate predicate
 fidx_status fidx_probe_groups(const fidx_reader *reader, const fidx_prepared_key *key,
                               uint32_t first_group, uint32_t count, uint64_t *out_masks);
 
-/* Convert block index (0..61) or 62-bit mask into coalesced [start_row, end_row) ranges. */
+/* Convert selection mask into coalesced [start_row, end_row) ranges.
+ * Pass reader (non-NULL) for fidx_lookup_blocks / fidx_probe_groups (exact-page aware),
+ * or reader == NULL for fidx_and_blocks (uniform 62-bit canonical mask). */
 void fidx_block_row_range(uint32_t group_rows, uint32_t block,
                           uint32_t *start_row, uint32_t *end_row);
-uint32_t fidx_emit_ranges(uint32_t group_rows, uint64_t block_mask,
-                          fidx_range_emit_fn emit, void *ctx);
-/* Emit exact Parquet page-aligned [start_row, end_row) ranges for a reader/group mask. */
-uint32_t fidx_emit_group_ranges(const fidx_reader *reader, uint32_t group, uint64_t block_mask,
-                                fidx_range_emit_fn emit, void *ctx);
+uint32_t fidx_emit_ranges(const fidx_reader *reader, uint32_t group, uint32_t group_rows,
+                          uint64_t block_mask, fidx_range_emit_fn emit, void *ctx);
 
 fidx_status fidx_parquet_identity(const char *parquet_path, uint8_t out[FIDX_SOURCE_BYTES]);
 const char *fidx_status_string(fidx_status status);
