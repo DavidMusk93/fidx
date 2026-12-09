@@ -34,10 +34,13 @@ bool fx_buf_append(fx_buf *b, const void *src, size_t n)
 
 static uint32_t ribbon_init_blocks(uint32_t n)
 {
-    /* Smash-16 converges on seed=1 at 1.05x (<=65k) and 1.06x (>65k). */
+    /* Smash-16 converges on seed=1 at 1.05x (<=65k) and 1.06x (>65k).
+     * Quantize large nblocks to 256-block steps (~1.2% avg) so full RGs in a column
+     * share identical nblocks and pack into 1 band-interleaved OS page! */
     double ov = (n <= 65536u) ? 1.05 : 1.06;
     uint32_t slots = (uint32_t)((double)n * ov) + 64u;
     uint32_t nb = (slots + 63u) / 64u;
+    if (nb >= 2048u) nb = (nb + 255u) & ~255u;
     return nb < 2u ? 2u : nb;
 }
 

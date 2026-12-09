@@ -856,10 +856,12 @@ size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
             });
       }
       if (!skip) {
-        uint32_t hint = (chunk.dictionary_only && chunk.data.size() <= 4)
-                            ? 1u
-                            : static_cast<uint32_t>(chunk.data.size());
-        check(fidx_col_writer_set_page_hint(writer, hint));
+        std::vector<uint32_t> page_ends;
+        page_ends.reserve(chunk.data.size());
+        for (const auto &page : chunk.data)
+          page_ends.push_back(page.end);
+        check(fidx_col_writer_set_pages(
+            writer, page_ends.data(), static_cast<uint32_t>(page_ends.size())));
         check(fidx_col_writer_end(writer));
       }
       appendChunk(map, g, col, chunk);
@@ -951,15 +953,19 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
             std::vector<RowRange> *ranges;
             uint64_t count;
           } collector{&candidates[q].ranges, 0};
-          fidx_emit_ranges(
-              work.rows[g], mask,
-              [](void *ctx, uint32_t start_row, uint32_t end_row) -> bool {
-                auto *c = static_cast<RangeCollector *>(ctx);
-                c->ranges->push_back({start_row, end_row});
-                c->count += end_row - start_row;
-                return true;
-              },
-              &collector);
+          auto emit_fn = [](void *ctx, uint32_t start_row,
+                            uint32_t end_row) -> bool {
+            auto *c = static_cast<RangeCollector *>(ctx);
+            c->ranges->push_back({start_row, end_row});
+            c->count += end_row - start_row;
+            return true;
+          };
+          if (!batch_masks[q].empty()) {
+            fidx_reader *reader = readers[work.queries[q].terms[0].column].get();
+            fidx_emit_group_ranges(reader, g, mask, emit_fn, &collector);
+          } else {
+            fidx_emit_ranges(work.rows[g], mask, emit_fn, &collector);
+          }
           io.candidates += collector.count;
           any_active = true;
         }

@@ -24,8 +24,9 @@ const SECRET = new Uint8Array([
 export const SECTION_META = {
   1: { name: "ROWS",     label: "Row Counts",                   color: "#38bdf8" },
   2: { name: "COLUMNS",  label: "Columns Catalog",              color: "#818cf8" },
-  3: { name: "RIBBON1",  label: "64b Ribbon 9..15b (fp9|blk)",  color: "#10b981" },
+  3: { name: "RIBBON1",  label: "Interleaved 64b Ribbon (8..15b)", color: "#10b981" },
   4: { name: "RIBBON2",  label: "64b Ribbon 4..64b (fp2|mask)", color: "#f59e0b" },
+  5: { name: "BUCKETS",  label: "Exact Parquet Page Bounds",    color: "#ec4899" },
   6: { name: "PAGE_MAP", label: "Parquet Page Map",             color: "#a855f7" },
 };
 
@@ -193,14 +194,14 @@ export class FidxFileView {
       sections.push(s); byType.set(s.type, s);
     }
 
-    const sRows = byType.get(1), sCols = byType.get(2), sF1 = byType.get(3), sF2 = byType.get(4);
+    const sRows = byType.get(1), sCols = byType.get(2), sF1 = byType.get(3), sF2 = byType.get(4), sBk = byType.get(5);
     const rowBytes = sRows ? await this.read(sRows.offset, sRows.size) : new Uint8Array(0);
     const rows = [];
     for (let g = 0; g < groupCount; g++) rows.push(u32(rowBytes, g * 4));
 
     const colBytes = sCols ? await this.read(sCols.offset, sCols.size) : new Uint8Array(0);
     const columns = [];
-    let cp = 0, f1Off = sF1 ? sF1.offset : 0, f2Off = sF2 ? sF2.offset : 0;
+    let cp = 0, f1Off = sF1 ? sF1.offset : 0, f2Off = sF2 ? sF2.offset : 0, bkOff = sBk ? sBk.offset : 0;
     for (let c = 0; c < colCount; c++) {
       const seed = u64(colBytes, cp), nlen = u16(colBytes, cp + 8), plen = u16(colBytes, cp + 10), cflags = u32(colBytes, cp + 12);
       cp += 24;
@@ -209,16 +210,39 @@ export class FidxFileView {
       const pipeline = parsePipeline(pipelineText);
       const groups = [];
       let colF1 = 0, colF2 = 0;
-      for (let g = 0; g < groupCount; g++) {
+      for (let g = 0; g < groupCount;) {
         const nb1 = u32(colBytes, cp), sb1 = u32(colBytes, cp + 4);
         const blkBits = sb1 >>> 24;
+        const isInter = (sb1 & 0x00800000) !== 0;
+        const seed1 = sb1 & 0x003fffff;
         const fpBits = blkBits >= 5 ? 9 : 8;
-        const f1 = { nblocks: nb1, seed: sb1 & 0xffffff, blkBits, fpBits, rBits: fpBits + blkBits };
-        const f2 = { nblocks: u32(colBytes, cp + 8), seed: u32(colBytes, cp + 12), rBits: blkBits ? (1 << blkBits) : 0 };
-        cp += 16;
-        const b1 = ribbonBytes(f1.nblocks, f1.rBits), b2 = ribbonBytes(f2.nblocks, f2.rBits);
-        groups.push({ group: g, rows: rows[g], blkBits, f1, f2, f1Off, f2Off, b1, b2 });
-        f1Off += b1; f2Off += b2; colF1 += b1; colF2 += b2;
+        const r1Bits = fpBits + blkBits;
+        let run = 1;
+        if (isInter && nb1 >= 2) {
+          while (g + run < groupCount) {
+            const np = cp + run * 16;
+            const nNb = u32(colBytes, np), nSb = u32(colBytes, np + 4);
+            if ((nSb & 0x00800000) === 0 || nNb !== nb1 || (nSb >>> 24) !== blkBits || (nSb & 0x003fffff) !== seed1) break;
+            run++;
+          }
+        }
+        const blkBytes = r1Bits * 8;
+        const b1Each = ribbonBytes(nb1, r1Bits);
+        const runBase = f1Off;
+        for (let k = 0; k < run; k++) {
+          const kSb = u32(colBytes, cp + 4);
+          const exactPages = (kSb & 0x00400000) !== 0;
+          const f1 = { nblocks: nb1, seed: seed1, blkBits, fpBits, rBits: r1Bits, stride: run * blkBytes, runLen: run };
+          const f2 = { nblocks: u32(colBytes, cp + 8), seed: u32(colBytes, cp + 12), rBits: blkBits ? (1 << blkBits) : 0 };
+          cp += 16;
+          const b2 = ribbonBytes(f2.nblocks, f2.rBits);
+          const bk = exactPages ? ((1 << blkBits) - 2) * 4 : 0;
+          groups.push({ group: g + k, rows: rows[g + k], blkBits, exactPages, f1, f2,
+                        f1Off: runBase + k * blkBytes, f2Off, bkOff, b1: b1Each, b2 });
+          f2Off += b2; bkOff += bk; colF1 += b1Each; colF2 += b2;
+        }
+        f1Off += run * b1Each;
+        g += run;
       }
       columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2 });
     }
@@ -251,10 +275,11 @@ export class FidxFileView {
     const B = bb ? ((1 << bb) - 2) : 0;
     const r1 = ribbonRow(hash, gv.f1.seed, gv.f1.nblocks);
     const b1 = r1.start >>> 6, sh1 = BigInt(r1.start & 63), rsh1 = 63n - sh1;
-    const win1 = await this.read(gv.f1Off + b1 * r1Bits * 8, 2 * r1Bits * 8);
+    const win0 = await this.read(gv.f1Off + b1 * gv.f1.stride, r1Bits * 8);
+    const win1 = await this.read(gv.f1Off + (b1 + 1) * gv.f1.stride, r1Bits * 8);
     let val = 0;
     for (let j = 0; j < r1Bits; j++) {
-      const w0 = u64(win1, j * 8), w1 = u64(win1, (r1Bits + j) * 8);
+      const w0 = u64(win0, j * 8), w1 = u64(win1, j * 8);
       const w = ((w0 >> sh1) | (((w1 << 1n) & MASK64) << rsh1)) & MASK64;
       val |= parity64(w & r1.coeff) << j;
     }

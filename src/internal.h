@@ -17,6 +17,10 @@ enum {
     FX_SMASH          = 16u
 };
 
+#define FX_FLAG_INTERLEAVED UINT32_C(0x00800000)
+#define FX_FLAG_EXACT_PAGES UINT32_C(0x00400000)
+#define FX_SEED_MASK        UINT32_C(0x003fffff)
+
 #define FX_ALL_BLOCKS FIDX_ALL_BLOCKS
 
 typedef struct {
@@ -37,9 +41,10 @@ typedef struct {
 } fx_ribbon_desc;
 
 typedef struct {
-    fx_ribbon_desc r1; /* Primary (FX_FP_BITS + blk_bits)-bit 64-row Ribbon */
+    fx_ribbon_desc r1; /* Primary (fp_bits + blk_bits)-bit 64-row Ribbon */
     fx_ribbon_desc r2; /* Secondary (1u << blk_bits)-bit 64-row Ribbon (0 if blk_bits == 0) */
     uint8_t blk_bits;  /* 0 (RG filter only) or 2..6 (B = (1<<blk_bits)-2 exact buckets) */
+    bool exact_pages;  /* True if bucket_ends[] stored in FIDX_SEC_BUCKETS */
 } fx_group_layout;
 
 typedef struct {
