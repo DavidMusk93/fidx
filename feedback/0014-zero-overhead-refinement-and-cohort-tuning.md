@@ -32,3 +32,32 @@ In `0013`, FIDX already beat BFI5 on 8/12 warm and 8/12 cold scenarios (includin
   - `Q10` (`device_id / sample_hot`): beat BFI5 cold & warm (`< 520 ms` warm, `< 680 ms` cold).
   - Preserve all 8 already-winning scenarios (5.8–6.3 ms cold misses, 1-page `url_uri / sample_hit`, `>= 2.85×` cold batch, `>= 3.25×` warm batch).
 - **Interleaved cohorts:** Report per-column run lengths (expect `> 114 / 196` groups covered).
+
+## Decision & Verification Log
+
+Benchmarked `200ee424b1e1579c2290c1f39fd142ef49d85488` on the original
+14,051,789-row, 49-group corpus against newly built native BFI5 v2.
+See the [report](../docs/reports/2026-12-09/zero-overhead-refinement-vs-bfi5/report.md)
+and [results JSON](../docs/reports/2026-12-09/zero-overhead-refinement-vs-bfi5/results.json)
+for all 24 isolated timings, batch trials and per-file cohort lengths.
+The recorded 0013 baseline won 8/12 cold and 9/12 warm; Q1 was already a
+warm win. The 0014 sweep compares the median of source-summed trials.
+
+| Gate | 0013 | 0014 | Result |
+| --- | ---: | ---: | --- |
+| Exact rows and digests; `fidx_verify_file` | 702/702; 9/9 | 702/702; 9/9 | Pass |
+| Isolated cold / warm wins | 8/12 / 9/12 | 12/12 / 12/12 | Pass by median |
+| Q0 cold / warm | 215.604 / 163.462 ms | 93.683 / 52.467 ms | Pass |
+| Q1 cold / warm | 314.682 / 247.702 ms | 136.625 / 75.480 ms | Pass |
+| Q7 cold / warm | 808.731 / 666.873 ms | 518.463 / 405.712 ms | Pass |
+| Q10 cold / warm | 738.387 / 579.570 ms | 538.844 / 392.887 ms | Pass |
+| URI sparse hit | 12,288 rows; 15.735 ms warm | 12,288 rows; 12.504 ms warm | Pass: one page per file in every trial |
+| Batch cold / warm speedup | 2.747× / 3.159× | 3.694× / 4.498× | Pass |
+| Interleaved layouts | 114/196 | 127/196 | Pass |
+
+Warm Q2 led by about 7 µs on the medians but won only one of three
+paired trials. Cohort coverage reached 23/49 for device (up from 11),
+21/49 for URI (up from 19), 43/49 for log (up from 40), and 40/49 for
+domain (down from 44). Storage rose 1.55% to 56,718,164 B. The SDK
+build passed all five CTest checks. The clean rebuild matched both
+replays and the static library byte for byte.
