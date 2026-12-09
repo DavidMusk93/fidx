@@ -56,3 +56,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | [0008](0008-ribbon64-exact62-vs-bfi5.md) | Real-Corpus Re-Run: 1-OS-Page Branchless 64-Bit Ribbon (Exact-62) vs. Tide BFI5 v2 | P0 | wire-format, lookup, build, bench, parquet | done |
 | [0009](0009-ribbon64-cold-madv-willneed.md) | Real-Corpus Re-Run: Single-Threaded POSIX_MADV_RANDOM + POSIX_MADV_WILLNEED Prefetch on Ribbon64 | P0 | io, lookup, bench, parquet | done |
 | [0010](0010-entropy-blkbits-and-domain-fix.md) | Real-Corpus Re-Run: Entropy-Optimal Per-Group blk_bits Ribbon + Low-Cardinality domain Fix | P0 | wire-format, lookup, build, io, bench, parquet | done |
+| [0011](0011-smash-early-abort-and-domain-parity.md) | Real-Corpus Re-Run: Smash-16 Cost-Weighted Ribbon + Early-Abort Reader + Domain Replay Parity | P0 | wire-format, lookup, build, io, bench, parquet | proposed |

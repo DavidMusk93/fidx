@@ -139,6 +139,7 @@ static fidx_status encode_sorted_entries(fx_entry *entries, uint32_t count, uint
     fx_kv64 *kv2 = NULL;
     uint32_t kv2_cap = 0;
 
+    uint32_t fp_bits = fx_fp_bits(blk_bits);
     uint32_t B = fx_num_buckets(blk_bits);
     uint32_t hot_tag = B, multi_tag = B + 1u;
     uint32_t tag_mask = blk_bits ? ((1u << blk_bits) - 1u) : 0u;
@@ -151,7 +152,7 @@ static fidx_status encode_sorted_entries(fx_entry *entries, uint32_t count, uint
         uint32_t j = i;
         if (blk_bits == 0u) {
             while (j < count && entries[j].hash == h) ++j;
-            kv1[distinct++] = (fx_kv16){h, fx_fp9(h)};
+            kv1[distinct++] = (fx_kv16){h, fx_fp(h, fp_bits)};
             ++stats->single_block_keys;
         } else {
             while (j < count && entries[j].hash == h) {
@@ -179,7 +180,7 @@ static fidx_status encode_sorted_entries(fx_entry *entries, uint32_t count, uint
                 kv2[multi++] = (fx_kv64){h, (fx_fp2(h) << B) | mask};
                 ++stats->multi_block_keys;
             }
-            kv1[distinct++] = (fx_kv16){h, (uint16_t)((fx_fp9(h) << blk_bits) | (tag & tag_mask))};
+            kv1[distinct++] = (fx_kv16){h, (uint16_t)((fx_fp(h, fp_bits) << blk_bits) | (tag & tag_mask))};
         }
         i = j;
     }

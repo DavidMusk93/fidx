@@ -270,7 +270,15 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
 
 void fidx_reader_close(fidx_reader *r) { free(r); }
 
-/* Generic 1-OS-page branchless 64-bit Ribbon query for any r_bits (1..64). */
+static inline uint64_t ribbon_plane(const uint8_t *b0, const uint8_t *b1,
+                                    uint32_t j, unsigned sh, unsigned rsh, uint64_t c)
+{
+    uint64_t w = (fx_u64(b0 + (size_t)j * 8u) >> sh) |
+                 ((fx_u64(b1 + (size_t)j * 8u) << 1) << rsh);
+    return (uint64_t)__builtin_parityll(w & c);
+}
+
+/* Generic 1-OS-page 64-bit Ribbon query for RIBBON2 (r_bits in 4..64). */
 static inline uint64_t ribbon_query(const uint8_t *base, const fx_ribbon_desc *d,
                                     uint32_t r_bits, uint64_t hash)
 {
@@ -283,37 +291,61 @@ static inline uint64_t ribbon_query(const uint8_t *base, const fx_ribbon_desc *d
     const uint8_t *b0 = base + (size_t)b * ((size_t)r_bits * 8u);
     const uint8_t *b1 = b0 + ((size_t)r_bits * 8u);
     uint64_t out = 0;
-    for (uint32_t j = 0; j < r_bits; ++j) {
-        uint64_t w = (fx_u64(b0 + (size_t)j * 8u) >> sh) |
-                     ((fx_u64(b1 + (size_t)j * 8u) << 1) << rsh);
-        out |= ((uint64_t)__builtin_parityll(w & c) << j);
-    }
+    for (uint32_t j = 0; j < r_bits; ++j)
+        out |= (ribbon_plane(b0, b1, j, sh, rsh, c) << j);
     return out;
 }
 
-/* Branchless 1-OS-page entropy-optimal 64-bit Ribbon probe -> canonical 62-bit mask. */
+/* Factorized early-abort 1-OS-page Ribbon probe -> canonical 62-bit mask.
+ * Checks top 4 fp planes first (rejects 93.75% of misses in 4 POPCNTs), then remaining
+ * fp planes (rejects 99.6-99.8% without ever evaluating blk_bits planes). */
 static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t hash)
 {
     const fx_group_view *gv = &r->col->groups[group];
     if (!gv->r1.nblocks) return 0u;
 
     uint8_t bb = gv->blk_bits;
-    uint64_t val = ribbon_query(r->file->base + gv->r1_off, &gv->r1, fx_r1_bits(bb), hash);
-    uint64_t fp_ok = -(uint64_t)((val >> bb) == fx_fp9(hash));
+    uint32_t fp_bits = fx_fp_bits(bb);
+    uint32_t r1_bits = fp_bits + bb;
+    uint16_t want_fp = fx_fp(hash, fp_bits);
 
-    if (bb == 0u) return fp_ok & FX_ALL_BLOCKS;
+    uint32_t s;
+    uint64_t c;
+    fx_ribbon_row(hash, gv->r1.seed, gv->r1.nblocks, &s, &c);
+    uint32_t b = s >> 6;
+    unsigned sh = s & 63u;
+    unsigned rsh = 63u - sh;
+    const uint8_t *b0 = r->file->base + gv->r1_off + (size_t)b * ((size_t)r1_bits * 8u);
+    const uint8_t *b1 = b0 + ((size_t)r1_bits * 8u);
+
+    /* Stage 1: top 4 fp planes (rejects 93.75% of misses in 4 POPCNTs). */
+    uint32_t hi4 = 0;
+    for (uint32_t k = 0; k < 4u; ++k)
+        hi4 |= (uint32_t)(ribbon_plane(b0, b1, bb + fp_bits - 4u + k, sh, rsh, c) << k);
+    if (hi4 != ((uint32_t)want_fp >> (fp_bits - 4u))) return 0u;
+
+    /* Stage 2: remaining fp planes (rejects 99.6%-99.8% before touching blk_bits). */
+    uint32_t lo_n = fp_bits - 4u;
+    uint32_t lofp = 0;
+    for (uint32_t k = 0; k < lo_n; ++k)
+        lofp |= (uint32_t)(ribbon_plane(b0, b1, bb + k, sh, rsh, c) << k);
+    if (lofp != ((uint32_t)want_fp & ((1u << lo_n) - 1u))) return 0u;
+
+    if (bb == 0u) return FX_ALL_BLOCKS;
+
+    /* Stage 3: decode blk_bits tag (only executed on actual hits!). */
+    uint32_t tag = 0;
+    for (uint32_t k = 0; k < bb; ++k)
+        tag |= (uint32_t)(ribbon_plane(b0, b1, k, sh, rsh, c) << k);
 
     uint32_t B = fx_num_buckets(bb);
-    uint32_t tag = (uint32_t)(val & ((UINT64_C(1) << bb) - UINT64_C(1)));
     uint32_t hot_tag = B, multi_tag = B + 1u;
-
-    /* Branchless fast path covers ~97% of lookups (misses, single-bucket hits, hot keys). */
-    if (__builtin_expect((fp_ok & (uint64_t)(tag == multi_tag)) == 0u, 1)) {
+    if (__builtin_expect(tag != multi_tag, 1)) {
         uint64_t hot = -(uint64_t)(tag == hot_tag);
         uint32_t safe_b = tag < B ? tag : 0u;
         uint64_t single = (B == FIDX_BLOCKS) ? (UINT64_C(1) << safe_b)
                                              : fx_bucket_to_mask62(safe_b, B);
-        return fp_ok & ((single & ~hot) | (FX_ALL_BLOCKS & hot));
+        return (single & ~hot) | (FX_ALL_BLOCKS & hot);
     }
 
     if (!gv->r2.nblocks) return 0u;
@@ -324,9 +356,9 @@ static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t 
 
     uint64_t m62 = 0;
     while (bmask) {
-        uint32_t b = (uint32_t)__builtin_ctzll(bmask);
+        uint32_t bk = (uint32_t)__builtin_ctzll(bmask);
         bmask &= bmask - 1u;
-        m62 |= fx_bucket_to_mask62(b, B);
+        m62 |= fx_bucket_to_mask62(bk, B);
     }
     return m62;
 }

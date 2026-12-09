@@ -147,8 +147,10 @@ function parity64(x) {
 
 export function ribbonRow(hash, seed, nblocks) {
   const x = mix64(hash ^ ((BigInt(seed) * 0x9e3779b97f4a7c15n) & MASK64));
-  const numStarts = BigInt(nblocks * 64 - 63);
-  const start = Number((x * numStarts) >> 64n);
+  const numStarts = nblocks * 64 - 63;
+  const smash = 16;
+  const raw = Number((x * BigInt(numStarts + 2 * smash)) >> 64n);
+  const start = raw < smash ? 0 : (raw >= smash + numStarts ? numStarts - 1 : raw - smash);
   const coeff = (mix64(x ^ 0xa0761d6478bd642fn) | 1n) & MASK64;
   return { start, coeff };
 }
@@ -210,7 +212,8 @@ export class FidxFileView {
       for (let g = 0; g < groupCount; g++) {
         const nb1 = u32(colBytes, cp), sb1 = u32(colBytes, cp + 4);
         const blkBits = sb1 >>> 24;
-        const f1 = { nblocks: nb1, seed: sb1 & 0xffffff, blkBits, rBits: 9 + blkBits };
+        const fpBits = blkBits >= 5 ? 9 : 8;
+        const f1 = { nblocks: nb1, seed: sb1 & 0xffffff, blkBits, fpBits, rBits: fpBits + blkBits };
         const f2 = { nblocks: u32(colBytes, cp + 8), seed: u32(colBytes, cp + 12), rBits: blkBits ? (1 << blkBits) : 0 };
         cp += 16;
         const b1 = ribbonBytes(f1.nblocks, f1.rBits), b2 = ribbonBytes(f2.nblocks, f2.rBits);
@@ -239,12 +242,12 @@ export class FidxFileView {
     const sliced = applyPipeline(rawKey, col.pipeline);
     const hash = xxh3_64(sliced, col.seed);
     const hashHex = "0x" + hash.toString(16).padStart(16, "0");
-    const fp9 = Number((hash >> 55n) & 0x1ffn);
+    const bb = gv.blkBits, fpBits = gv.f1.fpBits, r1Bits = gv.f1.rBits, r2Bits = gv.f2.rBits;
+    const fp9 = Number(hash >> BigInt(64 - fpBits));
     const fp2 = Number((hash >> 53n) & 0x3n);
     const res = { col: col.name, group: groupIdx, groupRows: gv.rows, hash, hashHex, fp9, fp2, blocks: [] };
     if (!gv.f1.nblocks) return { ...res, outcome: "EMPTY_OR_SKIPPED" };
 
-    const bb = gv.blkBits, r1Bits = gv.f1.rBits, r2Bits = gv.f2.rBits;
     const B = bb ? ((1 << bb) - 2) : 0;
     const r1 = ribbonRow(hash, gv.f1.seed, gv.f1.nblocks);
     const b1 = r1.start >>> 6, sh1 = BigInt(r1.start & 63), rsh1 = 63n - sh1;

@@ -34,8 +34,9 @@ bool fx_buf_append(fx_buf *b, const void *src, size_t n)
 
 static uint32_t ribbon_init_blocks(uint32_t n)
 {
-    /* ~1.07x slots guarantees seed=1 convergence >99.9% of the time with zero peeling retries. */
-    uint32_t slots = (uint32_t)((double)n * 1.07) + 64u;
+    /* Smash-16 converges on seed=1 at 1.05x (<=65k) and 1.06x (>65k). */
+    double ov = (n <= 65536u) ? 1.05 : 1.06;
+    uint32_t slots = (uint32_t)((double)n * ov) + 64u;
     uint32_t nb = (slots + 63u) / 64u;
     return nb < 2u ? 2u : nb;
 }

@@ -692,7 +692,8 @@ void refine(File &file, const Chunk &chunk, std::vector<Probe> &probes,
         accept(probes[i]);
   };
   Buffer dict_buf;
-  if (chunk.dictionary_only) {
+  bool want_dict_reject = chunk.dictionary_only && !prefixes.empty();
+  if (want_dict_reject) {
     for (auto &probe : probes)
       probe.enabled = false;
     dict_buf = visitDictionary(file, chunk, io, [&](std::string_view value) {
@@ -872,8 +873,8 @@ size_t buildSidecar(File &file, Chunks &chunks, const bw_workload &work,
 }
 
 Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
-             const ColumnSet &used, const fidx_file *block, const PageMap &map,
-             Metrics &io) {
+             const ColumnSet &used, const fidx_file *block, double &map_s,
+             size_t &map_bytes, Metrics &io) {
   auto reader_start = Clock::now();
   std::vector<Reader> readers;
   for (unsigned col = 0; col < BW_COLS; ++col) {
@@ -903,9 +904,20 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
     }
     io.lookup_s += seconds(probe_start);
   }
+  std::optional<PageMap> lazy_map;
+  auto ensureMap = [&]() -> const PageMap & {
+    if (!lazy_map) {
+      auto map_start = Clock::now();
+      lazy_map.emplace(block, work.groups, work.columns);
+      map_s += seconds(map_start);
+      map_bytes = lazy_map->size();
+    }
+    return *lazy_map;
+  };
   Hits hits(work.query_count);
   for (uint32_t g = 0; g < work.groups; ++g) {
     std::vector<Selection> candidates(work.query_count);
+    bool any_active = false;
     for (uint32_t q = 0; q < work.query_count; ++q) {
       uint64_t mask = 0;
       fidx_status status = FIDX_UNAVAILABLE;
@@ -949,13 +961,18 @@ Hits indexed(File &file, const Chunks &chunks, const bw_workload &work,
               },
               &collector);
           io.candidates += collector.count;
+          any_active = true;
         }
       } else {
         require(status == FIDX_UNAVAILABLE, fidx_status_string(status));
         ++io.fallback_groups;
         candidates[q].all = work.rows[g] != 0;
+        any_active |= candidates[q].all;
       }
     }
+    if (!any_active)
+      continue;
+    const PageMap &map = ensureMap();
     std::array<unsigned, BW_COLS> order{};
     std::iota(order.begin(), order.end(), 0u);
     std::stable_partition(order.begin(), order.end(), [&](unsigned col) {
@@ -1174,11 +1191,8 @@ int main(int argc, char **argv) try {
         check(fidx_open(&raw, sidecar_path, source.data(), FIDX_OPEN_FAST));
         Block block(raw, fidx_close);
         open_s = seconds(open_start);
-        auto map_start = Clock::now();
-        PageMap map(block.get(), replay.groups, replay.columns);
-        map_s = seconds(map_start);
-        map_bytes = map.size();
-        hits = indexed(*file, chunks, replay, used, block.get(), map, io);
+        hits = indexed(*file, chunks, replay, used, block.get(), map_s,
+                       map_bytes, io);
       } else {
         auto parquet_start = Clock::now();
         hits = fullScan(*file, chunks, replay, io);
