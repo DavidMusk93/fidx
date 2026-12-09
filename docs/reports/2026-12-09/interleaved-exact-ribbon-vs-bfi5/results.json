@@ -10172,34 +10172,64 @@
           "01": {
             "decoded_rows": 8192,
             "data_pages": 2,
-            "parquet_bytes": 1960402
+            "parquet_bytes": 1960402,
+            "data_pages_by_trial": [
+              2,
+              2,
+              2
+            ]
           },
           "02": {
             "decoded_rows": 12288,
             "data_pages": 2,
-            "parquet_bytes": 1119728
+            "parquet_bytes": 1119728,
+            "data_pages_by_trial": [
+              2,
+              2,
+              2
+            ]
           },
           "03": {
             "decoded_rows": 8192,
             "data_pages": 2,
-            "parquet_bytes": 1657341
+            "parquet_bytes": 1657341,
+            "data_pages_by_trial": [
+              2,
+              2,
+              2
+            ]
           }
         },
         "interleaved_ribbon": {
           "01": {
             "decoded_rows": 4096,
             "data_pages": 1,
-            "parquet_bytes": 1028177
+            "parquet_bytes": 1028177,
+            "data_pages_by_trial": [
+              1,
+              1,
+              1
+            ]
           },
           "02": {
             "decoded_rows": 4096,
             "data_pages": 1,
-            "parquet_bytes": 838399
+            "parquet_bytes": 838399,
+            "data_pages_by_trial": [
+              1,
+              1,
+              1
+            ]
           },
           "03": {
             "decoded_rows": 4096,
             "data_pages": 1,
-            "parquet_bytes": 1129788
+            "parquet_bytes": 1129788,
+            "data_pages_by_trial": [
+              1,
+              1,
+              1
+            ]
           }
         }
       }
@@ -10614,6 +10644,7 @@
       "time_met": true,
       "decoded_rows": 12288,
       "at_most_reported_range": true,
+      "one_data_page_on_every_file_and_trial": true,
       "speedup": 53.431911862378755,
       "exclusive_min_ratio": 48,
       "speedup_met": true

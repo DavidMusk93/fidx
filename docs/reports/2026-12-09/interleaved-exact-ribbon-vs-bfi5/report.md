@@ -125,8 +125,9 @@ reads dictionaries needed for decoding.
 | Warm time | 21.660 ms | **15.779 ms** | 843.100 ms |
 
 All three representatives returned one exact match per file. The
-measured 0012 path decoded one 4,096-row page per file; 0010 decoded
-two pages per file. The warm hit met its 18 ms, decoded-row, and
+measured 0012 path decoded one 4,096-row page in each of the nine
+warm file/trial observations; 0010 decoded two pages per file. The
+warm hit met its 18 ms, decoded-row, and
 greater-than-48× targets.
 
 | Domain representative | 0010 ms | 0012 ms | Fresh BFI5 ms | Logical Parquet bytes, all three arms |
@@ -189,6 +190,14 @@ readback verified the lengths and hashes of all 18 artifacts and
 reconciled every stored bucket end. All nine BFI5 files match their
 0010 hashes. A clean rebuild reproduced the measured FIDX library and
 executable byte for byte.
+
+The parity result covers this benchmark's single-term equality path,
+which pairs `fidx_probe_groups()` with `fidx_emit_group_ranges()`.
+At the measured revision, `fidx_lookup_blocks()` and `fidx_probe_groups()`
+return bucket bits for exact-page groups. Passing those bits directly to
+the older `fidx_emit_ranges()` interprets them as uniform row blocks and
+can omit matching rows. The 702-record result does not validate that
+caller combination or Explorer's uniform-range trace.
 
 The [evidence archive](evidence.tar.gz) contains the raw trial journal,
 build logs, test receipt, layout audit and reproduction scripts.
