@@ -29,3 +29,32 @@ Supersedes `0012` at the new `HEAD` commit on `main`.
 - **Cold misses:** `device_id` cold miss `< 12 ms` (eliminating the `23.45 ms` / 300k-row FP regression from `0012`); `domain` and `log_id` cold misses stay `< 8 ms`.
 - **Interleaved cohort coverage:** Report run lengths per column; expect `>= 150 / 196` groups interleaved (up from `67 / 196` in `0012`), especially on `device_id` and `url_uri`.
 - **URI sparse hit & Batch:** Preserve 1-page `url_uri / sample_hit` (`12,288` decoded rows, `<= 16 ms` warm, `> 50×` BFI5) and batch speedup (`>= 2.75×` cold, `>= 3.1×` warm).
+
+## Decision & Verification Log
+
+Measured `314c8f677f2dbf99b447a6de0e26c1ed49147415` on the original
+14,051,789-row, 49-group corpus with freshly generated native BFI5 v2.
+The [report](../docs/reports/2026-12-09/sticky-cohorts-vs-bfi5/report.md)
+includes the per-file run lengths, raw trials and
+[results JSON](../docs/reports/2026-12-09/sticky-cohorts-vs-bfi5/results.json).
+
+| Gate | 0012 | 0013 | Result |
+| --- | ---: | ---: | --- |
+| Exact replay and native file verification | 702/702; 9/9 | 702/702; 9/9 | Pass |
+| Legacy range symbol | Present | Absent from library, stock replay and timed adapter | Pass |
+| `device_id` cold miss | 23.450 ms | 6.257 ms | Pass: <12 ms |
+| `domain` cold miss | 6.464 ms | 5.845 ms | Pass: <8 ms |
+| `log_id` cold miss | 5.518 ms | 5.814 ms | Pass: <8 ms |
+| Groups in interleaved runs | 67/196 | 114/196 | Miss: ≥150 |
+| Warm URI sparse hit | 15.779 ms; 53.43× BFI5 | 15.735 ms; 58.03× BFI5 | Pass: ≤16 ms and >50× |
+| URI decoded rows across three files | 12,288 | 12,288 | Pass: one page per file in all trials |
+| Cold batch speedup | 2.75435× | 2.74735× | Miss: ≥2.75× |
+| Warm batch speedup | 3.13084× | 3.15926× | Pass: ≥3.1× |
+
+The measured device miss no longer copies `PAGE_MAP` or decodes the
+300,000-row candidate. The sticky layout gains concentrate in `domain`
+(44/49 covered, up from 6/49). Device coverage falls to 11/49 and URI
+coverage reaches 19/49. Total FIDX storage rises 2.91% to 55,850,628 B;
+fresh BFI5 remains 37,081,536 B. The pinned SDK build and all five
+CTest checks passed. The benchmark is complete with two performance
+targets unmet.

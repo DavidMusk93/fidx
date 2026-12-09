@@ -58,3 +58,4 @@ proposed ──> accepted ──> in_progress ──> verified ──> done
 | [0010](0010-entropy-blkbits-and-domain-fix.md) | Real-Corpus Re-Run: Entropy-Optimal Per-Group blk_bits Ribbon + Low-Cardinality domain Fix | P0 | wire-format, lookup, build, io, bench, parquet | done |
 | [0011](0011-smash-early-abort-and-domain-parity.md) | Real-Corpus Re-Run: Smash-16 Cost-Weighted Ribbon + Early-Abort Reader + Domain Replay Parity | P0 | wire-format, lookup, build, io, bench, parquet | superseded |
 | [0012](0012-exact-pages-interleaved-ribbon-l1-dedup.md) | Real-Corpus Re-Run: Exact Parquet Page Buckets + Band-Interleaved RIBBON1 + L1 Low-Cardinality Dedup | P0 | wire-format, lookup, build, io, bench, parquet | done |
+| [0013](0013-unified-ranges-fp-tuning-sticky-cohorts.md) | Unified Range API, Cost-Weighted Fingerprints, and Sticky Cohort Interleaving | P0 | lookup, build, io, bench, parquet | done; two targets missed |
