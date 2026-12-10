@@ -942,8 +942,9 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     /* Write RIBBON1 in three contiguous tiers (skipping columns promoted to GLOBAL):
      * Tier 1a: tiny RGs (< FX_TINY_BLOCKS) from striped cols
      * Tier 1b: small cols (<= FX_STRIPE_MIN)
-     * Tier 2:  512 proportional stripes with per-stripe [FP | BLK] bit-plane separation! */
-    uint8_t *wbuf = malloc(65536u);
+     * Tier 2:  256 proportional stripes with per-stripe [FP | BLK] bit-plane separation! */
+    const size_t wcap = 262144u;
+    uint8_t *wbuf = malloc(wcap);
     size_t *g_off = groups ? malloc((size_t)groups * sizeof(*g_off)) : NULL;
     if (!wbuf || (groups && !g_off)) ok = false;
     /* Tier 1a: tiny RGs (< FX_TINY_BLOCKS blocks) from striped columns */
@@ -964,7 +965,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         if (!w->global_ribbon && w->fuse1.n > 0u && w->fuse1.n <= FX_STRIPE_MIN)
             ok = write_all(fd, w->fuse1.p, w->fuse1.n, &crc);
     }
-    /* Tier 2: 512 proportional stripes of full RGs (>= FX_TINY_BLOCKS) with per-stripe
+    /* Tier 2: 256 proportional stripes of full RGs (>= FX_TINY_BLOCKS) with per-stripe
      * progressive bit-plane separation: [FP planes of all RGs | BLK planes of all RGs]. */
     for (size_t i = 0; ok && i < column_count; ++i) {
         fidx_col_writer *w = sorted[i];
@@ -989,14 +990,24 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
                 size_t blk_bytes = (size_t)(fp_bits + bb) * 8u;
                 size_t fp_bytes = (size_t)fp_bits * 8u;
                 size_t fp_disp = (size_t)bb * 8u;
-                const uint8_t *base_g = w->fuse1.p + g_off[g];
-                for (uint32_t b = s0; ok && b < s1; ++b) {
-                    const uint8_t *src = base_g + (size_t)b * blk_bytes + fp_disp;
-                    if (wfill + fp_bytes > 65536u) {
-                        ok = write_all(fd, wbuf, wfill, &crc);
-                        wfill = 0;
+                size_t need = (size_t)(s1 - s0) * fp_bytes;
+                if (wfill + need > wcap) {
+                    if (wfill) { ok = write_all(fd, wbuf, wfill, &crc); wfill = 0; }
+                }
+                const uint8_t *src = w->fuse1.p + g_off[g] + (size_t)s0 * blk_bytes + fp_disp;
+                if (ok && bb == 0u) {
+                    if (need > wcap) ok = write_all(fd, src, need, &crc);
+                    else { memcpy(wbuf + wfill, src, need); wfill += need; }
+                } else if (ok) {
+                    for (uint32_t b = s0; b < s1; ++b, src += blk_bytes) {
+                        if (wfill + fp_bytes > wcap) {
+                            ok = write_all(fd, wbuf, wfill, &crc);
+                            wfill = 0;
+                            if (!ok) break;
+                        }
+                        memcpy(wbuf + wfill, src, fp_bytes);
+                        wfill += fp_bytes;
                     }
-                    if (ok) { memcpy(wbuf + wfill, src, fp_bytes); wfill += fp_bytes; }
                 }
             }
             /* Sub-pass B: BLK planes (low blk_bits planes) for all full RGs in stripe k */
@@ -1011,14 +1022,19 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
                 uint32_t fp_bits = fx_fp_bits(bb);
                 size_t blk_bytes = (size_t)(fp_bits + bb) * 8u;
                 size_t bk_bytes = (size_t)bb * 8u;
-                const uint8_t *base_g = w->fuse1.p + g_off[g];
-                for (uint32_t b = s0; ok && b < s1; ++b) {
-                    const uint8_t *src = base_g + (size_t)b * blk_bytes;
-                    if (wfill + bk_bytes > 65536u) {
+                size_t need = (size_t)(s1 - s0) * bk_bytes;
+                if (wfill + need > wcap) {
+                    if (wfill) { ok = write_all(fd, wbuf, wfill, &crc); wfill = 0; }
+                }
+                const uint8_t *src = w->fuse1.p + g_off[g] + (size_t)s0 * blk_bytes;
+                for (uint32_t b = s0; ok && b < s1; ++b, src += blk_bytes) {
+                    if (wfill + bk_bytes > wcap) {
                         ok = write_all(fd, wbuf, wfill, &crc);
                         wfill = 0;
+                        if (!ok) break;
                     }
-                    if (ok) { memcpy(wbuf + wfill, src, bk_bytes); wfill += bk_bytes; }
+                    memcpy(wbuf + wfill, src, bk_bytes);
+                    wfill += bk_bytes;
                 }
             }
         }
