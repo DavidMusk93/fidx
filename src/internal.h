@@ -16,7 +16,7 @@ enum {
     FX_COLUMN_MAX     = 4096,
     FX_PIPE_MAX       = 64,
     FX_SMASH          = 32u,
-    FX_STRIPES        = 256u,
+    FX_STRIPES        = 512u,
     FX_STRIPE_MIN     = 262144u /* Columns <=256 KiB stay contiguous (0 stripe math, 0 MADV_RANDOM!) */
 };
 
@@ -154,15 +154,15 @@ static inline void fx_ribbon_scratch_free(fx_ribbon_scratch *sc)
     *sc = (fx_ribbon_scratch){0};
 }
 
-/* Proportional stripe partitioning (256 stripes, exact O(1) bijection for any total_blks >= 1). */
+/* Proportional stripe partitioning (512 stripes, exact O(1) bijection for any total_blks >= 1). */
 static inline uint32_t fx_stripe_start(uint32_t total_blks, uint32_t k)
 {
-    return (uint32_t)(((uint64_t)k * (uint64_t)total_blks) >> 8);
+    return (uint32_t)(((uint64_t)k * (uint64_t)total_blks) >> 9);
 }
 
 static inline uint32_t fx_block_stripe(uint32_t total_blks, uint32_t b)
 {
-    return (uint32_t)((((uint64_t)(b + 1u) << 8) - UINT64_C(1)) / (uint64_t)total_blks);
+    return (uint32_t)((((uint64_t)(b + 1u) << 9) - UINT64_C(1)) / (uint64_t)total_blks);
 }
 
 /* Generic bit-sliced 128-bit Ribbon builders (in codec.c). */

@@ -230,7 +230,7 @@ export class FidxFileView {
         groups.push({ group: g, rows: rows[g], blkBits, exactPages, f1, f2,
                       f1Off: 0, f2Off, bkOff, b1: b1Each, b2 });
         f2Off += b2; bkOff += bk; colF1 += b1Each; colF2 += b2;
-        if (nb1 > 0 && nb1 < 256) colTiny += b1Each;
+        if (nb1 > 0 && nb1 < 512) colTiny += b1Each;
       }
       const striped = colF1 > 262144;
       const smallSize = striped ? colTiny : colF1;
@@ -248,26 +248,26 @@ export class FidxFileView {
       col.colR1Base = t2Off;
       let curSmall = col.colSmallBase;
       for (const gv of col.groups) {
-        const inSmall = !col.striped || (gv.f1.nblocks > 0 && gv.f1.nblocks < 256);
+        const inSmall = !col.striped || (gv.f1.nblocks > 0 && gv.f1.nblocks < 512);
         if (inSmall) { gv.f1Off = curSmall; curSmall += gv.b1; }
       }
       if (col.striped) {
-        col.stripeOff = new Array(257);
-        col.gStripeOff = new Array(groupCount * 256);
+        col.stripeOff = new Array(513);
+        col.gStripeOff = new Array(groupCount * 512);
         let cur = 0;
-        for (let k = 0; k < 256; k++) {
+        for (let k = 0; k < 512; k++) {
           col.stripeOff[k] = cur;
           for (let g = 0; g < groupCount; g++) {
-            col.gStripeOff[g * 256 + k] = cur;
+            col.gStripeOff[g * 512 + k] = cur;
             const nb = col.groups[g].f1.nblocks;
-            if (nb < 256) continue;
+            if (nb < 512) continue;
             const tblks = nb + 1;
-            const s0 = Math.floor((k * tblks) / 256);
-            const s1 = Math.floor(((k + 1) * tblks) / 256);
+            const s0 = Math.floor((k * tblks) / 512);
+            const s1 = Math.floor(((k + 1) * tblks) / 512);
             if (s1 > s0) cur += (s1 - s0) * col.groups[g].f1.rBits * 8;
           }
         }
-        col.stripeOff[256] = cur;
+        col.stripeOff[512] = cur;
       }
       if (col.striped) t1aOff += col.smallSize; else t1bOff += col.smallSize;
       t2Off += col.stripeSize;
@@ -336,10 +336,10 @@ export class FidxFileView {
     const tblks1 = gv.f1.nblocks + 1;
     const r1BlkBytes = r1Bits * 8;
     const r1BlkOff = blk => {
-      if (!col.striped || gv.f1.nblocks < 256) return gv.f1Off + blk * r1BlkBytes;
-      const k = Math.floor(((blk + 1) * 256 - 1) / tblks1);
-      const localB = blk - Math.floor((k * tblks1) / 256);
-      return col.colR1Base + col.gStripeOff[groupIdx * 256 + k] + localB * r1BlkBytes;
+      if (!col.striped || gv.f1.nblocks < 512) return gv.f1Off + blk * r1BlkBytes;
+      const k = Math.floor(((blk + 1) * 512 - 1) / tblks1);
+      const localB = blk - Math.floor((k * tblks1) / 512);
+      return col.colR1Base + col.gStripeOff[groupIdx * 512 + k] + localB * r1BlkBytes;
     };
     const win0 = await this.read(r1BlkOff(b1), r1BlkBytes);
     const win1 = await this.read(r1BlkOff(b1 + 1), r1BlkBytes);
