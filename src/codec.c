@@ -7,10 +7,15 @@
 #include <unistd.h>
 
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <cpuid.h>
 #include <immintrin.h>
+#include <stdatomic.h>
 #define FX_VECTOR_SOLVE 1
 #define FX_VPOPCNT __attribute__((target("avx512f,avx512vpopcntdq")))
 #define FX_SHANI   __attribute__((target("sha,sse4.1")))
+#ifndef bit_SHA
+#define bit_SHA (1u << 29)
+#endif
 #endif
 
 bool fx_buf_grow(fx_buf *b, size_t extra)
@@ -500,10 +505,25 @@ static FX_SHANI void sha256_blocks_shani(fx_sha256 *ctx, const uint8_t *p, size_
 }
 #endif
 
+#ifdef FX_VECTOR_SOLVE
+static bool fx_has_shani(void)
+{
+    static atomic_uint mode;
+    unsigned v = atomic_load_explicit(&mode, memory_order_relaxed);
+    if (!v) {
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        bool has = __get_cpuid_count(7, 0, &a, &b, &c, &d) && ((b & bit_SHA) != 0u);
+        v = has ? 2u : 1u;
+        atomic_store_explicit(&mode, v, memory_order_relaxed);
+    }
+    return v == 2u;
+}
+#endif
+
 static void sha256_blocks(fx_sha256 *ctx, const uint8_t *p, size_t blocks)
 {
 #ifdef FX_VECTOR_SOLVE
-    if (__builtin_cpu_supports("sha")) {
+    if (fx_has_shani()) {
         sha256_blocks_shani(ctx, p, blocks);
         return;
     }
