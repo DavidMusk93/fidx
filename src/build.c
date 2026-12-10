@@ -696,9 +696,9 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     uint64_t rows_bytes = (uint64_t)groups * 4u;
     secs[sc++] = (fidx_section_info){FIDX_SEC_ROWS,     0, 0, rows_bytes};
     secs[sc++] = (fidx_section_info){FIDX_SEC_COLUMNS,  0, 0, col_sec.n};
+    if (b_total) secs[sc++] = (fidx_section_info){FIDX_SEC_BUCKETS, 0, 0, b_total};
     secs[sc++] = (fidx_section_info){FIDX_SEC_RIBBON1,  0, 0, f_total};
     secs[sc++] = (fidx_section_info){FIDX_SEC_RIBBON2,  0, 0, o_total};
-    if (b_total) secs[sc++] = (fidx_section_info){FIDX_SEC_BUCKETS, 0, 0, b_total};
     if (page_map_size) secs[sc++] = (fidx_section_info){FIDX_SEC_PAGE_MAP, 0, 0, page_map_size};
 
     uint64_t off = FX_HEADER_BYTES + (uint64_t)sc * FX_SEC_ENTRY;
@@ -750,9 +750,15 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
               write_all(fd, sec_raw, (size_t)sc * FX_SEC_ENTRY, &crc);
     if (ok && rows_bytes) ok = write_all(fd, (const uint8_t *)rows, (size_t)rows_bytes, &crc);
     if (ok && col_sec.n) ok = write_all(fd, col_sec.p, col_sec.n, &crc);
-    /* Write RIBBON1 in three contiguous tiers (zero extra bytes, 8 KiB open captures all tiny RGs!):
-     * Tier 1a: tiny RGs (<256 blocks) from striped cols (~0-1 KiB -> inside 8 KiB fidx_open pread!)
-     * Tier 1b: small cols (<=256 KiB, e.g. domain -> read on-demand ONLY when that col is opened!)
+    /* Write BUCKETS right after COLUMNS so header+sections+ROWS+COLUMNS+BUCKETS+Tier 1a
+     * all sit inside the single 16 KiB fidx_open() pread (0 BUCKETS preads on hit queries!). */
+    if (ok && b_total) {
+        for (size_t i = 0; ok && i < column_count; ++i)
+            if (sorted[i]->buckets.n) ok = write_all(fd, sorted[i]->buckets.p, sorted[i]->buckets.n, &crc);
+    }
+    /* Write RIBBON1 in three contiguous tiers (zero extra bytes):
+     * Tier 1a: tiny RGs (<256 blocks) from striped cols
+     * Tier 1b: small cols (<=256 KiB, e.g. domain -> overlap copied from meta_buf + tail pread!)
      * Tier 2:  256 proportional stripes across ONLY full RGs (>=256 blocks) per striped col! */
     uint8_t *wbuf = malloc(65536u);
     size_t *g_off = groups ? malloc((size_t)groups * sizeof(*g_off)) : NULL;
@@ -809,10 +815,6 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     free(g_off);
     for (size_t i = 0; ok && i < column_count; ++i)
         if (sorted[i]->fuse2.n) ok = write_all(fd, sorted[i]->fuse2.p, sorted[i]->fuse2.n, &crc);
-    if (ok && b_total) {
-        for (size_t i = 0; ok && i < column_count; ++i)
-            if (sorted[i]->buckets.n) ok = write_all(fd, sorted[i]->buckets.p, sorted[i]->buckets.n, &crc);
-    }
     if (ok && page_map_size) ok = write_all(fd, (const uint8_t *)page_map, page_map_size, &crc);
 
     uint8_t trailer[FX_CRC_BYTES];

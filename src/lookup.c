@@ -32,10 +32,12 @@ typedef struct {
     bool striped;
 } fx_col_meta;
 
+#define FX_OPEN_INLINE 16384u
+
 struct fidx_file {
     int fd;
     size_t file_size;
-    uint8_t *meta_buf; /* Holds [0 .. meta_size): header, sections, ROWS, COLUMNS */
+    uint8_t *meta_buf; /* Holds [0 .. meta_size): header, sections, ROWS, COLUMNS, BUCKETS, Tier 1a */
     size_t meta_size;
     uint8_t source[FIDX_SOURCE_BYTES];
     uint32_t group_count;
@@ -44,9 +46,11 @@ struct fidx_file {
     fidx_section_info sections_inline[8];
     fidx_section_info *sections;
     const uint32_t *rows;
+    fx_col_meta cols_inline[8];
     fx_col_meta *cols;
     uint64_t page_map_off;
     size_t page_map_size;
+    uint8_t meta_inline[FX_OPEN_INLINE];
 };
 
 struct fidx_reader {
@@ -131,6 +135,25 @@ static const fidx_section_info *find_section(const fidx_file *f, uint32_t type)
     return NULL;
 }
 
+static bool ensure_meta_bytes(fidx_file *f, size_t need)
+{
+    if (need <= f->meta_size) return true;
+    uint8_t *nb;
+    if (f->meta_buf == f->meta_inline) {
+        nb = malloc(need);
+        if (!nb) return false;
+        memcpy(nb, f->meta_inline, f->meta_size);
+    } else {
+        nb = realloc(f->meta_buf, need);
+        if (!nb) return false;
+    }
+    f->meta_buf = nb;
+    if (!pread_all(f->fd, f->meta_buf + f->meta_size, need - f->meta_size, f->meta_size))
+        return false;
+    f->meta_size = need;
+    return true;
+}
+
 fidx_status fidx_open(fidx_file **out, const char *path,
                       const uint8_t source[FIDX_SOURCE_BYTES], fidx_open_flags flags)
 {
@@ -148,53 +171,51 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     size_t fsize = (size_t)st.st_size;
     size_t body = fsize - FX_CRC_BYTES;
 
-    /* 1 single pread of up to 8 KiB captures header + sections + ROWS + COLUMNS + Tier 1a
-     * (all tiny RGs <256 blocks from striped cols!) with zero wasted copy of unused small cols! */
-    size_t init_read = fsize < 8192u ? fsize : 8192u;
-    uint8_t *mbuf = malloc(init_read);
-    if (!mbuf) { close(fd); return FIDX_NOMEM; }
-    if (!pread_all(fd, mbuf, init_read, 0u)) { free(mbuf); close(fd); return FIDX_IO; }
+    /* 1 single heap alloc + 1 single pread of up to 16 KiB captures header + sections + ROWS +
+     * COLUMNS + BUCKETS + Tier 1a (tiny RGs) + leading overlap of Tier 1b! */
+    fidx_file *f = malloc(sizeof(*f));
+    if (!f) { close(fd); return FIDX_NOMEM; }
+    f->fd = fd;
+    f->file_size = fsize;
+    f->meta_buf = f->meta_inline;
+    f->meta_size = fsize < FX_OPEN_INLINE ? fsize : FX_OPEN_INLINE;
+    f->group_count = 0;
+    f->col_count = 0;
+    f->sec_count = 0;
+    f->sections = NULL;
+    f->rows = NULL;
+    f->cols = NULL;
+    f->page_map_off = 0;
+    f->page_map_size = 0;
 
-    if (memcmp(mbuf, FIDX_MAGIC, 4) != 0 || fx_u32(mbuf + 4) != FIDX_VERSION ||
-        fx_u32(mbuf + 8) != 0u || fx_u64(mbuf + 48) != (uint64_t)body) {
-        free(mbuf); close(fd); return FIDX_CORRUPT;
+    if (!pread_all(fd, f->meta_buf, f->meta_size, 0u)) { fidx_close(f); return FIDX_IO; }
+
+    if (memcmp(f->meta_buf, FIDX_MAGIC, 4) != 0 || fx_u32(f->meta_buf + 4) != FIDX_VERSION ||
+        fx_u32(f->meta_buf + 8) != 0u || fx_u64(f->meta_buf + 48) != (uint64_t)body) {
+        fidx_close(f); return FIDX_CORRUPT;
     }
     if (flags == FIDX_OPEN_VERIFY && !verify_fd_crc(fd, body)) {
-        free(mbuf); close(fd); return FIDX_CORRUPT;
+        fidx_close(f); return FIDX_CORRUPT;
     }
-    if (memcmp(mbuf + 16, source, FIDX_SOURCE_BYTES) != 0) {
-        free(mbuf); close(fd); return FIDX_MISMATCH;
+    if (memcmp(f->meta_buf + 16, source, FIDX_SOURCE_BYTES) != 0) {
+        fidx_close(f); return FIDX_MISMATCH;
     }
 
-    uint32_t sc = fx_u32(mbuf + 12), gc = fx_u32(mbuf + 56), cc = fx_u32(mbuf + 60);
+    uint32_t sc = fx_u32(f->meta_buf + 12), gc = fx_u32(f->meta_buf + 56), cc = fx_u32(f->meta_buf + 60);
     if (!sc || sc > 256u || gc > FIDX_MAX_GROUPS || !cc || cc > FIDX_MAX_COLUMNS ||
         FX_HEADER_BYTES + (uint64_t)sc * FX_SEC_ENTRY > body) {
-        free(mbuf); close(fd); return FIDX_CORRUPT;
+        fidx_close(f); return FIDX_CORRUPT;
     }
 
     size_t sec_end = FX_HEADER_BYTES + (size_t)sc * FX_SEC_ENTRY;
-    if (sec_end > init_read) {
-        uint8_t *nb = realloc(mbuf, sec_end);
-        if (!nb) { free(mbuf); close(fd); return FIDX_NOMEM; }
-        mbuf = nb;
-        if (!pread_all(fd, mbuf + init_read, sec_end - init_read, init_read)) {
-            free(mbuf); close(fd); return FIDX_IO;
-        }
-        init_read = sec_end;
-    }
+    if (!ensure_meta_bytes(f, sec_end)) { fidx_close(f); return FIDX_IO; }
 
-    fidx_file *f = calloc(1, sizeof(*f));
-    if (!f) { free(mbuf); close(fd); return FIDX_NOMEM; }
-    f->fd = fd;
-    f->file_size = fsize;
-    f->meta_buf = mbuf;
-    f->meta_size = init_read;
     memcpy(f->source, source, FIDX_SOURCE_BYTES);
     f->group_count = gc;
     f->col_count = cc;
     f->sec_count = sc;
     f->sections = (sc <= 8u) ? f->sections_inline : malloc((size_t)sc * sizeof(*f->sections));
-    f->cols = calloc(cc, sizeof(*f->cols));
+    f->cols = (cc <= 8u) ? f->cols_inline : malloc((size_t)cc * sizeof(*f->cols));
     if (!f->sections || !f->cols) { fidx_close(f); return FIDX_NOMEM; }
 
     for (uint32_t i = 0; i < sc; ++i) {
@@ -221,15 +242,7 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     uint64_t rows_end = s_rows->offset + s_rows->size;
     uint64_t cols_end = s_cols->offset + s_cols->size;
     size_t meta_need = (size_t)(rows_end > cols_end ? rows_end : cols_end);
-    if (meta_need > f->meta_size) {
-        uint8_t *nb = realloc(f->meta_buf, meta_need);
-        if (!nb) { fidx_close(f); return FIDX_NOMEM; }
-        f->meta_buf = nb;
-        if (!pread_all(f->fd, f->meta_buf + f->meta_size, meta_need - f->meta_size, f->meta_size)) {
-            fidx_close(f); return FIDX_IO;
-        }
-        f->meta_size = meta_need;
-    }
+    if (!ensure_meta_bytes(f, meta_need)) { fidx_close(f); return FIDX_IO; }
 
     f->rows = (const uint32_t *)(const void *)(f->meta_buf + s_rows->offset);
     if (s_pmap) { f->page_map_off = s_pmap->offset; f->page_map_size = (size_t)s_pmap->size; }
@@ -328,9 +341,9 @@ void fidx_close(fidx_file *f)
 {
     if (!f) return;
     if (f->fd >= 0) close(f->fd);
-    free(f->cols);
+    if (f->cols && f->cols != f->cols_inline) free(f->cols);
     if (f->sections && f->sections != f->sections_inline) free(f->sections);
-    free(f->meta_buf);
+    if (f->meta_buf && f->meta_buf != f->meta_inline) free(f->meta_buf);
     free(f);
 }
 
@@ -404,6 +417,15 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
                 if (small_in_meta) {
                     /* Zero-copy! Already loaded in f->meta_buf by fidx_open()! */
                     r->r1_small = f->meta_buf + col->r1_small_off;
+                } else if (col->r1_small_off < f->meta_size) {
+                    /* Partial overlap: reuse already-loaded prefix from meta_buf, pread only tail! */
+                    size_t have = (size_t)(f->meta_size - col->r1_small_off);
+                    memcpy(tail, f->meta_buf + col->r1_small_off, have);
+                    if (!pread_all(f->fd, tail + have, r1_inline - have, f->meta_size)) {
+                        free(r);
+                        return FIDX_IO;
+                    }
+                    r->r1_small = tail;
                 } else {
                     if (!pread_all(f->fd, tail, r1_inline, col->r1_small_off)) {
                         free(r);
@@ -549,8 +571,15 @@ static uint64_t exact_buckets_to_mask63(const fidx_reader *r, uint32_t group, ui
     const fx_group_view *gv = &r->groups[group];
     uint32_t rows = r->file->rows[group];
     uint32_t B = fx_num_buckets(gv->blk_bits);
-    uint8_t bp[FIDX_BLOCKS * 4u];
-    if (!pread_all(r->file->fd, bp, (size_t)B * 4u, gv->bucket_off)) return FX_ALL_BLOCKS;
+    size_t bbytes = (size_t)B * 4u;
+    uint8_t bp_buf[FIDX_BLOCKS * 4u];
+    const uint8_t *bp;
+    if (gv->bucket_off + bbytes <= r->file->meta_size) {
+        bp = r->file->meta_buf + gv->bucket_off;
+    } else {
+        if (!pread_all(r->file->fd, bp_buf, bbytes, gv->bucket_off)) return FX_ALL_BLOCKS;
+        bp = bp_buf;
+    }
     uint64_t m63 = 0;
     while (bmask) {
         uint32_t bk = (uint32_t)__builtin_ctzll(bmask);
@@ -840,9 +869,16 @@ uint32_t fidx_emit_ranges(const fidx_reader *r, uint32_t group, uint32_t group_r
         return emit_uniform_ranges(rows, block_mask, emit, ctx);
 
     uint32_t B = fx_num_buckets(gv->blk_bits);
-    uint8_t bp[FIDX_BLOCKS * 4u];
-    if (!pread_all(r->file->fd, bp, (size_t)B * 4u, gv->bucket_off))
-        return emit_uniform_ranges(rows, FX_ALL_BLOCKS, emit, ctx);
+    size_t bbytes = (size_t)B * 4u;
+    uint8_t bp_buf[FIDX_BLOCKS * 4u];
+    const uint8_t *bp;
+    if (gv->bucket_off + bbytes <= r->file->meta_size) {
+        bp = r->file->meta_buf + gv->bucket_off;
+    } else {
+        if (!pread_all(r->file->fd, bp_buf, bbytes, gv->bucket_off))
+            return emit_uniform_ranges(rows, FX_ALL_BLOCKS, emit, ctx);
+        bp = bp_buf;
+    }
     uint64_t m = block_mask & ((UINT64_C(1) << B) - UINT64_C(1));
     uint32_t emitted = 0;
     while (m) {
