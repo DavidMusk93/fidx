@@ -32,7 +32,7 @@ typedef struct {
     bool striped;
 } fx_col_meta;
 
-#define FX_OPEN_INLINE 16384u
+#define FX_OPEN_INLINE 12288u
 
 struct fidx_file {
     int fd;
@@ -171,8 +171,8 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     size_t fsize = (size_t)st.st_size;
     size_t body = fsize - FX_CRC_BYTES;
 
-    /* 1 single heap alloc + 1 single pread of up to 16 KiB captures header + sections + ROWS +
-     * COLUMNS + BUCKETS + Tier 1a (tiny RGs) + leading overlap of Tier 1b! */
+    /* 1 single heap alloc + 1 single pread of up to 12 KiB captures header + sections + ROWS +
+     * COLUMNS + BUCKETS + device_id Tier 1a + leading overlap of Tier 1b! */
     fidx_file *f = malloc(sizeof(*f));
     if (!f) { close(fd); return FIDX_NOMEM; }
     f->fd = fd;

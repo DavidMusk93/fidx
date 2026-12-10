@@ -362,11 +362,26 @@ static bool ingest_batch_into(fx_entry *dst, uint32_t *dst_n, uint32_t *seen,
         const int32_t *offs = (const int32_t *)b->offsets;
         int32_t prev = offs[b->start];
         if (prev < 0 || (uint64_t)prev > b->data_size) return false;
-        if (!b->validity) {
+        if (!b->validity && !pipe.sliced) {
+            for (size_t i = b->start; i < (size_t)end; ++i, ++row) {
+                int32_t next = offs[i + 1u];
+                if (next < prev || (uint64_t)next > b->data_size) return false;
+                dst[n++] = (fx_entry){fx_xxh3(bytes + (size_t)prev, (size_t)(next - prev), seed), row};
+                prev = next;
+            }
+        } else if (!b->validity) {
             for (size_t i = b->start; i < (size_t)end; ++i, ++row) {
                 int32_t next = offs[i + 1u];
                 if (next < prev || (uint64_t)next > b->data_size) return false;
                 dst[n++] = (fx_entry){fx_hash(bytes + (size_t)prev, (size_t)(next - prev), pipe, seed), row};
+                prev = next;
+            }
+        } else if (!pipe.sliced) {
+            for (size_t i = b->start; i < (size_t)end; ++i, ++row) {
+                int32_t next = offs[i + 1u];
+                if (next < prev || (uint64_t)next > b->data_size) return false;
+                if (b->validity[i >> 3] & (1u << (i & 7u)))
+                    dst[n++] = (fx_entry){fx_xxh3(bytes + (size_t)prev, (size_t)(next - prev), seed), row};
                 prev = next;
             }
         } else {
