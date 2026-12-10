@@ -108,20 +108,26 @@ static inline uint64_t fx_bucket_to_mask63(uint32_t b, uint32_t B)
     return ((UINT64_C(1) << (e - s)) - UINT64_C(1)) << s;
 }
 
-/* Smash-32 128-bit Ribbon row-start & 128-bit coefficient vector (bit 0 forced to 1). */
-static inline void fx_ribbon_row(uint64_t hash, uint32_t seed, uint32_t nblocks,
-                                 uint32_t *start_out, uint64_t *clo_out, uint64_t *chi_out)
+/* Seed-invariant Smash-32 start position: EVERY RG (regardless of seed or nblocks!) maps
+ * the same key to the exact same proportional stripe k in [0..255] -> 0 seed>1 seeks EVER! */
+static inline uint32_t fx_ribbon_start(uint64_t pos_mix, uint32_t nblocks)
 {
-    uint64_t x = fx_mix64(hash ^ ((uint64_t)seed * UINT64_C(0x9e3779b97f4a7c15)));
     uint32_t num_starts = nblocks * 64u - 127u;
     uint32_t range = num_starts + 2u * FX_SMASH;
     __extension__ uint32_t raw =
-        (uint32_t)((((unsigned __int128)x) * (uint64_t)range) >> 64);
-    uint32_t s = raw < FX_SMASH ? 0u
-                                : (raw >= FX_SMASH + num_starts ? num_starts - 1u : raw - FX_SMASH);
-    *start_out = s;
-    *clo_out = fx_mix64(x ^ UINT64_C(0xa0761d6478bd642f)) | UINT64_C(1);
-    *chi_out = fx_mix64(x ^ UINT64_C(0xe7037ed1a0b428db));
+        (uint32_t)((((unsigned __int128)pos_mix) * (uint64_t)range) >> 64);
+    return raw < FX_SMASH ? 0u
+                          : (raw >= FX_SMASH + num_starts ? num_starts - 1u : raw - FX_SMASH);
+}
+
+/* Smash-32 128-bit Ribbon row-start (seed-invariant) & 128-bit GF(2) coefficients (seed-dependent). */
+static inline void fx_ribbon_row(uint64_t hash, uint32_t seed, uint32_t nblocks,
+                                 uint32_t *start_out, uint64_t *clo_out, uint64_t *chi_out)
+{
+    *start_out = fx_ribbon_start(fx_mix64(hash), nblocks);
+    uint64_t coef = fx_mix64(hash ^ ((uint64_t)seed * UINT64_C(0x9e3779b97f4a7c15)));
+    *clo_out = fx_mix64(coef ^ UINT64_C(0xa0761d6478bd642f)) | UINT64_C(1);
+    *chi_out = fx_mix64(coef ^ UINT64_C(0xe7037ed1a0b428db));
 }
 
 bool fx_buf_grow(fx_buf *b, size_t extra);

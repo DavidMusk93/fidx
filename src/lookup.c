@@ -779,21 +779,18 @@ fidx_status fidx_probe_groups(const fidx_reader *rc, const fidx_prepared_key *ke
     }
 
     /* Single-threaded 1-pread synchronous stripe load for striped columns (>256 KiB):
-     * ALL seed==1 groups map to [min_k..max_k] (~25-50 KiB contiguous) -> 1 pread(), 0 page faults! */
+     * Seed-invariant start positions guarantee 100% of full RGs (ANY seed!) map to
+     * [min_k..max_k] (~25-50 KiB contiguous) -> 1 pread(), 0 seed>1 seeks, 0 page faults! */
     fidx_reader *r = (fidx_reader *)(uintptr_t)rc;
     if (count > 1u && r->striped) {
+        uint64_t pos_mix = fx_mix64(key->hash);
         uint32_t min_k = FX_STRIPES, max_k = 0;
         for (uint32_t i = 0; i < count; ++i) {
             uint32_t g = first_group + i;
             const fx_group_view *gv = &r->groups[g];
-            /* Only full-sized RGs (nblocks >= FX_STRIPES) define the main stripe window:
-             * tiny tail RGs (nblocks < 256) span many stripes per 3 blocks and would bloat
-             * the window from ~25 KiB to ~200 KiB! */
-            if (r->file->rows[g] < FIDX_MIN_ROWS || gv->r1.nblocks < FX_STRIPES || gv->r1.seed != 1u)
+            if (r->file->rows[g] < FIDX_MIN_ROWS || gv->r1.nblocks < FX_STRIPES)
                 continue;
-            uint32_t s;
-            uint64_t clo, chi;
-            fx_ribbon_row(key->hash, 1u, gv->r1.nblocks, &s, &clo, &chi);
+            uint32_t s = fx_ribbon_start(pos_mix, gv->r1.nblocks);
             uint32_t tblks = gv->r1.nblocks + 1u;
             uint32_t b = s >> 6;
             uint32_t k0 = fx_block_stripe(tblks, b);

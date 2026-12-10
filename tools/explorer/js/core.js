@@ -147,13 +147,14 @@ function parity64(x) {
 }
 
 export function ribbonRow(hash, seed, nblocks) {
-  const x = mix64(hash ^ ((BigInt(seed) * 0x9e3779b97f4a7c15n) & MASK64));
+  const pos = mix64(hash);
   const numStarts = nblocks * 64 - 127;
   const smash = 32;
-  const raw = Number((x * BigInt(numStarts + 2 * smash)) >> 64n);
+  const raw = Number((pos * BigInt(numStarts + 2 * smash)) >> 64n);
   const start = raw < smash ? 0 : (raw >= smash + numStarts ? numStarts - 1 : raw - smash);
-  const clo = (mix64(x ^ 0xa0761d6478bd642fn) | 1n) & MASK64;
-  const chi = mix64(x ^ 0xe7037ed1a0b428dbn) & MASK64;
+  const coef = mix64(hash ^ ((BigInt(seed) * 0x9e3779b97f4a7c15n) & MASK64));
+  const clo = (mix64(coef ^ 0xa0761d6478bd642fn) | 1n) & MASK64;
+  const chi = mix64(coef ^ 0xe7037ed1a0b428dbn) & MASK64;
   return { start, clo, chi };
 }
 
