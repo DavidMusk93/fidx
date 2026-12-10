@@ -21,8 +21,12 @@ enum {
     FX_STRIPE_MIN     = 262144u /* Columns <=256 KiB stay contiguous (0 stripe math!) */
 };
 
+#define FX_FLAG_HAS_BUMP    UINT32_C(0x00800000)
 #define FX_FLAG_EXACT_PAGES UINT32_C(0x00400000)
 #define FX_SEED_MASK        UINT32_C(0x003fffff)
+
+#define FX_COL_FLAG_GLOBAL  UINT32_C(0x00000001)
+#define FX_PMAP_FLAG_LZ4    UINT32_C(0x00000001)
 
 #define FX_ALL_BLOCKS FIDX_ALL_BLOCKS
 
@@ -44,10 +48,11 @@ typedef struct {
 } fx_ribbon_desc;
 
 typedef struct {
-    fx_ribbon_desc r1; /* Primary (fp_bits + blk_bits)-bit 64-row Ribbon */
-    fx_ribbon_desc r2; /* Secondary (1u << blk_bits)-bit 64-row Ribbon (0 if blk_bits == 0) */
-    uint8_t blk_bits;  /* 0 (RG filter only) or 2..6 (B = (1<<blk_bits)-2 exact buckets) */
-    bool exact_pages;  /* True if bucket_ends[] stored in FIDX_SEC_BUCKETS */
+    fx_ribbon_desc r1; /* Primary (fp_bits + blk_bits)-bit 128-bit Ribbon */
+    fx_ribbon_desc r2; /* Secondary (1u << blk_bits)-bit 128-bit Ribbon (0 if blk_bits == 0) */
+    uint8_t blk_bits;  /* 0 (RG filter only) or 2..6 (B = (1<<blk_bits)-1 exact buckets) */
+    bool exact_pages;  /* True if Delta+Varint bucket_ends[] stored in FIDX_SEC_BUCKETS */
+    bool has_bump;     /* True if BuRR bumped keys stored in FIDX_SEC_BUMP */
 } fx_group_layout;
 
 typedef struct {
@@ -166,12 +171,19 @@ static inline uint32_t fx_block_stripe(uint32_t total_blks, uint32_t b)
     return (uint32_t)((((uint64_t)(b + 1u) << 9) - UINT64_C(1)) / (uint64_t)total_blks);
 }
 
-/* Generic bit-sliced 128-bit Ribbon builders (in codec.c). */
+/* Generic bit-sliced 128-bit Ribbon builders + BuRR + compression codecs (in codec.c). */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
                        fx_ribbon_scratch *sc,
-                       uint64_t **blocks_out, fx_ribbon_desc *desc_out);
+                       uint64_t **blocks_out, fx_ribbon_desc *desc_out,
+                       fx_kv16 **bump_out, uint32_t *bump_n_out);
 bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
                        fx_ribbon_scratch *sc,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out);
+
+size_t fx_encode_buckets_dv(const uint32_t *ends, uint32_t B, uint8_t out[256]);
+bool fx_decode_buckets_dv(const uint8_t *in, size_t len, uint32_t B, uint32_t *ends_out);
+
+size_t fx_lz4_compress(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_cap);
+bool fx_lz4_decompress(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_len);
 
 #endif

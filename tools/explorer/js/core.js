@@ -22,12 +22,14 @@ const SECRET = new Uint8Array([
 ]);
 
 export const SECTION_META = {
-  1: { name: "ROWS",     label: "Row Counts",                   color: "#38bdf8" },
-  2: { name: "COLUMNS",  label: "Columns Catalog",              color: "#818cf8" },
-  3: { name: "RIBBON1",  label: "Interleaved 64b Ribbon (8..15b)", color: "#10b981" },
-  4: { name: "RIBBON2",  label: "64b Ribbon 4..64b (fp2|mask)", color: "#f59e0b" },
-  5: { name: "BUCKETS",  label: "Exact Parquet Page Bounds",    color: "#ec4899" },
-  6: { name: "PAGE_MAP", label: "Parquet Page Map",             color: "#a855f7" },
+  1: { name: "ROWS",     label: "Row Counts",                       color: "#38bdf8" },
+  2: { name: "COLUMNS",  label: "Columns Catalog",                  color: "#818cf8" },
+  3: { name: "RIBBON1",  label: "512-Stripe FP/BLK Ribbon (8..15b)", color: "#10b981" },
+  4: { name: "RIBBON2",  label: "128b Ribbon 4..64b (fp1|mask)",    color: "#f59e0b" },
+  5: { name: "BUCKETS",  label: "Delta+Varint Page Bounds",         color: "#ec4899" },
+  6: { name: "PAGE_MAP", label: "LZ4 Parquet Page Map",             color: "#a855f7" },
+  7: { name: "BUMP",     label: "BuRR Bumped Overflow Keys",        color: "#f43f5e" },
+  8: { name: "GLOBAL",   label: "Cardinality-Gated Global Ribbon",  color: "#14b8a6" },
 };
 
 const td = new TextDecoder();
@@ -196,26 +198,35 @@ export class FidxFileView {
       sections.push(s); byType.set(s.type, s);
     }
 
-    const sRows = byType.get(1), sCols = byType.get(2), sF1 = byType.get(3), sF2 = byType.get(4), sBk = byType.get(5);
+    const sRows = byType.get(1), sCols = byType.get(2), sF1 = byType.get(3), sF2 = byType.get(4),
+          sBk = byType.get(5), sBump = byType.get(7), sGlob = byType.get(8);
     const rowBytes = sRows ? await this.read(sRows.offset, sRows.size) : new Uint8Array(0);
     const rows = [];
     for (let g = 0; g < groupCount; g++) rows.push(u32(rowBytes, g * 4));
 
     const colBytes = sCols ? await this.read(sCols.offset, sCols.size) : new Uint8Array(0);
+    const bkAll = sBk ? await this.read(sBk.offset, sBk.size) : new Uint8Array(0);
+    const bmpAll = sBump ? await this.read(sBump.offset, sBump.size) : new Uint8Array(0);
     const columns = [];
-    let cp = 0, f2Off = sF2 ? sF2.offset : 0, bkOff = sBk ? sBk.offset : 0;
+    let cp = 0, f2Off = sF2 ? sF2.offset : 0, bkRel = 0, bmpRel = 0, globOff = sGlob ? sGlob.offset : 0;
     let totalSmall = 0;
     for (let c = 0; c < colCount; c++) {
-      const seed = u64(colBytes, cp), nlen = u16(colBytes, cp + 8), plen = u16(colBytes, cp + 10), cflags = u32(colBytes, cp + 12);
+      const seed = u64(colBytes, cp), nlen = u16(colBytes, cp + 8), plen = u16(colBytes, cp + 10),
+            cflags = u32(colBytes, cp + 12), glbNb = u32(colBytes, cp + 16), glbSd = u32(colBytes, cp + 20);
       cp += 24;
       const name = td.decode(colBytes.subarray(cp, cp + nlen)); cp += nlen;
       const pipelineText = td.decode(colBytes.subarray(cp, cp + plen)); cp += plen;
       const pipeline = parsePipeline(pipelineText);
+      const isGlobal = (cflags & 1) !== 0;
+      const globalSize = isGlobal ? ribbonBytes(glbNb, 9 + groupCount) : 0;
+      const colGlobalOff = globOff;
+      globOff += globalSize;
       const groups = [];
       let colF1 = 0, colTiny = 0, colF2 = 0;
       for (let g = 0; g < groupCount; g++) {
         const nb1 = u32(colBytes, cp), sb1 = u32(colBytes, cp + 4);
         const blkBits = sb1 >>> 24;
+        const hasBump = (sb1 & 0x00800000) !== 0;
         const exactPages = (sb1 & 0x00400000) !== 0;
         const seed1 = sb1 & 0x003fffff;
         const fpBits = blkBits === 4 ? 8 : 9;
@@ -226,17 +237,24 @@ export class FidxFileView {
         const f2 = { nblocks: u32(colBytes, cp + 8), seed: u32(colBytes, cp + 12), rBits: blkBits ? (1 << blkBits) : 0 };
         cp += 16;
         const b2 = ribbonBytes(f2.nblocks, f2.rBits);
-        const bk = exactPages ? ((1 << blkBits) - 1) * 4 : 0;
-        groups.push({ group: g, rows: rows[g], blkBits, exactPages, f1, f2,
-                      f1Off: 0, f2Off, bkOff, b1: b1Each, b2 });
-        f2Off += b2; bkOff += bk; colF1 += b1Each; colF2 += b2;
+        const dvLen = exactPages ? bkAll[bkRel] : 0;
+        const gBkOff = (sBk ? sBk.offset : 0) + bkRel + 1;
+        if (exactPages) bkRel += 1 + dvLen;
+        const bumpCount = hasBump ? u16(bmpAll, bmpRel) : 0;
+        const gBmpOff = (sBump ? sBump.offset : 0) + bmpRel + 2;
+        if (hasBump) bmpRel += 2 + bumpCount * 10;
+        groups.push({ group: g, rows: rows[g], blkBits, exactPages, hasBump, f1, f2,
+                      f1Off: 0, f2Off, bkOff: gBkOff, bkLen: dvLen, bumpOff: gBmpOff, bumpCount, b1: b1Each, b2 });
+        f2Off += b2; colF1 += b1Each; colF2 += b2;
         if (nb1 > 0 && nb1 < 256) colTiny += b1Each;
       }
-      const striped = colF1 > 262144;
+      const striped = !isGlobal && colF1 > 262144;
       const smallSize = striped ? colTiny : colF1;
       const stripeSize = striped ? (colF1 - colTiny) : 0;
       totalSmall += smallSize;
-      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2, striped, smallSize, stripeSize });
+      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, isGlobal,
+                     globalOff: colGlobalOff, globalSize, globalDesc: { nblocks: glbNb, seed: glbSd },
+                     groups, colF1, colF2, striped, smallSize, stripeSize });
     }
     let totalTiny = 0;
     for (const col of columns) if (col.striped) totalTiny += col.smallSize;
@@ -308,13 +326,43 @@ export class FidxFileView {
     const fp9 = Number(hash >> BigInt(64 - fpBits));
     const fp1 = Number((hash >> 54n) & 0x1n);
     const res = { col: col.name, group: groupIdx, groupRows: gv.rows, exactPages: gv.exactPages, hash, hashHex, fp9, fp2: fp1, blocks: [], ranges: [], selectedRows: 0 };
+    if (col.isGlobal) {
+      const gc = meta.groupCount, gBits = 9 + gc;
+      const rg = ribbonRow(hash, col.globalDesc.seed, col.globalDesc.nblocks);
+      const bg = rg.start >>> 6, shg = BigInt(rg.start & 63), rshg = 63n - shg;
+      const step = gBits * 8;
+      const win = await this.read(col.globalOff + bg * step, 3 * step);
+      let gv64 = 0n;
+      for (let j = 0; j < gBits; j++) {
+        const w0 = u64(win, j * 8), w1 = u64(win, step + j * 8), w2 = u64(win, 2 * step + j * 8);
+        const wlo = ((w0 >> shg) | (((w1 << 1n) & MASK64) << rshg)) & MASK64;
+        const whi = ((w1 >> shg) | (((w2 << 1n) & MASK64) << rshg)) & MASK64;
+        if (parity64((wlo & rg.clo) ^ (whi & rg.chi))) gv64 |= 1n << BigInt(j);
+      }
+      const gotFp = Number(gv64 >> BigInt(gc));
+      const rgHit = gotFp === fp9 && (((gv64 >> BigInt(groupIdx)) & 1n) !== 0n);
+      res.fuse1 = { start: rg.start, block: bg, blkBits: 0, rBits: gBits, coeffHex: "0x" + rg.clo.toString(16).padStart(16, "0"), val: Number(gv64 & 0xffffn), gotFp, blk6: 0, match: rgHit };
+      if (!rgHit) return { ...res, outcome: "RIBBON1_MISS" };
+      return { ...res, outcome: "RG_FILTER_HIT", blocks: Array.from({ length: 63 }, (_, i) => i), ranges: [[0, gv.rows]], selectedRows: gv.rows };
+    }
     if (!gv.f1.nblocks) return { ...res, outcome: "EMPTY_OR_SKIPPED" };
 
     const B = bb ? ((1 << bb) - 1) : 0;
     const bucketEnds = [];
     if (gv.exactPages && B > 0) {
-      const bkBytes = await this.read(gv.bkOff, B * 4);
-      for (let i = 0; i < B; i++) bucketEnds.push(u32(bkBytes, i * 4));
+      const bkBytes = await this.read(gv.bkOff, gv.bkLen);
+      let pos = 0, acc = 0;
+      for (let i = 0; i < B; i++) {
+        let d = 0, sh = 0;
+        for (;;) {
+          const b = bkBytes[pos++];
+          d |= (b & 0x7f) << sh;
+          if ((b & 0x80) === 0) break;
+          sh += 7;
+        }
+        acc += d;
+        bucketEnds.push(acc);
+      }
     }
     const emitExactRanges = maskB => {
       const ranges = [];
@@ -386,8 +434,25 @@ export class FidxFileView {
         blk6 = evalPlanes(bk0, bk1, bk2, 0, bb);
       }
     }
+    let bumpedHit = false;
+    if (gotFp !== fp9 && gv.bumpCount > 0) {
+      const bmpBytes = await this.read(gv.bumpOff, gv.bumpCount * 10);
+      let lo = 0, hi = gv.bumpCount;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const mh = u64(bmpBytes, mid * 10);
+        if (mh === hash) {
+          const bv = u16(bmpBytes, mid * 10 + 8);
+          gotFp = fp9;
+          blk6 = bb ? (bv & ((1 << bb) - 1)) : 0;
+          bumpedHit = true;
+          break;
+        }
+        if (mh < hash) lo = mid + 1; else hi = mid;
+      }
+    }
     const val = (gotFp << bb) | blk6;
-    res.fuse1 = { start: r1.start, block: b1, blkBits: bb, rBits: r1Bits, coeffHex: "0x" + r1.clo.toString(16).padStart(16, "0"), val, gotFp, blk6, match: gotFp === fp9 };
+    res.fuse1 = { start: r1.start, block: b1, blkBits: bb, rBits: r1Bits, coeffHex: "0x" + r1.clo.toString(16).padStart(16, "0"), val, gotFp, blk6, match: gotFp === fp9, bumped: bumpedHit };
     if (gotFp !== fp9) return { ...res, outcome: "RIBBON1_MISS" };
     if (bb === 0) return { ...res, outcome: "RG_FILTER_HIT", blocks: Array.from({ length: 63 }, (_, i) => i), ranges: [[0, gv.rows]], selectedRows: gv.rows };
     const expandBucket = b => {
