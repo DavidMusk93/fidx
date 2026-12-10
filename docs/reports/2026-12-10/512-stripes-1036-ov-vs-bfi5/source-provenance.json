@@ -1,0 +1,95 @@
+{
+  "schema": "fidx-feedback-0026-source-provenance/v1",
+  "measured_fidx_commit": "399ea69affcfc219ac045f0c23f1100de5cd88e6",
+  "io_control_commit": "e56978b51587363ede536c4865642f4691357a60",
+  "vector_build_control_commit": "d9bdfc8521a3f25c671c70f3c03633b6407b7f78",
+  "measured_source_sha256": {
+    "CMakeLists.txt": "e4a9083ca19c28261255807b5c09d775e9bdde62553606eeeb8d1ff8b297911a",
+    "Makefile": "ce1ec085d9163ff9c0178096b26859e45cb4231acaf5d175bc04f803ba738807",
+    "include/fidx.h": "e168702a29a1339c877aaa88e75f5bd76ff961595e6a0c046ce91b9c0feeab2a",
+    "src/internal.h": "8745ba6a19f02640cdfd2662a1191d1aa49a35f5d4b897c489e399697b5f72a7",
+    "src/build.c": "4c389a3704ec5d047dbc8407f367d2296e2516e601e665a111fd9bd53dc0f945",
+    "src/codec.c": "c29424d1723b7ea871c4257d99ecc942a7ddd2b88e8eae4025a249d1fdfea9f0",
+    "src/lookup.c": "17fb57e0d7adc40d19f12f80b720cc8fe494751ed692917ae4a65542701cb5ac",
+    "src/key.c": "c72210189ce8aa9fb8b2e4e5630b508117fa82e3e0ef3f12f5c66ff03b6ab638",
+    "src/xxh3.c": "6f9aaa9c19c9dc2ce1531ed848978881edca3f2abb37c954cbca3b93c4deca30",
+    "src/crc32c.c": "8c1060f026b2ddf07d3234cdf1c3e8db27bd6ba826b6fc5feb3c0420cbad616d",
+    "bench/parquet_replay.cc": "2cac8c80d7f4a0684d6a15af7bf75d99585d87bbe6b1e3e5398a83b2374eb746",
+    "tests/dst.c": "a08c189f682d182870301c6f0b58166aa8ac8cac9c5f12c676f726169040db1b",
+    "tools/explorer/js/core.js": "b8d13cfc829c728bf9467d859ebeade3d939fdb65212f1c1a5361b88a233bd72",
+    "tools/explorer/js/demo.js": "859406a0953bf4d272230dc15eef185b9ea0686f66b8119bd4f293c2885cd77a",
+    "tools/explorer/test_parser.mjs": "b4e9fb5ad66fb13d5452bd71445f2a4b5cb1812468b44c143bb010ebd4caf4c0"
+  },
+  "generated_adapter_sha256": {
+    "replay.cc": "946d2f6b940326c79cd5ca8e6dc6e5b9813f195c9f73ada6678af83b97a8f9aa",
+    "workload.cc": "b07048455af99ad1f94821420e4fd293ca37e060a62439faf2e09f9b70a561ee",
+    "workload.h": "971eb24847af3fa75dff7130d1e93b094d94449c8b039d48eb4d1d4d6ba16e42"
+  },
+  "native_static_lib_sha256": "c96b54d2108cd8ffbad2ef0257202e5a8b440e7ad534d9e3f93b718f463cfd7d",
+  "executables": {
+    "fidx": "d5185ab5b6fd629c6822c44f905c389695612fb26ad89b44974a8647e3f38348",
+    "bfi": "fe1eef342bb41ddd07be941be2aea1ce82739156026c761c8c319bd23e3bfc15"
+  },
+  "corpus": {
+    "01": {
+      "parquet_sha256": "1e282d9c4b1079f45af64234e47be1ebbf04f5ac8a05bf804c41a2cc1c6c0b1d",
+      "rows": 4500000,
+      "row_groups": 15,
+      "four_chunk_bytes": 907422451,
+      "cases.json_sha256": "a22a3506a8576e2a9a1b7dffc492031118700aec74878c23494bce0cb5bb0712",
+      "workload.bin_sha256": "f9a107272e71421f716b2b446dfbd76cf3700e062f7279cac7a3b8dac001acbb",
+      "oracle.rows_sha256": "9cac35e64982cb4f4efc5bc94f75ed0c4bb84bc77be8c244d2fd7dab6bac2600"
+    },
+    "02": {
+      "parquet_sha256": "4707577cff53de3159a1c59d3ba90c4a14af1f3deed26bc21d42b540f4c0e018",
+      "rows": 4707060,
+      "row_groups": 17,
+      "four_chunk_bytes": 930262009,
+      "cases.json_sha256": "a10a24c56455d5f224b590d69e20711fecac6130037eec612927db6b6d62ec4f",
+      "workload.bin_sha256": "4533584dc8cf551e2f5083cb1ce54a558915b9bcc03c8335c28d9bf2f38410a8",
+      "oracle.rows_sha256": "d59ee7f7d7b5ea4082fbb26c63cd362ae08a36f4ecadaa8325f3de26af4d68bc"
+    },
+    "03": {
+      "parquet_sha256": "99dbe8ab2b0b37ffbf4b3191873d463f10e6ad9c73438f8a7d82e7537eab020e",
+      "rows": 4844729,
+      "row_groups": 17,
+      "four_chunk_bytes": 927730201,
+      "cases.json_sha256": "5f399d4d4076f38cd2de985b66651eb5aad6d5e89823c22ab7febd481f89ea64",
+      "workload.bin_sha256": "36d283632d735ec82c081b48d52d4043b78f96c9065afe0c16f898a150320b83",
+      "oracle.rows_sha256": "6f0224adb30b69be20f6e04f9ee5c2920305d1ca62d55bfc7f3b67e63ddbbeba"
+    }
+  },
+  "clock_and_affinity": "CPU NODE SOCKET CORE ONLINE\n  8    0      0    8    yes\n 72    0      0    8    yes\nscaling_governor: performance\nscaling_driver: intel_pstate\nscaling_min_freq: 800000\nscaling_max_freq: 3500000\n",
+  "runtime_providers": {
+    "ld-linux-x86-64.so.2": "3e7cb1a5fa4d540f582dddfdb0c69958eca738ba8d60c0bbb6719f091192f33f",
+    "libarrow.so.800": "3ff7984242cdac4ca0a439721d4324940f5f3df0b4c4adac67ce97361c92381a",
+    "libc.so.6": "dedb887a5c49294ecd850d86728a0744c0e7ea780be8de2d4fc89f6948386937",
+    "libcrypto.so.1.1": "041659188019a9c023c9046b0c1c30e9672de9c27d4d76da03b192954d55cecb",
+    "libdl.so.2": "c60003f02517b92fafa2b06a3c8a7b18dccc4c17f1ad76b30f41445ea92bf178",
+    "libgcc_s.so.1": "7557f83a5769d557bdf0bfd81220e4af0c7c5bb7a2a61daf3af66918fe077e7a",
+    "libgflags.so.2.2": "13b506ef37e58c14119bacacfd8a22e7811a4d2b155f4e09513ce78dacd8cf3a",
+    "libglog.so.0": "5f554acae5d1572d4bd517b672053eecdbe756d0df545900b19f5386ad02233f",
+    "libjemalloc.so.2": "e09ae02a3f059eaf0f035e919db1853fa6f3b8420b0a7e7959b623094d276b5a",
+    "liblz4.so.1": "a00b610e031a9687eb643ab64132a88afbd89cc6417efede4d02a52972fc4e3a",
+    "liblzma.so.5": "5b8415cf12090162ee1086681eb2183c509962ffafed315225780a49aa35a205",
+    "libm.so.6": "b086093ac75af8a01454d29a8fd6ee8b32881b72d9d458d4dfccc8d2b07433c4",
+    "libparquet.so.800": "f72b1695677294edb2924ad6f0e9e25e5ab3c2c77e98cffa677165e5bf53202e",
+    "libpthread.so.0": "41301d838040c1d334362417ddfeb068a21f56b807d9f3b0081aec9c1730f6cc",
+    "libre2.so.9": "ae0b93bbb77603c1e286a7a644fc873ebf706a48e5bf975304e4c0ba037387d8",
+    "librt.so.1": "11211055deebaec92ceb507ec8dc356e7225abd2914b1a8be2a7a0f284ac7c87",
+    "libsnappy.so.1": "26e3a52a5dfca48c472cc9d852cf315b44254dbaa2ae75ce3312dd38fdab87d2",
+    "libstdc++.so.6": "b62f36dd7e4926c64debe131d5bc55e32abfd9fe3f6306c08388fcc43b50cce0",
+    "libunwind.so.8": "07241711415e746d476486ff1e2afc81ec5ede2ec435ccabfaa7e4c1e28ef949",
+    "libzstd.so.1": "9ce4e577c43f112a7c8a7d4b702d11d09d09e900154cd11d12564dc90314d929"
+  },
+  "cpu_affinity": [
+    8
+  ],
+  "compiler": "gcc (Debian 8.3.0-6) 8.3.0",
+  "timed_c_flags": "-O3 -DNDEBUG -mpopcnt -std=c11 -Wall -Wextra -Wconversion -Wshadow -Wpedantic",
+  "timed_cpp_flags": "-std=c++17 -O3 -DNDEBUG -DFIDX_TIDE_ARROW8",
+  "journal_sha256": "558ca81a53aba9e4127e756926167ad87dc880514a37bcdcd9ab2be1ce3217a4",
+  "verification_sha256": "60928e50c7fc209b9649b36d609d5a97e4869268c9ddafb0594388b83976bd7c",
+  "results_sha256": "2d3323a4c70d5e77631c6b17a12d257e7cb5a1ed3cff3609dcb8f3654a15a677",
+  "archive_sha256": "c5144803cb0eba3c26e382d531fda41e287eb9d9609d2512e299c7b4abf9b5d1"
+}
