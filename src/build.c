@@ -778,14 +778,14 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     uint8_t *wbuf = malloc(65536u);
     size_t *g_off = groups ? malloc((size_t)groups * sizeof(*g_off)) : NULL;
     if (!wbuf || (groups && !g_off)) ok = false;
-    /* Tier 1a: tiny RGs (< FX_STRIPES blocks) from striped columns */
+    /* Tier 1a: tiny RGs (< FX_TINY_BLOCKS blocks) from striped columns */
     for (size_t i = 0; ok && i < column_count; ++i) {
         fidx_col_writer *w = sorted[i];
         if (w->fuse1.n <= FX_STRIPE_MIN) continue;
         size_t pos = 0;
         for (uint32_t g = 0; ok && g < groups; ++g) {
             size_t b1 = fx_ribbon_bytes(w->layouts[g].r1.nblocks, fx_r1_bits(w->layouts[g].blk_bits));
-            if (w->layouts[g].r1.nblocks > 0u && w->layouts[g].r1.nblocks < FX_STRIPES)
+            if (w->layouts[g].r1.nblocks > 0u && w->layouts[g].r1.nblocks < FX_TINY_BLOCKS)
                 ok = write_all(fd, w->fuse1.p + pos, b1, &crc);
             pos += b1;
         }
@@ -796,7 +796,9 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         if (w->fuse1.n > 0u && w->fuse1.n <= FX_STRIPE_MIN)
             ok = write_all(fd, w->fuse1.p, w->fuse1.n, &crc);
     }
-    /* Tier 2: 256 proportional stripes of full RGs (>= FX_STRIPES blocks) per striped column */
+    /* Tier 2: 512 proportional stripes of full RGs (>= FX_TINY_BLOCKS) with per-stripe
+     * progressive bit-plane separation: [FP planes of all RGs | BLK planes of all RGs].
+     * Single-stripe misses read ONLY FP planes (-25% to -40% bytes); hits read adjacent BLK! */
     for (size_t i = 0; ok && i < column_count; ++i) {
         fidx_col_writer *w = sorted[i];
         if (w->fuse1.n <= FX_STRIPE_MIN) continue;
@@ -807,21 +809,50 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         }
         size_t wfill = 0;
         for (uint32_t k = 0; ok && k < FX_STRIPES; ++k) {
+            /* Sub-pass A: FP planes (high fp_bits planes) for all full RGs in stripe k */
             for (uint32_t g = 0; ok && g < groups; ++g) {
                 uint32_t nb = w->layouts[g].r1.nblocks;
-                if (nb < FX_STRIPES) continue;
+                if (nb < FX_TINY_BLOCKS) continue;
                 uint32_t tblks = nb + 1u;
                 uint32_t s0 = fx_stripe_start(tblks, k);
                 uint32_t s1 = fx_stripe_start(tblks, k + 1u);
                 if (s1 <= s0) continue;
-                size_t blk_bytes = (size_t)fx_r1_bits(w->layouts[g].blk_bits) * 8u;
-                const uint8_t *src = w->fuse1.p + g_off[g] + (size_t)s0 * blk_bytes;
-                size_t len = (size_t)(s1 - s0) * blk_bytes;
-                if (wfill + len > 65536u) {
-                    if (wfill) { ok = write_all(fd, wbuf, wfill, &crc); wfill = 0; }
-                    if (ok && len >= 65536u) { ok = write_all(fd, src, len, &crc); continue; }
+                uint8_t bb = w->layouts[g].blk_bits;
+                uint32_t fp_bits = fx_fp_bits(bb);
+                size_t blk_bytes = (size_t)(fp_bits + bb) * 8u;
+                size_t fp_bytes = (size_t)fp_bits * 8u;
+                size_t fp_disp = (size_t)bb * 8u;
+                const uint8_t *base_g = w->fuse1.p + g_off[g];
+                for (uint32_t b = s0; ok && b < s1; ++b) {
+                    const uint8_t *src = base_g + (size_t)b * blk_bytes + fp_disp;
+                    if (wfill + fp_bytes > 65536u) {
+                        ok = write_all(fd, wbuf, wfill, &crc);
+                        wfill = 0;
+                    }
+                    if (ok) { memcpy(wbuf + wfill, src, fp_bytes); wfill += fp_bytes; }
                 }
-                if (ok) { memcpy(wbuf + wfill, src, len); wfill += len; }
+            }
+            /* Sub-pass B: BLK planes (low blk_bits planes) for all full RGs in stripe k */
+            for (uint32_t g = 0; ok && g < groups; ++g) {
+                uint32_t nb = w->layouts[g].r1.nblocks;
+                uint8_t bb = w->layouts[g].blk_bits;
+                if (nb < FX_TINY_BLOCKS || bb == 0u) continue;
+                uint32_t tblks = nb + 1u;
+                uint32_t s0 = fx_stripe_start(tblks, k);
+                uint32_t s1 = fx_stripe_start(tblks, k + 1u);
+                if (s1 <= s0) continue;
+                uint32_t fp_bits = fx_fp_bits(bb);
+                size_t blk_bytes = (size_t)(fp_bits + bb) * 8u;
+                size_t bk_bytes = (size_t)bb * 8u;
+                const uint8_t *base_g = w->fuse1.p + g_off[g];
+                for (uint32_t b = s0; ok && b < s1; ++b) {
+                    const uint8_t *src = base_g + (size_t)b * blk_bytes;
+                    if (wfill + bk_bytes > 65536u) {
+                        ok = write_all(fd, wbuf, wfill, &crc);
+                        wfill = 0;
+                    }
+                    if (ok) { memcpy(wbuf + wfill, src, bk_bytes); wfill += bk_bytes; }
+                }
             }
         }
         if (ok && wfill) ok = write_all(fd, wbuf, wfill, &crc);

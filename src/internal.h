@@ -17,7 +17,8 @@ enum {
     FX_PIPE_MAX       = 64,
     FX_SMASH          = 32u,
     FX_STRIPES        = 512u,
-    FX_STRIPE_MIN     = 262144u /* Columns <=256 KiB stay contiguous (0 stripe math, 0 MADV_RANDOM!) */
+    FX_TINY_BLOCKS    = 256u,  /* RGs <256 blocks stay in Tier 1a; >=256 blocks use 512-stripe Tier 2 */
+    FX_STRIPE_MIN     = 262144u /* Columns <=256 KiB stay contiguous (0 stripe math!) */
 };
 
 #define FX_FLAG_EXACT_PAGES UINT32_C(0x00400000)

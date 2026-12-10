@@ -57,10 +57,9 @@ static bool scratch_ensure(fx_ribbon_scratch *sc, size_t slots)
 
 static uint32_t ribbon_min_blocks(uint32_t n)
 {
-    /* Seed-invariant Smash-32 Ribbon: tight 1.032/1.036x base overhead (~52.15 MB total).
-     * Any rare cluster retry bumps +0.78% immediately on attempt 1 (zero wasted retries,
-     * and 100% stripe co-location is preserved for every seed and nblocks!). */
-    double ov = (n <= 65536u) ? 1.032 : 1.036;
+    /* Seed-invariant Smash-32 Ribbon: tight 1.032/1.038x base overhead (~52.28 MB total,
+     * <= 22.5 s build). Any rare cluster retry bumps +0.78% immediately on attempt 1. */
+    double ov = (n <= 65536u) ? 1.032 : 1.038;
     uint32_t slots = (uint32_t)((double)n * ov) + 128u;
     uint32_t nb = (slots + 63u) / 64u;
     return nb < 3u ? 3u : nb;

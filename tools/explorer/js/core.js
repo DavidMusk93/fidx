@@ -230,7 +230,7 @@ export class FidxFileView {
         groups.push({ group: g, rows: rows[g], blkBits, exactPages, f1, f2,
                       f1Off: 0, f2Off, bkOff, b1: b1Each, b2 });
         f2Off += b2; bkOff += bk; colF1 += b1Each; colF2 += b2;
-        if (nb1 > 0 && nb1 < 512) colTiny += b1Each;
+        if (nb1 > 0 && nb1 < 256) colTiny += b1Each;
       }
       const striped = colF1 > 262144;
       const smallSize = striped ? colTiny : colF1;
@@ -248,23 +248,35 @@ export class FidxFileView {
       col.colR1Base = t2Off;
       let curSmall = col.colSmallBase;
       for (const gv of col.groups) {
-        const inSmall = !col.striped || (gv.f1.nblocks > 0 && gv.f1.nblocks < 512);
+        const inSmall = !col.striped || (gv.f1.nblocks > 0 && gv.f1.nblocks < 256);
         if (inSmall) { gv.f1Off = curSmall; curSmall += gv.b1; }
       }
       if (col.striped) {
         col.stripeOff = new Array(513);
-        col.gStripeOff = new Array(groupCount * 512);
+        col.gStripeFpOff = new Array(groupCount * 512);
+        col.gStripeBlkOff = new Array(groupCount * 512);
         let cur = 0;
         for (let k = 0; k < 512; k++) {
           col.stripeOff[k] = cur;
           for (let g = 0; g < groupCount; g++) {
-            col.gStripeOff[g * 512 + k] = cur;
+            col.gStripeFpOff[g * 512 + k] = cur;
             const nb = col.groups[g].f1.nblocks;
-            if (nb < 512) continue;
+            if (nb < 256) continue;
             const tblks = nb + 1;
             const s0 = Math.floor((k * tblks) / 512);
             const s1 = Math.floor(((k + 1) * tblks) / 512);
-            if (s1 > s0) cur += (s1 - s0) * col.groups[g].f1.rBits * 8;
+            const fpB = col.groups[g].f1.rBits - col.groups[g].blkBits;
+            if (s1 > s0) cur += (s1 - s0) * fpB * 8;
+          }
+          for (let g = 0; g < groupCount; g++) {
+            col.gStripeBlkOff[g * 512 + k] = cur;
+            const nb = col.groups[g].f1.nblocks;
+            const bb = col.groups[g].blkBits;
+            if (nb < 256 || bb === 0) continue;
+            const tblks = nb + 1;
+            const s0 = Math.floor((k * tblks) / 512);
+            const s1 = Math.floor(((k + 1) * tblks) / 512);
+            if (s1 > s0) cur += (s1 - s0) * bb * 8;
           }
         }
         col.stripeOff[512] = cur;
@@ -334,24 +346,47 @@ export class FidxFileView {
     const r1 = ribbonRow(hash, gv.f1.seed, gv.f1.nblocks);
     const b1 = r1.start >>> 6, sh1 = BigInt(r1.start & 63), rsh1 = 63n - sh1;
     const tblks1 = gv.f1.nblocks + 1;
-    const r1BlkBytes = r1Bits * 8;
-    const r1BlkOff = blk => {
-      if (!col.striped || gv.f1.nblocks < 512) return gv.f1Off + blk * r1BlkBytes;
-      const k = Math.floor(((blk + 1) * 512 - 1) / tblks1);
-      const localB = blk - Math.floor((k * tblks1) / 512);
-      return col.colR1Base + col.gStripeOff[groupIdx * 512 + k] + localB * r1BlkBytes;
+    const tier1 = !col.striped || gv.f1.nblocks < 256;
+    const evalPlanes = (w0Buf, w1Buf, w2Buf, baseJ, count) => {
+      let out = 0;
+      for (let j = 0; j < count; j++) {
+        const off = (baseJ + j) * 8;
+        const w0 = u64(w0Buf, off), w1 = u64(w1Buf, off), w2 = u64(w2Buf, off);
+        const wlo = ((w0 >> sh1) | (((w1 << 1n) & MASK64) << rsh1)) & MASK64;
+        const whi = ((w1 >> sh1) | (((w2 << 1n) & MASK64) << rsh1)) & MASK64;
+        out |= parity64((wlo & r1.clo) ^ (whi & r1.chi)) << j;
+      }
+      return out;
     };
-    const win0 = await this.read(r1BlkOff(b1), r1BlkBytes);
-    const win1 = await this.read(r1BlkOff(b1 + 1), r1BlkBytes);
-    const win2 = await this.read(r1BlkOff(b1 + 2), r1BlkBytes);
-    let val = 0;
-    for (let j = 0; j < r1Bits; j++) {
-      const w0 = u64(win0, j * 8), w1 = u64(win1, j * 8), w2 = u64(win2, j * 8);
-      const wlo = ((w0 >> sh1) | (((w1 << 1n) & MASK64) << rsh1)) & MASK64;
-      const whi = ((w1 >> sh1) | (((w2 << 1n) & MASK64) << rsh1)) & MASK64;
-      val |= parity64((wlo & r1.clo) ^ (whi & r1.chi)) << j;
+    let gotFp = 0, blk6 = 0;
+    if (tier1) {
+      const r1BlkBytes = r1Bits * 8;
+      const win0 = await this.read(gv.f1Off + b1 * r1BlkBytes, r1BlkBytes);
+      const win1 = await this.read(gv.f1Off + (b1 + 1) * r1BlkBytes, r1BlkBytes);
+      const win2 = await this.read(gv.f1Off + (b1 + 2) * r1BlkBytes, r1BlkBytes);
+      gotFp = evalPlanes(win0, win1, win2, bb, fpBits);
+      if (bb > 0) blk6 = evalPlanes(win0, win1, win2, 0, bb);
+    } else {
+      const planeOff = (blk, unitBytes, isBlk) => {
+        const k = Math.floor(((blk + 1) * 512 - 1) / tblks1);
+        const localB = blk - Math.floor((k * tblks1) / 512);
+        const tbl = isBlk ? col.gStripeBlkOff : col.gStripeFpOff;
+        return col.colR1Base + tbl[groupIdx * 512 + k] + localB * unitBytes;
+      };
+      const fpBytes = fpBits * 8;
+      const fp0 = await this.read(planeOff(b1, fpBytes, false), fpBytes);
+      const fp1 = await this.read(planeOff(b1 + 1, fpBytes, false), fpBytes);
+      const fp2 = await this.read(planeOff(b1 + 2, fpBytes, false), fpBytes);
+      gotFp = evalPlanes(fp0, fp1, fp2, 0, fpBits);
+      if (gotFp === fp9 && bb > 0) {
+        const bkBytes = bb * 8;
+        const bk0 = await this.read(planeOff(b1, bkBytes, true), bkBytes);
+        const bk1 = await this.read(planeOff(b1 + 1, bkBytes, true), bkBytes);
+        const bk2 = await this.read(planeOff(b1 + 2, bkBytes, true), bkBytes);
+        blk6 = evalPlanes(bk0, bk1, bk2, 0, bb);
+      }
     }
-    const gotFp = val >>> bb, blk6 = bb ? (val & ((1 << bb) - 1)) : 0;
+    const val = (gotFp << bb) | blk6;
     res.fuse1 = { start: r1.start, block: b1, blkBits: bb, rBits: r1Bits, coeffHex: "0x" + r1.clo.toString(16).padStart(16, "0"), val, gotFp, blk6, match: gotFp === fp9 };
     if (gotFp !== fp9) return { ...res, outcome: "RIBBON1_MISS" };
     if (bb === 0) return { ...res, outcome: "RG_FILTER_HIT", blocks: Array.from({ length: 63 }, (_, i) => i), ranges: [[0, gv.rows]], selectedRows: gv.rows };

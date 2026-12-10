@@ -57,15 +57,23 @@ struct fidx_reader {
     const fidx_file *file;
     const fx_col_meta *col;
     fx_group_view *groups;
-    const uint8_t *r1_small;  /* Tier 1 contiguous prefix (points into meta_buf or inline alloc) */
-    uint8_t *stripe_buf;      /* Reusable buffer for 1-pread striped window (Tier 2) */
+    const uint8_t *r1_small;   /* Tier 1 contiguous prefix (points into meta_buf or inline alloc) */
+    uint8_t *stripe_buf;       /* Reusable buffer for 1-pread striped window (Tier 2 FP or full) */
     size_t stripe_buf_cap;
-    uint64_t win_off;         /* Relative to col->r1_stripe_off */
+    uint64_t win_off;          /* Relative to col->r1_stripe_off */
     size_t win_len;
+    uint8_t *blk_buf;          /* Lazy adjacent BLK buffer for single-stripe hits (0 preads on miss!) */
+    size_t blk_buf_cap;
+    uint64_t blk_win_off;
+    size_t blk_win_len;
+    uint64_t pending_blk_off;
+    size_t pending_blk_len;
     uint32_t cached_k[2];
     uint64_t cached_s_off[2];
+    uint64_t cached_s_fp_end[2];
     uint64_t cached_s_end[2];
-    uint64_t *cached_g_off[2]; /* [2][group_count], allocated inline when striped */
+    uint64_t *cached_g_fp_off[2];  /* [2][group_count], allocated inline when striped */
+    uint64_t *cached_g_blk_off[2]; /* [2][group_count], allocated inline when striped */
     uint8_t cache_next;
     bool striped;
 };
@@ -300,7 +308,7 @@ fidx_status fidx_open(fidx_file **out, const char *path,
             }
             r1_total += b1;
             col_r1 += b1;
-            if (r1_nb > 0u && r1_nb < FX_STRIPES) col_tiny += b1;
+            if (r1_nb > 0u && r1_nb < FX_TINY_BLOCKS) col_tiny += b1;
             r2_off += b2;
             bk_off += bk;
         }
@@ -395,7 +403,7 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
             uint32_t gc = f->group_count;
             bool striped = col->striped;
             bool small_in_meta = (col->r1_small_off + col->r1_small_size <= f->meta_size);
-            size_t extra_per_g = striped ? (2u * sizeof(uint64_t)) : 0u;
+            size_t extra_per_g = striped ? (4u * sizeof(uint64_t)) : 0u;
             size_t r1_inline = (!small_in_meta && col->r1_small_size) ? (size_t)col->r1_small_size : 0u;
             size_t sz = sizeof(fidx_reader) + (size_t)gc * (sizeof(fx_group_view) + extra_per_g) + r1_inline;
             fidx_reader *r = malloc(sz);
@@ -409,9 +417,11 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
             r->groups = gc ? (fx_group_view *)(r + 1) : NULL;
             uint8_t *tail = gc ? (uint8_t *)(r->groups + gc) : (uint8_t *)(r + 1);
             if (striped) {
-                r->cached_g_off[0] = gc ? (uint64_t *)(void *)tail : NULL;
-                r->cached_g_off[1] = gc ? (r->cached_g_off[0] + gc) : NULL;
-                tail += (size_t)gc * 2u * sizeof(uint64_t);
+                r->cached_g_fp_off[0]  = gc ? (uint64_t *)(void *)tail : NULL;
+                r->cached_g_fp_off[1]  = gc ? (r->cached_g_fp_off[0] + gc) : NULL;
+                r->cached_g_blk_off[0] = gc ? (r->cached_g_fp_off[1] + gc) : NULL;
+                r->cached_g_blk_off[1] = gc ? (r->cached_g_blk_off[0] + gc) : NULL;
+                tail += (size_t)gc * 4u * sizeof(uint64_t);
             }
             if (col->r1_small_size) {
                 if (small_in_meta) {
@@ -445,7 +455,7 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
                     cp += FX_GROUP_DESC;
                     uint8_t bb = (uint8_t)(r1_sb >> 24);
                     bool ex_pages = (r1_sb & FX_FLAG_EXACT_PAGES) != 0u;
-                    bool in_small = (!striped) || (r1_nb > 0u && r1_nb < FX_STRIPES);
+                    bool in_small = (!striped) || (r1_nb > 0u && r1_nb < FX_TINY_BLOCKS);
                     r->groups[g] = (fx_group_view){
                         .r1_off = in_small ? small_off : 0u,
                         .r2_off = r2_off,
@@ -472,10 +482,11 @@ void fidx_reader_close(fidx_reader *r)
 {
     if (!r) return;
     free(r->stripe_buf);
+    free(r->blk_buf);
     free(r);
 }
 
-/* Compute and cache exact byte offsets for stripe k in O(group_count) (~20 ns, zero alloc). */
+/* Compute and cache exact FP & BLK byte offsets for stripe k in O(group_count) (~25 ns, zero alloc). */
 static inline uint32_t stripe_slot(const fidx_reader *rc, uint32_t k)
 {
     fidx_reader *r = (fidx_reader *)(uintptr_t)rc;
@@ -484,32 +495,44 @@ static inline uint32_t stripe_slot(const fidx_reader *rc, uint32_t k)
     uint32_t slot = r->cache_next & 1u;
     r->cache_next ^= 1u;
     uint32_t gc = r->file->group_count;
-    uint64_t s_off = 0, s_len = 0;
+    uint64_t s_off = 0, s_fp_len = 0, s_blk_len = 0;
     for (uint32_t g = 0; g < gc; ++g) {
         uint32_t nb = r->groups[g].r1.nblocks;
-        if (nb < FX_STRIPES) continue;
+        if (nb < FX_TINY_BLOCKS) continue;
         uint32_t tblks = nb + 1u;
-        uint64_t bb = (uint64_t)fx_r1_bits(r->groups[g].blk_bits) * 8u;
+        uint8_t bb = r->groups[g].blk_bits;
+        uint64_t fp_b = (uint64_t)fx_fp_bits(bb) * 8u;
+        uint64_t bk_b = (uint64_t)bb * 8u;
         uint32_t s0 = fx_stripe_start(tblks, k);
         uint32_t s1 = fx_stripe_start(tblks, k + 1u);
-        s_off += (uint64_t)s0 * bb;
-        s_len += (uint64_t)(s1 - s0) * bb;
+        s_off += (uint64_t)s0 * (fp_b + bk_b);
+        uint64_t cnt = (uint64_t)(s1 - s0);
+        s_fp_len += cnt * fp_b;
+        s_blk_len += cnt * bk_b;
     }
-    uint64_t cur = s_off;
-    uint64_t *goff = r->cached_g_off[slot];
+    uint64_t cur_fp = s_off;
+    uint64_t cur_bk = s_off + s_fp_len;
+    uint64_t *gf = r->cached_g_fp_off[slot];
+    uint64_t *gb = r->cached_g_blk_off[slot];
     for (uint32_t g = 0; g < gc; ++g) {
-        goff[g] = cur;
+        gf[g] = cur_fp;
+        gb[g] = cur_bk;
         uint32_t nb = r->groups[g].r1.nblocks;
-        if (nb < FX_STRIPES) continue;
+        if (nb < FX_TINY_BLOCKS) continue;
         uint32_t tblks = nb + 1u;
         uint32_t s0 = fx_stripe_start(tblks, k);
         uint32_t s1 = fx_stripe_start(tblks, k + 1u);
-        if (s1 > s0)
-            cur += (uint64_t)(s1 - s0) * (uint64_t)fx_r1_bits(r->groups[g].blk_bits) * 8u;
+        if (s1 > s0) {
+            uint8_t bb = r->groups[g].blk_bits;
+            uint64_t cnt = (uint64_t)(s1 - s0);
+            cur_fp += cnt * (uint64_t)fx_fp_bits(bb) * 8u;
+            cur_bk += cnt * (uint64_t)bb * 8u;
+        }
     }
     r->cached_k[slot] = k;
     r->cached_s_off[slot] = s_off;
-    r->cached_s_end[slot] = s_off + s_len;
+    r->cached_s_fp_end[slot] = s_off + s_fp_len;
+    r->cached_s_end[slot] = s_off + s_fp_len + s_blk_len;
     return slot;
 }
 
@@ -517,6 +540,12 @@ static inline uint64_t stripe_byte_start(const fidx_reader *r, uint32_t k)
 {
     if (k >= FX_STRIPES) return r->col->r1_stripe_size;
     return r->cached_s_off[stripe_slot(r, k)];
+}
+
+static inline uint64_t stripe_fp_end(const fidx_reader *r, uint32_t k)
+{
+    if (k >= FX_STRIPES) return r->col->r1_stripe_size;
+    return r->cached_s_fp_end[stripe_slot(r, k)];
 }
 
 static inline uint64_t stripe_byte_end(const fidx_reader *r, uint32_t k)
@@ -557,13 +586,51 @@ static inline uint64_t ribbon2_query(const fidx_file *f, uint64_t r2_off,
     return out;
 }
 
-static inline uint64_t ribbon1_blk_rel_off(const fidx_reader *r, uint32_t group,
-                                           uint32_t tblks, size_t blk_bytes, uint32_t b)
+static inline uint64_t ribbon1_plane_rel_off(const fidx_reader *r, uint32_t group,
+                                             uint32_t tblks, size_t unit_bytes, uint32_t b,
+                                             bool is_blk)
 {
     uint32_t k = fx_block_stripe(tblks, b);
     uint32_t slot = stripe_slot(r, k);
     uint32_t local_b = b - fx_stripe_start(tblks, k);
-    return r->cached_g_off[slot][group] + (uint64_t)local_b * blk_bytes;
+    const uint64_t *goff = is_blk ? r->cached_g_blk_off[slot] : r->cached_g_fp_off[slot];
+    return goff[group] + (uint64_t)local_b * unit_bytes;
+}
+
+static bool load_three_units(const fidx_reader *r, uint64_t o0, uint64_t o1, uint64_t o2,
+                             size_t unit_bytes, uint8_t *tmp,
+                             const uint8_t **p0, const uint8_t **p1, const uint8_t **p2)
+{
+    if (r->stripe_buf &&
+        o0 >= r->win_off && o0 + unit_bytes <= r->win_off + r->win_len &&
+        o1 >= r->win_off && o1 + unit_bytes <= r->win_off + r->win_len &&
+        o2 >= r->win_off && o2 + unit_bytes <= r->win_off + r->win_len) {
+        *p0 = r->stripe_buf + (o0 - r->win_off);
+        *p1 = r->stripe_buf + (o1 - r->win_off);
+        *p2 = r->stripe_buf + (o2 - r->win_off);
+        return true;
+    }
+    if (r->blk_buf &&
+        o0 >= r->blk_win_off && o0 + unit_bytes <= r->blk_win_off + r->blk_win_len &&
+        o1 >= r->blk_win_off && o1 + unit_bytes <= r->blk_win_off + r->blk_win_len &&
+        o2 >= r->blk_win_off && o2 + unit_bytes <= r->blk_win_off + r->blk_win_len) {
+        *p0 = r->blk_buf + (o0 - r->blk_win_off);
+        *p1 = r->blk_buf + (o1 - r->blk_win_off);
+        *p2 = r->blk_buf + (o2 - r->blk_win_off);
+        return true;
+    }
+    if (o1 == o0 + unit_bytes && o2 == o1 + unit_bytes) {
+        if (!pread_all(r->file->fd, tmp, 3u * unit_bytes, r->col->r1_stripe_off + o0)) return false;
+    } else {
+        if (!pread_all(r->file->fd, tmp, unit_bytes, r->col->r1_stripe_off + o0) ||
+            !pread_all(r->file->fd, tmp + unit_bytes, unit_bytes, r->col->r1_stripe_off + o1) ||
+            !pread_all(r->file->fd, tmp + 2u * unit_bytes, unit_bytes, r->col->r1_stripe_off + o2))
+            return false;
+    }
+    *p0 = tmp;
+    *p1 = tmp + unit_bytes;
+    *p2 = tmp + 2u * unit_bytes;
+    return true;
 }
 
 static uint64_t exact_buckets_to_mask63(const fidx_reader *r, uint32_t group, uint64_t bmask)
@@ -597,7 +664,7 @@ static uint64_t exact_buckets_to_mask63(const fidx_reader *r, uint32_t group, ui
     return m63 & FX_ALL_BLOCKS;
 }
 
-/* Factorized early-abort 128-bit Ribbon probe (zero mmap, zero major page faults). */
+/* Factorized early-abort 128-bit Ribbon probe with progressive FP/BLK bit-plane separation. */
 static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t hash,
                                  bool canonical63)
 {
@@ -614,64 +681,85 @@ static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t 
     uint32_t b = s >> 6;
     unsigned sh = s & 63u;
     unsigned rsh = 63u - sh;
-    size_t blk_bytes = (size_t)(fp_bits + bb) * 8u;
 
-    uint8_t tmp[3u * 16u * 8u];
-    const uint8_t *b0, *b1, *b2;
-    if (!r->striped || gv->r1.nblocks < FX_STRIPES) {
-        /* Tier 1 (small col or tiny RG <256 blocks): already contiguous in RAM (0 syscalls!). */
-        b0 = r->r1_small + gv->r1_off + (size_t)b * blk_bytes;
-        b1 = b0 + blk_bytes;
-        b2 = b1 + blk_bytes;
+    bool tier1 = (!r->striped || gv->r1.nblocks < FX_TINY_BLOCKS);
+    uint8_t tmp_fp[3u * 10u * 8u];
+    const uint8_t *fp0, *fp1, *fp2;
+    uint32_t fp_base = 0u;
+    uint32_t tblks = gv->r1.nblocks + 1u;
+    uint32_t k0 = 0, slot0 = 0, s0 = 0, s_end = 0;
+
+    if (tier1) {
+        /* Tier 1 (small col or tiny RG <256 blocks): contiguous full blocks in RAM (0 syscalls!). */
+        size_t blk_bytes = (size_t)(fp_bits + bb) * 8u;
+        fp0 = r->r1_small + gv->r1_off + (size_t)b * blk_bytes;
+        fp1 = fp0 + blk_bytes;
+        fp2 = fp1 + blk_bytes;
+        fp_base = bb;
     } else {
-        uint32_t tblks = gv->r1.nblocks + 1u;
-        uint32_t k0 = fx_block_stripe(tblks, b);
-        uint32_t slot0 = stripe_slot(r, k0);
-        uint32_t s_end = fx_stripe_start(tblks, k0 + 1u);
-        uint64_t o0 = r->cached_g_off[slot0][group] +
-                      (uint64_t)(b - fx_stripe_start(tblks, k0)) * blk_bytes;
-        uint64_t o1 = (b + 1u < s_end) ? (o0 + blk_bytes)
-                                       : ribbon1_blk_rel_off(r, group, tblks, blk_bytes, b + 1u);
-        uint64_t o2 = (b + 2u < s_end) ? (o1 + blk_bytes)
-                                       : ribbon1_blk_rel_off(r, group, tblks, blk_bytes, b + 2u);
-        if (r->stripe_buf &&
-            o0 >= r->win_off && o0 + blk_bytes <= r->win_off + r->win_len &&
-            o1 >= r->win_off && o1 + blk_bytes <= r->win_off + r->win_len &&
-            o2 >= r->win_off && o2 + blk_bytes <= r->win_off + r->win_len) {
-            b0 = r->stripe_buf + (o0 - r->win_off);
-            b1 = r->stripe_buf + (o1 - r->win_off);
-            b2 = r->stripe_buf + (o2 - r->win_off);
-        } else if (o1 == o0 + blk_bytes && o2 == o1 + blk_bytes) {
-            if (!pread_all(r->file->fd, tmp, 3u * blk_bytes, r->col->r1_stripe_off + o0)) return FX_ALL_BLOCKS;
-            b0 = tmp; b1 = tmp + blk_bytes; b2 = tmp + 2u * blk_bytes;
-        } else {
-            if (!pread_all(r->file->fd, tmp, blk_bytes, r->col->r1_stripe_off + o0) ||
-                !pread_all(r->file->fd, tmp + blk_bytes, blk_bytes, r->col->r1_stripe_off + o1) ||
-                !pread_all(r->file->fd, tmp + 2u * blk_bytes, blk_bytes, r->col->r1_stripe_off + o2))
-                return FX_ALL_BLOCKS;
-            b0 = tmp; b1 = tmp + blk_bytes; b2 = tmp + 2u * blk_bytes;
-        }
+        /* Tier 2: progressive bit-plane layout -> load ONLY FP planes first! */
+        size_t fp_bytes = (size_t)fp_bits * 8u;
+        k0 = fx_block_stripe(tblks, b);
+        slot0 = stripe_slot(r, k0);
+        s0 = fx_stripe_start(tblks, k0);
+        s_end = fx_stripe_start(tblks, k0 + 1u);
+        uint64_t o0 = r->cached_g_fp_off[slot0][group] + (uint64_t)(b - s0) * fp_bytes;
+        uint64_t o1 = (b + 1u < s_end) ? (o0 + fp_bytes)
+                                       : ribbon1_plane_rel_off(r, group, tblks, fp_bytes, b + 1u, false);
+        uint64_t o2 = (b + 2u < s_end) ? (o1 + fp_bytes)
+                                       : ribbon1_plane_rel_off(r, group, tblks, fp_bytes, b + 2u, false);
+        if (!load_three_units(r, o0, o1, o2, fp_bytes, tmp_fp, &fp0, &fp1, &fp2))
+            return FX_ALL_BLOCKS;
     }
 
     /* Stage 1: top 4 fp planes (rejects 93.75% of misses in 4 POPCNTs). */
     uint32_t hi4 = 0;
     for (uint32_t k = 0; k < 4u; ++k)
-        hi4 |= (uint32_t)(ribbon_plane(b0, b1, b2, bb + fp_bits - 4u + k, sh, rsh, clo, chi) << k);
+        hi4 |= (uint32_t)(ribbon_plane(fp0, fp1, fp2, fp_base + fp_bits - 4u + k, sh, rsh, clo, chi) << k);
     if (hi4 != ((uint32_t)want_fp >> (fp_bits - 4u))) return 0u;
 
     /* Stage 2: remaining fp planes (rejects 99.6%-99.8% before touching blk_bits). */
     uint32_t lo_n = fp_bits - 4u;
     uint32_t lofp = 0;
     for (uint32_t k = 0; k < lo_n; ++k)
-        lofp |= (uint32_t)(ribbon_plane(b0, b1, b2, bb + k, sh, rsh, clo, chi) << k);
+        lofp |= (uint32_t)(ribbon_plane(fp0, fp1, fp2, fp_base + k, sh, rsh, clo, chi) << k);
     if (lofp != ((uint32_t)want_fp & ((1u << lo_n) - 1u))) return 0u;
 
     if (bb == 0u) return FX_ALL_BLOCKS;
 
     /* Stage 3: decode blk_bits tag (only executed on actual hits!). */
+    const uint8_t *bk0 = fp0, *bk1 = fp1, *bk2 = fp2;
+    uint8_t tmp_bk[3u * 6u * 8u];
+    if (!tier1) {
+        /* Lazy single adjacent pread of the stripe's BLK half on the first hit RG! */
+        fidx_reader *rw = (fidx_reader *)(uintptr_t)r;
+        if (rw->pending_blk_len > 0u && rw->blk_win_len == 0u) {
+            size_t blen = rw->pending_blk_len;
+            if (blen > rw->blk_buf_cap) {
+                uint8_t *nb = realloc(rw->blk_buf, blen);
+                if (nb) { rw->blk_buf = nb; rw->blk_buf_cap = blen; }
+            }
+            if (rw->blk_buf && blen <= rw->blk_buf_cap &&
+                pread_all(rw->file->fd, rw->blk_buf, blen, rw->col->r1_stripe_off + rw->pending_blk_off)) {
+                rw->blk_win_off = rw->pending_blk_off;
+                rw->blk_win_len = blen;
+            }
+            rw->pending_blk_len = 0u;
+        }
+        size_t bk_bytes = (size_t)bb * 8u;
+        uint32_t bslot0 = stripe_slot(r, k0);
+        uint64_t bo0 = r->cached_g_blk_off[bslot0][group] + (uint64_t)(b - s0) * bk_bytes;
+        uint64_t bo1 = (b + 1u < s_end) ? (bo0 + bk_bytes)
+                                        : ribbon1_plane_rel_off(r, group, tblks, bk_bytes, b + 1u, true);
+        uint64_t bo2 = (b + 2u < s_end) ? (bo1 + bk_bytes)
+                                        : ribbon1_plane_rel_off(r, group, tblks, bk_bytes, b + 2u, true);
+        if (!load_three_units(r, bo0, bo1, bo2, bk_bytes, tmp_bk, &bk0, &bk1, &bk2))
+            return FX_ALL_BLOCKS;
+    }
+
     uint32_t tag = 0;
     for (uint32_t k = 0; k < bb; ++k)
-        tag |= (uint32_t)(ribbon_plane(b0, b1, b2, k, sh, rsh, clo, chi) << k);
+        tag |= (uint32_t)(ribbon_plane(bk0, bk1, bk2, k, sh, rsh, clo, chi) << k);
 
     uint32_t B = fx_num_buckets(bb);
     uint64_t all_B = (UINT64_C(1) << B) - UINT64_C(1);
@@ -778,17 +866,20 @@ fidx_status fidx_probe_groups(const fidx_reader *rc, const fidx_prepared_key *ke
         return FIDX_OK;
     }
 
-    /* Single-threaded 1-pread synchronous stripe load for striped columns (>256 KiB):
-     * Seed-invariant start positions guarantee 100% of full RGs (ANY seed!) map to
-     * [min_k..max_k] (~25-50 KiB contiguous) -> 1 pread(), 0 seed>1 seeks, 0 page faults! */
+    /* Single-threaded progressive stripe load for striped columns (>256 KiB):
+     * - Single-stripe (min_k == max_k): 1 pread of ONLY FP planes (-25% to -40% bytes on misses!),
+     *   with adjacent BLK half lazily loaded ONLY if an RG hits (0 disk seek, 0 preads on miss!).
+     * - Multi-stripe (min_k < max_k): 1 contiguous pread covering [min_k..max_k]. */
     fidx_reader *r = (fidx_reader *)(uintptr_t)rc;
+    r->pending_blk_len = 0u;
+    r->blk_win_len = 0u;
     if (count > 1u && r->striped) {
         uint64_t pos_mix = fx_mix64(key->hash);
         uint32_t min_k = FX_STRIPES, max_k = 0;
         for (uint32_t i = 0; i < count; ++i) {
             uint32_t g = first_group + i;
             const fx_group_view *gv = &r->groups[g];
-            if (r->file->rows[g] < FIDX_MIN_ROWS || gv->r1.nblocks < FX_STRIPES)
+            if (r->file->rows[g] < FIDX_MIN_ROWS || gv->r1.nblocks < FX_TINY_BLOCKS)
                 continue;
             uint32_t s = fx_ribbon_start(pos_mix, gv->r1.nblocks);
             uint32_t tblks = gv->r1.nblocks + 1u;
@@ -800,7 +891,15 @@ fidx_status fidx_probe_groups(const fidx_reader *rc, const fidx_prepared_key *ke
         }
         if (min_k <= max_k) {
             uint64_t w_off = stripe_byte_start(r, min_k);
-            uint64_t w_end = stripe_byte_end(r, max_k);
+            uint64_t w_end;
+            if (min_k == max_k) {
+                w_end = stripe_fp_end(r, min_k);
+                uint64_t full_end = stripe_byte_end(r, min_k);
+                r->pending_blk_off = w_end;
+                r->pending_blk_len = (size_t)(full_end - w_end);
+            } else {
+                w_end = stripe_byte_end(r, max_k);
+            }
             size_t w_len = (size_t)(w_end - w_off);
             if (w_len > 0u) {
                 if (w_len > r->stripe_buf_cap) {
