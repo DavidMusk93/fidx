@@ -24,7 +24,7 @@ const SECRET = new Uint8Array([
 export const SECTION_META = {
   1: { name: "ROWS",     label: "Row Counts",                       color: "#38bdf8" },
   2: { name: "COLUMNS",  label: "Columns Catalog",                  color: "#818cf8" },
-  3: { name: "RIBBON1",  label: "512-Stripe FP/BLK Ribbon (8..15b)", color: "#10b981" },
+  3: { name: "RIBBON1",  label: "256-Stripe FP/BLK Ribbon (8..15b)", color: "#10b981" },
   4: { name: "RIBBON2",  label: "128b Ribbon 4..64b (fp1|mask)",    color: "#f59e0b" },
   5: { name: "BUCKETS",  label: "Delta+Varint Page Bounds",         color: "#ec4899" },
   6: { name: "PAGE_MAP", label: "LZ4 Parquet Page Map",             color: "#a855f7" },
@@ -270,34 +270,34 @@ export class FidxFileView {
         if (inSmall) { gv.f1Off = curSmall; curSmall += gv.b1; }
       }
       if (col.striped) {
-        col.stripeOff = new Array(513);
-        col.gStripeFpOff = new Array(groupCount * 512);
-        col.gStripeBlkOff = new Array(groupCount * 512);
+        col.stripeOff = new Array(257);
+        col.gStripeFpOff = new Array(groupCount * 256);
+        col.gStripeBlkOff = new Array(groupCount * 256);
         let cur = 0;
-        for (let k = 0; k < 512; k++) {
+        for (let k = 0; k < 256; k++) {
           col.stripeOff[k] = cur;
           for (let g = 0; g < groupCount; g++) {
-            col.gStripeFpOff[g * 512 + k] = cur;
+            col.gStripeFpOff[g * 256 + k] = cur;
             const nb = col.groups[g].f1.nblocks;
             if (nb < 256) continue;
             const tblks = nb + 1;
-            const s0 = Math.floor((k * tblks) / 512);
-            const s1 = Math.floor(((k + 1) * tblks) / 512);
+            const s0 = Math.floor((k * tblks) / 256);
+            const s1 = Math.floor(((k + 1) * tblks) / 256);
             const fpB = col.groups[g].f1.rBits - col.groups[g].blkBits;
             if (s1 > s0) cur += (s1 - s0) * fpB * 8;
           }
           for (let g = 0; g < groupCount; g++) {
-            col.gStripeBlkOff[g * 512 + k] = cur;
+            col.gStripeBlkOff[g * 256 + k] = cur;
             const nb = col.groups[g].f1.nblocks;
             const bb = col.groups[g].blkBits;
             if (nb < 256 || bb === 0) continue;
             const tblks = nb + 1;
-            const s0 = Math.floor((k * tblks) / 512);
-            const s1 = Math.floor(((k + 1) * tblks) / 512);
+            const s0 = Math.floor((k * tblks) / 256);
+            const s1 = Math.floor(((k + 1) * tblks) / 256);
             if (s1 > s0) cur += (s1 - s0) * bb * 8;
           }
         }
-        col.stripeOff[512] = cur;
+        col.stripeOff[256] = cur;
       }
       if (col.striped) t1aOff += col.smallSize; else t1bOff += col.smallSize;
       t2Off += col.stripeSize;
@@ -416,10 +416,10 @@ export class FidxFileView {
       if (bb > 0) blk6 = evalPlanes(win0, win1, win2, 0, bb);
     } else {
       const planeOff = (blk, unitBytes, isBlk) => {
-        const k = Math.floor(((blk + 1) * 512 - 1) / tblks1);
-        const localB = blk - Math.floor((k * tblks1) / 512);
+        const k = Math.floor(((blk + 1) * 256 - 1) / tblks1);
+        const localB = blk - Math.floor((k * tblks1) / 256);
         const tbl = isBlk ? col.gStripeBlkOff : col.gStripeFpOff;
-        return col.colR1Base + tbl[groupIdx * 512 + k] + localB * unitBytes;
+        return col.colR1Base + tbl[groupIdx * 256 + k] + localB * unitBytes;
       };
       const fpBytes = fpBits * 8;
       const fp0 = await this.read(planeOff(b1, fpBytes, false), fpBytes);
@@ -435,7 +435,7 @@ export class FidxFileView {
       }
     }
     let bumpedHit = false;
-    if (gotFp !== fp9 && gv.bumpCount > 0) {
+    if (gv.bumpCount > 0) {
       const bmpBytes = await this.read(gv.bumpOff, gv.bumpCount * 10);
       let lo = 0, hi = gv.bumpCount;
       while (lo < hi) {

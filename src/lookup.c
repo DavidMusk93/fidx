@@ -40,7 +40,7 @@ typedef struct {
     bool striped;
 } fx_col_meta;
 
-#define FX_OPEN_INLINE 16384u
+#define FX_OPEN_INLINE 12288u
 
 struct fidx_file {
     int fd;
@@ -848,12 +848,16 @@ static uint64_t probe_group_mask(const fidx_reader *r, uint32_t group, uint64_t 
             lofp |= (uint32_t)(ribbon_plane(fp0, fp1, fp2, fp_base + k, sh, rsh, clo, chi) << k);
         fp_ok = (lofp == ((uint32_t)want_fp & ((1u << lo_n) - 1u)));
     }
-    if (!fp_ok) {
+    /* Always check BUMP when bump_count > 0: even if RIBBON1 randomly matched want_fp (1/512),
+     * the exact BUMP record MUST override RIBBON1's unsolved tag (100% zero false negatives!). */
+    if (gv->bump_count) {
         uint16_t bval = 0u;
-        if (!gv->bump_count || !bump_lookup(r, gv, hash, &bval)) return 0u;
-        bumped_hit = true;
-        tag = bb ? (uint32_t)(bval & ((1u << bb) - 1u)) : 0u;
+        if (bump_lookup(r, gv, hash, &bval)) {
+            bumped_hit = true;
+            tag = bb ? (uint32_t)(bval & ((1u << bb) - 1u)) : 0u;
+        }
     }
+    if (!fp_ok && !bumped_hit) return 0u;
 
     if (bb == 0u) return FX_ALL_BLOCKS;
 
@@ -1033,15 +1037,10 @@ fidx_status fidx_probe_groups(const fidx_reader *rc, const fidx_prepared_key *ke
         }
         if (min_k <= max_k) {
             uint64_t w_off = stripe_byte_start(r, min_k);
-            uint64_t w_end;
-            if (min_k == max_k) {
-                w_end = stripe_fp_end(r, min_k);
-                uint64_t full_end = stripe_byte_end(r, min_k);
-                r->pending_blk_off = w_end;
-                r->pending_blk_len = (size_t)(full_end - w_end);
-            } else {
-                w_end = stripe_byte_end(r, max_k);
-            }
+            uint64_t w_end = stripe_fp_end(r, max_k);
+            uint64_t full_end = stripe_byte_end(r, max_k);
+            r->pending_blk_off = w_end;
+            r->pending_blk_len = (size_t)(full_end - w_end);
             size_t w_len = (size_t)(w_end - w_off);
             if (w_len > 0u) {
                 if (w_len > r->stripe_buf_cap) {

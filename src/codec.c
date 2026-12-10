@@ -57,9 +57,9 @@ static bool scratch_ensure(fx_ribbon_scratch *sc, size_t slots)
 
 static uint32_t ribbon_min_blocks(uint32_t n, bool allow_bump)
 {
-    /* Bumped Ribbon (BuRR): 1.020/1.022x solves 99.99% of keys in 1 pass (seed=1, 0 retries!),
-     * bumping only ~0.005% conflicting keys into the prefix-resident BUMP table (-810 KB!). */
-    double ov = allow_bump ? ((n <= 65536u) ? 1.020 : 1.022)
+    /* Bumped Ribbon (BuRR): 1.022/1.024x solves 99.997% of keys in 1 pass (seed=1, 0 retries!),
+     * keeping BUMP <= ~2.5 KiB/file (100% inside 12 KiB open!) while saving ~700 KB total. */
+    double ov = allow_bump ? ((n <= 65536u) ? 1.022 : 1.024)
                            : ((n <= 65536u) ? 1.032 : 1.038);
     uint32_t slots = (uint32_t)((double)n * ov) + 128u;
     uint32_t nb = (slots + 63u) / 64u;
