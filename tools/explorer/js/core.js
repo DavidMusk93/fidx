@@ -237,12 +237,15 @@ export class FidxFileView {
       totalSmall += smallSize;
       columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2, striped, smallSize, stripeSize });
     }
-    let t1Off = sF1 ? sF1.offset : 0;
-    let t2Off = t1Off + totalSmall;
+    let totalTiny = 0;
+    for (const col of columns) if (col.striped) totalTiny += col.smallSize;
+    let t1aOff = sF1 ? sF1.offset : 0;
+    let t1bOff = t1aOff + totalTiny;
+    let t2Off = t1aOff + totalSmall;
     for (const col of columns) {
-      col.colSmallBase = t1Off;
+      col.colSmallBase = col.striped ? t1aOff : t1bOff;
       col.colR1Base = t2Off;
-      let curSmall = t1Off;
+      let curSmall = col.colSmallBase;
       for (const gv of col.groups) {
         const inSmall = !col.striped || (gv.f1.nblocks > 0 && gv.f1.nblocks < 256);
         if (inSmall) { gv.f1Off = curSmall; curSmall += gv.b1; }
@@ -265,7 +268,7 @@ export class FidxFileView {
         }
         col.stripeOff[256] = cur;
       }
-      t1Off += col.smallSize;
+      if (col.striped) t1aOff += col.smallSize; else t1bOff += col.smallSize;
       t2Off += col.stripeSize;
     }
     return { name: this.name, size: this.size, magic, version, flags, secCount, sourceId,

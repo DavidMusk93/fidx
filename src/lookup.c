@@ -148,9 +148,9 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     size_t fsize = (size_t)st.st_size;
     size_t body = fsize - FX_CRC_BYTES;
 
-    /* 1 single pread of up to 64 KiB captures header + sections + ROWS + COLUMNS + Tier 1
-     * (all small cols like domain + all tiny RGs <256 blocks!) with zero mmap/munmap! */
-    size_t init_read = fsize < 65536u ? fsize : 65536u;
+    /* 1 single pread of up to 8 KiB captures header + sections + ROWS + COLUMNS + Tier 1a
+     * (all tiny RGs <256 blocks from striped cols!) with zero wasted copy of unused small cols! */
+    size_t init_read = fsize < 8192u ? fsize : 8192u;
     uint8_t *mbuf = malloc(init_read);
     if (!mbuf) { close(fd); return FIDX_NOMEM; }
     if (!pread_all(fd, mbuf, init_read, 0u)) { free(mbuf); close(fd); return FIDX_IO; }
@@ -301,34 +301,23 @@ fidx_status fidx_open(fidx_file **out, const char *path,
         fidx_close(f); return FIDX_CORRUPT;
     }
 
-    /* Assign Tier 1 (small/tiny prefix) and Tier 2 (256-stripe body) offsets inside RIBBON1. */
-    uint64_t t1_off = s_r1->offset;
-    uint64_t t2_off = s_r1->offset + total_small;
+    /* Assign Tier 1a (tiny RGs from striped cols), Tier 1b (small cols), and Tier 2 (256-stripe body). */
+    uint64_t total_tiny = 0;
+    for (uint32_t c = 0; c < cc; ++c)
+        if (f->cols[c].striped) total_tiny += f->cols[c].r1_small_size;
+    uint64_t t1a_off = s_r1->offset;
+    uint64_t t1b_off = s_r1->offset + total_tiny;
+    uint64_t t2_off  = s_r1->offset + total_small;
     for (uint32_t c = 0; c < cc; ++c) {
-        f->cols[c].r1_small_off = t1_off;
-        t1_off += f->cols[c].r1_small_size;
+        if (f->cols[c].striped) {
+            f->cols[c].r1_small_off = t1a_off;
+            t1a_off += f->cols[c].r1_small_size;
+        } else {
+            f->cols[c].r1_small_off = t1b_off;
+            t1b_off += f->cols[c].r1_small_size;
+        }
         f->cols[c].r1_stripe_off = t2_off;
         t2_off += f->cols[c].r1_stripe_size;
-    }
-
-    /* If Tier 1 fits within 256 KiB and wasn't already covered by init_read, load it once. */
-    uint64_t small_end = s_r1->offset + total_small;
-    if (small_end > f->meta_size && small_end <= 262144u) {
-        uintptr_t old_addr = (uintptr_t)f->meta_buf;
-        uint8_t *nb = realloc(f->meta_buf, (size_t)small_end);
-        if (!nb) { fidx_close(f); return FIDX_NOMEM; }
-        f->meta_buf = nb;
-        if (!pread_all(f->fd, f->meta_buf + f->meta_size, (size_t)small_end - f->meta_size, f->meta_size)) {
-            fidx_close(f); return FIDX_IO;
-        }
-        f->meta_size = (size_t)small_end;
-        if ((uintptr_t)nb != old_addr) {
-            f->rows = (const uint32_t *)(const void *)(f->meta_buf + s_rows->offset);
-            for (uint32_t c = 0; c < cc; ++c) {
-                f->cols[c].name = (const char *)(nb + ((uintptr_t)f->cols[c].name - old_addr));
-                f->cols[c].desc_ptr = nb + ((uintptr_t)f->cols[c].desc_ptr - old_addr);
-            }
-        }
     }
 
     *out = f;
