@@ -750,12 +750,14 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
               write_all(fd, sec_raw, (size_t)sc * FX_SEC_ENTRY, &crc);
     if (ok && rows_bytes) ok = write_all(fd, (const uint8_t *)rows, (size_t)rows_bytes, &crc);
     if (ok && col_sec.n) ok = write_all(fd, col_sec.p, col_sec.n, &crc);
-    /* Write RIBBON1:
-     * - Columns <= FX_STRIPE_MIN (256 KiB, e.g. domain): write contiguously per group (zero stripe math!).
-     * - Large columns (> 256 KiB): write in 256 proportional stripes -> 1 contiguous disk read per file! */
+    /* Write RIBBON1 in two contiguous tiers (zero extra bytes, zero random seeks for tiny RGs!):
+     * Tier 1 (prefix, right after COLUMNS): all small cols (<=256 KiB) + all tiny RGs (<256 blocks)
+     *         from striped cols -> captured in 1 single pread() by fidx_open()!
+     * Tier 2 (striped body): 256 proportional stripes across ONLY full RGs (>=256 blocks) per col! */
     uint8_t *wbuf = malloc(65536u);
     size_t *g_off = groups ? malloc((size_t)groups * sizeof(*g_off)) : NULL;
     if (!wbuf || (groups && !g_off)) ok = false;
+    /* Tier 1: contiguous prefix (small columns + tiny RGs from striped columns) */
     for (size_t i = 0; ok && i < column_count; ++i) {
         fidx_col_writer *w = sorted[i];
         if (!w->fuse1.n) continue;
@@ -763,6 +765,18 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
             ok = write_all(fd, w->fuse1.p, w->fuse1.n, &crc);
             continue;
         }
+        size_t pos = 0;
+        for (uint32_t g = 0; ok && g < groups; ++g) {
+            size_t b1 = fx_ribbon_bytes(w->layouts[g].r1.nblocks, fx_r1_bits(w->layouts[g].blk_bits));
+            if (w->layouts[g].r1.nblocks > 0u && w->layouts[g].r1.nblocks < FX_STRIPES)
+                ok = write_all(fd, w->fuse1.p + pos, b1, &crc);
+            pos += b1;
+        }
+    }
+    /* Tier 2: 256 proportional stripes of full RGs (>= FX_STRIPES blocks) per striped column */
+    for (size_t i = 0; ok && i < column_count; ++i) {
+        fidx_col_writer *w = sorted[i];
+        if (w->fuse1.n <= FX_STRIPE_MIN) continue;
         size_t pos = 0;
         for (uint32_t g = 0; g < groups; ++g) {
             g_off[g] = pos;
@@ -772,7 +786,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         for (uint32_t k = 0; ok && k < FX_STRIPES; ++k) {
             for (uint32_t g = 0; ok && g < groups; ++g) {
                 uint32_t nb = w->layouts[g].r1.nblocks;
-                if (!nb) continue;
+                if (nb < FX_STRIPES) continue;
                 uint32_t tblks = nb + 1u;
                 uint32_t s0 = fx_stripe_start(tblks, k);
                 uint32_t s1 = fx_stripe_start(tblks, k + 1u);

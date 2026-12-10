@@ -202,7 +202,8 @@ export class FidxFileView {
 
     const colBytes = sCols ? await this.read(sCols.offset, sCols.size) : new Uint8Array(0);
     const columns = [];
-    let cp = 0, f1Off = sF1 ? sF1.offset : 0, f2Off = sF2 ? sF2.offset : 0, bkOff = sBk ? sBk.offset : 0;
+    let cp = 0, f2Off = sF2 ? sF2.offset : 0, bkOff = sBk ? sBk.offset : 0;
+    let totalSmall = 0;
     for (let c = 0; c < colCount; c++) {
       const seed = u64(colBytes, cp), nlen = u16(colBytes, cp + 8), plen = u16(colBytes, cp + 10), cflags = u32(colBytes, cp + 12);
       cp += 24;
@@ -210,8 +211,7 @@ export class FidxFileView {
       const pipelineText = td.decode(colBytes.subarray(cp, cp + plen)); cp += plen;
       const pipeline = parsePipeline(pipelineText);
       const groups = [];
-      let colF1 = 0, colF2 = 0;
-      const colR1Base = f1Off;
+      let colF1 = 0, colTiny = 0, colF2 = 0;
       for (let g = 0; g < groupCount; g++) {
         const nb1 = u32(colBytes, cp), sb1 = u32(colBytes, cp + 4);
         const blkBits = sb1 >>> 24;
@@ -227,29 +227,46 @@ export class FidxFileView {
         const b2 = ribbonBytes(f2.nblocks, f2.rBits);
         const bk = exactPages ? ((1 << blkBits) - 1) * 4 : 0;
         groups.push({ group: g, rows: rows[g], blkBits, exactPages, f1, f2,
-                      f1Off, f2Off, bkOff, b1: b1Each, b2 });
-        f1Off += b1Each; f2Off += b2; bkOff += bk; colF1 += b1Each; colF2 += b2;
+                      f1Off: 0, f2Off, bkOff, b1: b1Each, b2 });
+        f2Off += b2; bkOff += bk; colF1 += b1Each; colF2 += b2;
+        if (nb1 > 0 && nb1 < 256) colTiny += b1Each;
       }
       const striped = colF1 > 262144;
-      const stripeOff = striped ? new Array(257) : null;
-      const gStripeOff = striped ? new Array(groupCount * 256) : null;
-      if (striped) {
+      const smallSize = striped ? colTiny : colF1;
+      const stripeSize = striped ? (colF1 - colTiny) : 0;
+      totalSmall += smallSize;
+      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2, striped, smallSize, stripeSize });
+    }
+    let t1Off = sF1 ? sF1.offset : 0;
+    let t2Off = t1Off + totalSmall;
+    for (const col of columns) {
+      col.colSmallBase = t1Off;
+      col.colR1Base = t2Off;
+      let curSmall = t1Off;
+      for (const gv of col.groups) {
+        const inSmall = !col.striped || (gv.f1.nblocks > 0 && gv.f1.nblocks < 256);
+        if (inSmall) { gv.f1Off = curSmall; curSmall += gv.b1; }
+      }
+      if (col.striped) {
+        col.stripeOff = new Array(257);
+        col.gStripeOff = new Array(groupCount * 256);
         let cur = 0;
         for (let k = 0; k < 256; k++) {
-          stripeOff[k] = cur;
+          col.stripeOff[k] = cur;
           for (let g = 0; g < groupCount; g++) {
-            gStripeOff[g * 256 + k] = cur;
-            const nb = groups[g].f1.nblocks;
-            if (!nb) continue;
+            col.gStripeOff[g * 256 + k] = cur;
+            const nb = col.groups[g].f1.nblocks;
+            if (nb < 256) continue;
             const tblks = nb + 1;
             const s0 = Math.floor((k * tblks) / 256);
             const s1 = Math.floor(((k + 1) * tblks) / 256);
-            if (s1 > s0) cur += (s1 - s0) * groups[g].f1.rBits * 8;
+            if (s1 > s0) cur += (s1 - s0) * col.groups[g].f1.rBits * 8;
           }
         }
-        stripeOff[256] = cur;
+        col.stripeOff[256] = cur;
       }
-      columns.push({ index: c, name, pipelineText, pipeline, seed, flags: cflags, groups, colF1, colF2, colR1Base, striped, stripeOff, gStripeOff });
+      t1Off += col.smallSize;
+      t2Off += col.stripeSize;
     }
     return { name: this.name, size: this.size, magic, version, flags, secCount, sourceId,
              bodySize, groupCount, colCount, expectedCrc, sections, byType, rows, columns, view: this };
@@ -315,7 +332,7 @@ export class FidxFileView {
     const tblks1 = gv.f1.nblocks + 1;
     const r1BlkBytes = r1Bits * 8;
     const r1BlkOff = blk => {
-      if (!col.striped) return gv.f1Off + blk * r1BlkBytes;
+      if (!col.striped || gv.f1.nblocks < 256) return gv.f1Off + blk * r1BlkBytes;
       const k = Math.floor(((blk + 1) * 256 - 1) / tblks1);
       const localB = blk - Math.floor((k * tblks1) / 256);
       return col.colR1Base + col.gStripeOff[groupIdx * 256 + k] + localB * r1BlkBytes;
