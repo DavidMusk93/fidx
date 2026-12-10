@@ -178,7 +178,7 @@ static void emit_key(uint64_t h, uint64_t mask, uint8_t blk_bits, uint32_t fp_bi
         }
         (*kv2)[(*multi)++] = (fx_kv64){h, (fx_fp1(h) << B) | r2_mask};
     }
-    kv1[(*distinct)++] = (fx_kv16){h, (uint16_t)((fx_fp(h, fp_bits) << blk_bits) | (tag & tag_mask))};
+    kv1[(*distinct)++] = (fx_kv16){h, (uint16_t)(((uint32_t)fx_fp(h, fp_bits) << blk_bits) | (tag & tag_mask))};
 }
 
 static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint32_t group_rows,

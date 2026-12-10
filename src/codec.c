@@ -6,6 +6,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define FX_VECTOR_SOLVE 1
+#define FX_VPOPCNT __attribute__((target("avx512f,avx512vpopcntdq")))
+#endif
+
 bool fx_buf_grow(fx_buf *b, size_t extra)
 {
     if (extra > SIZE_MAX - b->n) return false;
@@ -57,6 +63,79 @@ static uint32_t ribbon_min_blocks(uint32_t n)
     uint32_t slots = (uint32_t)((double)n * ov) + 128u;
     uint32_t nb = (slots + 63u) / 64u;
     return nb < 3u ? 3u : nb;
+}
+
+#ifdef FX_VECTOR_SOLVE
+/* Solve eight independent 64-bit planes of the same pivot row together. */
+static inline FX_VPOPCNT __m512i ribbon_solve_lanes(__m512i lo, __m512i hi,
+                                                   __m512i clo, __m512i chi, __m512i rhs)
+{
+    __m512i masked = _mm512_xor_si512(_mm512_and_si512(lo, clo), _mm512_and_si512(hi, chi));
+    __m512i parity = _mm512_xor_si512(_mm512_popcnt_epi64(masked), rhs);
+    return _mm512_or_si512(lo, _mm512_and_si512(parity, _mm512_set1_epi64(1)));
+}
+
+static FX_VPOPCNT void ribbon_backsub16_vector(uint64_t *blocks, uint32_t nblocks, uint32_t r_bits,
+                                              const uint64_t *rlo, const uint64_t *rhi, const uint16_t *rval)
+{
+    const __m512i shifts0 = _mm512_setr_epi64(0, 1, 2, 3, 4, 5, 6, 7);
+    const __m512i shifts1 = _mm512_setr_epi64(8, 9, 10, 11, 12, 13, 14, 15);
+    const __mmask8 mask0 = (__mmask8)((1u << (r_bits > 8u ? 8u : r_bits)) - 1u);
+    const __mmask8 mask1 = (__mmask8)((1u << (r_bits > 8u ? r_bits - 8u : 0u)) - 1u);
+    __m512i lo0 = _mm512_setzero_si512(), hi0 = lo0, lo1 = lo0, hi1 = lo0;
+    for (uint32_t b = nblocks; b > 0u; --b) {
+        uint32_t base_row = (b - 1u) << 6;
+        for (uint32_t bit = 64u; bit > 0u; --bit) {
+            uint32_t row = base_row + bit - 1u;
+            hi0 = _mm512_or_si512(_mm512_slli_epi64(hi0, 1), _mm512_srli_epi64(lo0, 63));
+            hi1 = _mm512_or_si512(_mm512_slli_epi64(hi1, 1), _mm512_srli_epi64(lo1, 63));
+            lo0 = _mm512_slli_epi64(lo0, 1);
+            lo1 = _mm512_slli_epi64(lo1, 1);
+            uint64_t pivot = rlo[row];
+            if (pivot != 0u) {
+                __m512i clo = _mm512_set1_epi64((int64_t)pivot);
+                __m512i chi = _mm512_set1_epi64((int64_t)rhi[row]);
+                __m512i rhs = _mm512_set1_epi64(rval[row]);
+                lo0 = ribbon_solve_lanes(lo0, hi0, clo, chi, _mm512_srlv_epi64(rhs, shifts0));
+                lo1 = ribbon_solve_lanes(lo1, hi1, clo, chi, _mm512_srlv_epi64(rhs, shifts1));
+            }
+        }
+        uint64_t *dst = blocks + (size_t)(b - 1u) * r_bits;
+        _mm512_mask_storeu_epi64(dst, mask0, lo0);
+        if (mask1) _mm512_mask_storeu_epi64(dst + 8, mask1, lo1);
+    }
+}
+#endif
+
+static void ribbon_backsub16_scalar(uint64_t *blocks, uint32_t nblocks, uint32_t r_bits,
+                                    const uint64_t *rlo, const uint64_t *rhi, const uint16_t *rval)
+{
+    uint64_t slo[16] = {0}, shi[16] = {0};
+    for (uint32_t b = nblocks; b > 0u; --b) {
+        uint32_t base_row = (b - 1u) << 6;
+        for (uint32_t bit = 64u; bit > 0u; --bit) {
+            uint32_t row = base_row + bit - 1u;
+            uint64_t clo = rlo[row];
+            if (clo == 0u) {
+                for (uint32_t j = 0; j < r_bits; ++j) {
+                    shi[j] = (shi[j] << 1) | (slo[j] >> 63);
+                    slo[j] <<= 1;
+                }
+                continue;
+            }
+            uint64_t chi = rhi[row];
+            uint32_t v = rval[row];
+            for (uint32_t j = 0; j < r_bits; ++j) {
+                uint64_t nh = (shi[j] << 1) | (slo[j] >> 63);
+                uint64_t nl = slo[j] << 1;
+                uint64_t sol = (uint64_t)((v >> j) & 1u) ^
+                               (uint64_t)__builtin_parityll((nl & clo) ^ (nh & chi));
+                shi[j] = nh;
+                slo[j] = nl | sol;
+            }
+        }
+        memcpy(blocks + (size_t)(b - 1u) * r_bits, slo, (size_t)r_bits * sizeof(uint64_t));
+    }
 }
 
 /* Generic 128-bit Ribbon builder for 1..16-bit primary payload (block-level back-sub). */
@@ -124,33 +203,13 @@ bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
         }
         memset(blocks + (size_t)nblocks * r_bits, 0, (size_t)r_bits * sizeof(*blocks));
 
-        /* Block-level back-substitution: after 64 left-shifts (bit 63..0), slo[j] IS blocks[b*r_bits+j]! */
-        uint64_t slo[16] = {0}, shi[16] = {0};
-        for (uint32_t b = nblocks; b > 0u; --b) {
-            uint32_t base_row = (b - 1u) << 6;
-            for (uint32_t bit = 64u; bit > 0u; --bit) {
-                uint32_t row = base_row + bit - 1u;
-                uint64_t clo = rlo[row];
-                if (clo == 0u) {
-                    for (uint32_t j = 0; j < r_bits; ++j) {
-                        shi[j] = (shi[j] << 1) | (slo[j] >> 63);
-                        slo[j] <<= 1;
-                    }
-                    continue;
-                }
-                uint64_t chi = rhi[row];
-                uint16_t v = rval[row];
-                for (uint32_t j = 0; j < r_bits; ++j) {
-                    uint64_t nh = (shi[j] << 1) | (slo[j] >> 63);
-                    uint64_t nl = slo[j] << 1;
-                    uint64_t sol = ((uint64_t)((v >> j) & 1u)) ^
-                                   (uint64_t)__builtin_parityll((nl & clo) ^ (nh & chi));
-                    shi[j] = nh;
-                    slo[j] = nl | sol;
-                }
-            }
-            memcpy(blocks + (size_t)(b - 1u) * r_bits, slo, (size_t)r_bits * sizeof(uint64_t));
-        }
+        /* After 64 left shifts the low word of each plane is the output block. */
+#ifdef FX_VECTOR_SOLVE
+        if (__builtin_cpu_supports("avx512vpopcntdq"))
+            ribbon_backsub16_vector(blocks, nblocks, r_bits, rlo, rhi, rval);
+        else
+#endif
+            ribbon_backsub16_scalar(blocks, nblocks, r_bits, rlo, rhi, rval);
         if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
         *blocks_out = blocks;
         *desc_out = (fx_ribbon_desc){nblocks, seed};
