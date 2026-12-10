@@ -10,6 +10,7 @@
 #include <immintrin.h>
 #define FX_VECTOR_SOLVE 1
 #define FX_VPOPCNT __attribute__((target("avx512f,avx512vpopcntdq")))
+#define FX_SHANI   __attribute__((target("sha,sse4.1")))
 #endif
 
 bool fx_buf_grow(fx_buf *b, size_t extra)
@@ -360,18 +361,19 @@ typedef struct {
 
 static inline uint32_t rotr32(uint32_t x, unsigned n) { return (x >> n) | (x << (32u - n)); }
 
-static void sha256_block(fx_sha256 *ctx, const uint8_t b[64])
+static const uint32_t fx_sha256_k[64] = {
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+};
+
+static void sha256_block_scalar(fx_sha256 *ctx, const uint8_t b[64])
 {
-    static const uint32_t k[64] = {
-        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
-        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
-        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
-        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
-        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
-        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
-        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
-        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
-    };
     uint32_t w[64];
     for (unsigned i = 0; i < 16u; ++i)
         w[i] = ((uint32_t)b[4 * i] << 24) | ((uint32_t)b[4 * i + 1] << 16) |
@@ -386,7 +388,7 @@ static void sha256_block(fx_sha256 *ctx, const uint8_t b[64])
     for (unsigned i = 0; i < 64u; ++i) {
         uint32_t S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
         uint32_t ch = (e & f) ^ ((~e) & g);
-        uint32_t t1 = h + S1 + ch + k[i] + w[i];
+        uint32_t t1 = h + S1 + ch + fx_sha256_k[i] + w[i];
         uint32_t S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
         uint32_t maj = (a & bb) ^ (a & c) ^ (bb & c);
         uint32_t t2 = S0 + maj;
@@ -395,6 +397,118 @@ static void sha256_block(fx_sha256 *ctx, const uint8_t b[64])
     }
     ctx->s[0] += a; ctx->s[1] += bb; ctx->s[2] += c; ctx->s[3] += d;
     ctx->s[4] += e; ctx->s[5] += f; ctx->s[6] += g; ctx->s[7] += h;
+}
+
+#ifdef FX_VECTOR_SOLVE
+static FX_SHANI void sha256_blocks_shani(fx_sha256 *ctx, const uint8_t *p, size_t blocks)
+{
+    __m128i tmp = _mm_loadu_si128((const __m128i *)(const void *)(ctx->s + 0));
+    __m128i state1 = _mm_loadu_si128((const __m128i *)(const void *)(ctx->s + 4));
+    tmp = _mm_shuffle_epi32(tmp, 0xB1);
+    state1 = _mm_shuffle_epi32(state1, 0x1B);
+    __m128i state0 = _mm_alignr_epi8(tmp, state1, 8);
+    state1 = _mm_blend_epi16(state1, tmp, 0xF0);
+    const __m128i shuf = _mm_set_epi64x((long long)0x0c0d0e0f08090a0bULL,
+                                        (long long)0x0405060700010203ULL);
+
+    for (size_t blk = 0; blk < blocks; ++blk, p += 64) {
+        __m128i abef_save = state0, cdgh_save = state1;
+        __m128i msg0 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(p + 0)), shuf);
+        __m128i msg = _mm_add_epi32(msg0, _mm_loadu_si128((const __m128i *)(const void *)(fx_sha256_k + 0)));
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+        msg = _mm_shuffle_epi32(msg, 0x0E);
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+
+        __m128i msg1 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(p + 16)), shuf);
+        msg = _mm_add_epi32(msg1, _mm_loadu_si128((const __m128i *)(const void *)(fx_sha256_k + 4)));
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+        msg = _mm_shuffle_epi32(msg, 0x0E);
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+        msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+        __m128i msg2 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(p + 32)), shuf);
+        msg = _mm_add_epi32(msg2, _mm_loadu_si128((const __m128i *)(const void *)(fx_sha256_k + 8)));
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+        msg = _mm_shuffle_epi32(msg, 0x0E);
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+        msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+        __m128i msg3 = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(p + 48)), shuf);
+        msg = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i *)(const void *)(fx_sha256_k + 12)));
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+        tmp = _mm_alignr_epi8(msg3, msg2, 4);
+        msg0 = _mm_add_epi32(msg0, tmp);
+        msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+        msg = _mm_shuffle_epi32(msg, 0x0E);
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+        msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+        for (unsigned r = 16u; r < 60u; r += 16u) {
+            msg = _mm_add_epi32(msg0, _mm_loadu_si128((const __m128i *)(const void *)(fx_sha256_k + r)));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            tmp = _mm_alignr_epi8(msg0, msg3, 4);
+            msg1 = _mm_add_epi32(msg1, tmp);
+            msg1 = _mm_sha256msg2_epu32(msg1, msg0);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+            msg = _mm_add_epi32(msg1, _mm_loadu_si128((const __m128i *)(const void *)(fx_sha256_k + r + 4u)));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            tmp = _mm_alignr_epi8(msg1, msg0, 4);
+            msg2 = _mm_add_epi32(msg2, tmp);
+            msg2 = _mm_sha256msg2_epu32(msg2, msg1);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+            msg = _mm_add_epi32(msg2, _mm_loadu_si128((const __m128i *)(const void *)(fx_sha256_k + r + 8u)));
+            state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+            tmp = _mm_alignr_epi8(msg2, msg1, 4);
+            msg3 = _mm_add_epi32(msg3, tmp);
+            msg3 = _mm_sha256msg2_epu32(msg3, msg2);
+            msg = _mm_shuffle_epi32(msg, 0x0E);
+            state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+            msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+            if (r + 12u < 60u) {
+                msg = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i *)(const void *)(fx_sha256_k + r + 12u)));
+                state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+                tmp = _mm_alignr_epi8(msg3, msg2, 4);
+                msg0 = _mm_add_epi32(msg0, tmp);
+                msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+                msg = _mm_shuffle_epi32(msg, 0x0E);
+                state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+                msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+            }
+        }
+        msg = _mm_add_epi32(msg3, _mm_loadu_si128((const __m128i *)(const void *)(fx_sha256_k + 60)));
+        state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+        msg = _mm_shuffle_epi32(msg, 0x0E);
+        state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+
+        state0 = _mm_add_epi32(state0, abef_save);
+        state1 = _mm_add_epi32(state1, cdgh_save);
+    }
+
+    tmp = _mm_shuffle_epi32(state0, 0x1B);
+    state1 = _mm_shuffle_epi32(state1, 0xB1);
+    state0 = _mm_blend_epi16(tmp, state1, 0xF0);
+    state1 = _mm_alignr_epi8(state1, tmp, 8);
+    _mm_storeu_si128((__m128i *)(void *)(ctx->s + 0), state0);
+    _mm_storeu_si128((__m128i *)(void *)(ctx->s + 4), state1);
+}
+#endif
+
+static void sha256_blocks(fx_sha256 *ctx, const uint8_t *p, size_t blocks)
+{
+#ifdef FX_VECTOR_SOLVE
+    if (__builtin_cpu_supports("sha")) {
+        sha256_blocks_shani(ctx, p, blocks);
+        return;
+    }
+#endif
+    for (size_t i = 0; i < blocks; ++i) sha256_block_scalar(ctx, p + i * 64u);
 }
 
 static void sha256_init(fx_sha256 *ctx)
@@ -407,13 +521,20 @@ static void sha256_init(fx_sha256 *ctx)
 static void sha256_update(fx_sha256 *ctx, const uint8_t *p, size_t n)
 {
     ctx->total += n;
-    while (n) {
+    if (ctx->fill > 0u) {
         size_t take = 64u - ctx->fill;
         if (take > n) take = n;
         memcpy(ctx->buf + ctx->fill, p, take);
         ctx->fill += take; p += take; n -= take;
-        if (ctx->fill == 64u) { sha256_block(ctx, ctx->buf); ctx->fill = 0; }
+        if (ctx->fill == 64u) { sha256_blocks(ctx, ctx->buf, 1u); ctx->fill = 0; }
     }
+    if (n >= 64u) {
+        size_t blks = n >> 6;
+        sha256_blocks(ctx, p, blks);
+        p += blks << 6;
+        n &= 63u;
+    }
+    if (n) { memcpy(ctx->buf, p, n); ctx->fill = n; }
 }
 
 static void sha256_final(fx_sha256 *ctx, uint8_t out[32])
@@ -444,13 +565,12 @@ fidx_status fidx_parquet_identity(const char *parquet_path, uint8_t out[FIDX_SOU
     }
     uint64_t file_size = (uint64_t)st.st_size;
     size_t tail_len = file_size < 65536u ? (size_t)file_size : 65536u;
-    uint8_t *buf = malloc(tail_len);
-    if (!buf) { close(fd); return FIDX_NOMEM; }
+    uint8_t buf[65536];
     ssize_t got = pread(fd, buf, tail_len, (off_t)(file_size - tail_len));
-    if (got != (ssize_t)tail_len) { free(buf); close(fd); return FIDX_IO; }
-    if (memcmp(buf + tail_len - 4, "PAR1", 4) != 0) { free(buf); close(fd); return FIDX_CORRUPT; }
+    if (got != (ssize_t)tail_len) { close(fd); return FIDX_IO; }
+    if (memcmp(buf + tail_len - 4, "PAR1", 4) != 0) { close(fd); return FIDX_CORRUPT; }
     uint32_t footer_len = fx_u32(buf + tail_len - 8);
-    if (footer_len > file_size - 12u) { free(buf); close(fd); return FIDX_CORRUPT; }
+    if (footer_len > file_size - 12u) { close(fd); return FIDX_CORRUPT; }
 
     const uint8_t *footer = NULL;
     uint8_t *big_footer = NULL;
@@ -458,9 +578,9 @@ fidx_status fidx_parquet_identity(const char *parquet_path, uint8_t out[FIDX_SOU
         footer = buf + tail_len - 8u - footer_len;
     } else {
         big_footer = malloc(footer_len);
-        if (!big_footer) { free(buf); close(fd); return FIDX_NOMEM; }
+        if (!big_footer) { close(fd); return FIDX_NOMEM; }
         got = pread(fd, big_footer, footer_len, (off_t)(file_size - 8u - footer_len));
-        if (got != (ssize_t)footer_len) { free(big_footer); free(buf); close(fd); return FIDX_IO; }
+        if (got != (ssize_t)footer_len) { free(big_footer); close(fd); return FIDX_IO; }
         footer = big_footer;
     }
     close(fd);
@@ -475,7 +595,6 @@ fidx_status fidx_parquet_identity(const char *parquet_path, uint8_t out[FIDX_SOU
     sha256_update(&sha, fl_le, 4);
     sha256_final(&sha, out);
     free(big_footer);
-    free(buf);
     return FIDX_OK;
 }
 
