@@ -16,6 +16,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_library(fidx
+  src/arena.c
   src/xxh3.c
   src/crc32c.c
   src/key.c

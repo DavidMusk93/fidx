@@ -2,7 +2,7 @@ CC      ?= gcc
 CFLAGS  ?= -O3 -mpopcnt -std=c11 -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 \
            -Wall -Wextra -Wconversion -Wshadow -Wpedantic -Werror -fPIC
 INC     := -Iinclude -Isrc
-SRCS    := src/xxh3.c src/crc32c.c src/key.c src/codec.c src/build.c src/lookup.c
+SRCS    := src/arena.c src/xxh3.c src/crc32c.c src/key.c src/codec.c src/build.c src/lookup.c
 OBJS    := $(SRCS:src/%.c=build/%.o)
 
 .PHONY: all test clean

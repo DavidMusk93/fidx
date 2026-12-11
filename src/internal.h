@@ -145,6 +145,17 @@ uint64_t fx_hash(const void *key, size_t size, fx_pipeline p, uint64_t seed);
 
 uint32_t fx_crc32c(uint32_t crc, const uint8_t *p, size_t n);
 
+/* O(1) Power-of-2 Buddy Allocator (in arena.c): zero hot-path glibc malloc/free. */
+void *fx_buddy_alloc(size_t size);
+void *fx_buddy_realloc(void *ptr, size_t copy_bytes, size_t new_size);
+void fx_buddy_free(void *ptr);
+
+static inline void fx_buf_free(fx_buf *b)
+{
+    if (b && b->p) fx_buddy_free(b->p);
+    if (b) *b = (fx_buf){0};
+}
+
 typedef struct {
     uint64_t *rlo;
     uint64_t *rhi;
@@ -155,7 +166,7 @@ typedef struct {
 static inline void fx_ribbon_scratch_free(fx_ribbon_scratch *sc)
 {
     if (!sc) return;
-    free(sc->rlo); free(sc->rhi); free(sc->rval);
+    fx_buddy_free(sc->rlo); /* Single contiguous buddy block holds rlo | rhi | rval */
     *sc = (fx_ribbon_scratch){0};
 }
 
@@ -170,13 +181,15 @@ static inline uint32_t fx_block_stripe(uint32_t total_blks, uint32_t b)
     return (uint32_t)((((uint64_t)(b + 1u) << 8) - UINT64_C(1)) / (uint64_t)total_blks);
 }
 
-/* Generic bit-sliced 128-bit Ribbon builders + BuRR + compression codecs (in codec.c). */
+/* Generic bit-sliced 128-bit Ribbon builders + BuRR + compression codecs (in codec.c).
+ * When dst_buf != NULL, solved blocks are written directly into dst_buf (zero temp alloc/memcpy!).
+ * When dst_buf == NULL, solved blocks are returned in *blocks_out (allocated via fx_buddy_alloc). */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
-                       fx_ribbon_scratch *sc,
+                       fx_ribbon_scratch *sc, fx_buf *dst_buf,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out,
                        fx_kv16 **bump_out, uint32_t *bump_n_out);
 bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
-                       fx_ribbon_scratch *sc,
+                       fx_ribbon_scratch *sc, fx_buf *dst_buf,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out);
 
 size_t fx_encode_buckets_dv(const uint32_t *ends, uint32_t B, uint8_t out[256]);

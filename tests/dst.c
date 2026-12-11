@@ -117,7 +117,7 @@ int main(int argc, char **argv)
         CHECK(fidx_col_writer_append_group(wa_par, bg) == FIDX_OK);
         fidx_built_group_free(bg);
 
-        free(offs); free(valid); free(data.p);
+        free(offs); free(valid); fx_buf_free(&data);
     }
 
     char path1[128], path2[128];

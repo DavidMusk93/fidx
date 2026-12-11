@@ -12,6 +12,12 @@ typedef struct {
     uint32_t val; /* row during ingest, then bucket b before sort */
 } fx_entry;
 
+typedef struct {
+    uint64_t hash;
+    uint64_t mask;
+    uint8_t used;
+} fx_l1_slot;
+
 struct fidx_built_group {
     uint32_t group;
     fx_group_layout layout;
@@ -54,6 +60,7 @@ struct fidx_col_writer {
     size_t kv1_cap;
     fx_kv64 *kv2_buf;
     uint32_t kv2_cap;
+    fx_l1_slot *l1_buf;
     fx_ribbon_scratch scratch;
     uint32_t entry_count;
     bool prev_high_card;
@@ -94,11 +101,11 @@ static bool sort_entries(fx_entry *a, uint32_t n, fx_entry **tmp_io, size_t *tmp
     fx_entry *tmp = NULL;
     bool own_tmp = (!tmp_io || !tmp_cap);
     if (own_tmp) {
-        tmp = malloc((size_t)n * sizeof(*tmp));
+        tmp = (fx_entry *)fx_buddy_alloc((size_t)n * sizeof(*tmp));
         if (!tmp) return false;
     } else {
         if (*tmp_cap < n) {
-            fx_entry *nt = realloc(*tmp_io, (size_t)n * sizeof(*nt));
+            fx_entry *nt = (fx_entry *)fx_buddy_realloc(*tmp_io, 0u, (size_t)n * sizeof(*nt));
             if (!nt) return false;
             *tmp_io = nt;
             *tmp_cap = n;
@@ -133,7 +140,7 @@ static bool sort_entries(fx_entry *a, uint32_t n, fx_entry **tmp_io, size_t *tmp
                 if (c2[k] > 1u) sort_small(dst + o2[k], c2[k]);
         }
     }
-    if (own_tmp) free(tmp);
+    if (own_tmp) fx_buddy_free(tmp);
     return true;
 }
 
@@ -146,12 +153,6 @@ static uint8_t choose_blk_bits(uint32_t page_hint)
     if (page_hint <= 31u) return 5u; /* 31 buckets, 14-bit R1, 32-bit R2 */
     return 6u; /* 63 buckets, 15-bit R1, 64-bit R2 */
 }
-
-typedef struct {
-    uint64_t hash;
-    uint64_t mask;
-    uint8_t used;
-} fx_l1_slot;
 
 static void emit_key(uint64_t h, uint64_t mask, uint8_t blk_bits, uint32_t fp_bits,
                      uint32_t B, uint32_t esc_tag, uint32_t tag_mask,
@@ -182,7 +183,7 @@ static void emit_key(uint64_t h, uint64_t mask, uint8_t blk_bits, uint32_t fp_bi
         }
         if (*multi == *kv2_cap) {
             uint32_t ncap = *kv2_cap ? *kv2_cap * 2u : 1024u;
-            fx_kv64 *nk = realloc(*kv2, (size_t)ncap * sizeof(*nk));
+            fx_kv64 *nk = (fx_kv64 *)fx_buddy_realloc(*kv2, (size_t)(*multi) * sizeof(*nk), (size_t)ncap * sizeof(*nk));
             if (!nk) { *oom = true; return; }
             *kv2 = nk; *kv2_cap = ncap;
         }
@@ -258,10 +259,21 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
      * Skip the probe attempt if previous RG in this column was already high-cardinality. */
     bool l1_ok = !(ws && ws->prev_high_card);
     fx_l1_slot *l1 = NULL;
+    bool own_l1 = false;
     uint32_t l1_used = 0;
     if (l1_ok) {
-        l1 = calloc(4096u, sizeof(*l1));
-        if (!l1) return FIDX_NOMEM;
+        if (ws) {
+            if (!ws->l1_buf) {
+                ws->l1_buf = (fx_l1_slot *)fx_buddy_alloc(4096u * sizeof(*l1));
+                if (!ws->l1_buf) return FIDX_NOMEM;
+            }
+            l1 = ws->l1_buf;
+        } else {
+            l1 = (fx_l1_slot *)fx_buddy_alloc(4096u * sizeof(*l1));
+            if (!l1) return FIDX_NOMEM;
+            own_l1 = true;
+        }
+        memset(l1, 0, 4096u * sizeof(*l1));
         for (uint32_t i = 0; i < count; ++i) {
             uint64_t h = entries[i].hash;
             uint64_t m = blk_bits ? (UINT64_C(1) << entries[i].val) : 0u;
@@ -291,15 +303,15 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
     size_t need_kv1 = l1_ok ? (size_t)(l1_used ? l1_used : 1u) : (size_t)count;
     if (ws) {
         if (ws->kv1_cap < need_kv1) {
-            fx_kv16 *nk = realloc(ws->kv1_buf, need_kv1 * sizeof(*nk));
-            if (!nk) { free(l1); return FIDX_NOMEM; }
+            fx_kv16 *nk = (fx_kv16 *)fx_buddy_realloc(ws->kv1_buf, 0u, need_kv1 * sizeof(*nk));
+            if (!nk) { if (own_l1) fx_buddy_free(l1); return FIDX_NOMEM; }
             ws->kv1_buf = nk;
             ws->kv1_cap = need_kv1;
         }
         kv1 = ws->kv1_buf;
     } else {
-        kv1 = malloc(need_kv1 * sizeof(*kv1));
-        if (!kv1) { free(l1); return FIDX_NOMEM; }
+        kv1 = (fx_kv16 *)fx_buddy_alloc(need_kv1 * sizeof(*kv1));
+        if (!kv1) { if (own_l1) fx_buddy_free(l1); return FIDX_NOMEM; }
     }
 
     if (l1_ok) {
@@ -308,11 +320,11 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
                 emit_key(l1[s].hash, l1[s].mask, blk_bits, fp_bits, B, esc_tag,
                          tag_mask, hot_cut, kv1, &distinct, &kv2, &multi, &kv2_cap, stats, &oom);
         }
-        free(l1);
+        if (own_l1) fx_buddy_free(l1);
     } else {
-        free(l1);
+        if (own_l1) fx_buddy_free(l1);
         if (!sort_entries(entries, count, ws ? &ws->sort_tmp : NULL, ws ? &ws->sort_tmp_cap : NULL)) {
-            if (!ws) { free(kv1); free(kv2); }
+            if (!ws) { fx_buddy_free(kv1); fx_buddy_free(kv2); }
             return FIDX_NOMEM;
         }
         for (uint32_t i = 0; i < count && !oom;) {
@@ -340,7 +352,7 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
         if (ws->global_elig) {
             if (blk_bits != 0u || ws->g_count + distinct > 262144u) {
                 ws->global_elig = false;
-                free(ws->g_entries);
+                fx_buddy_free(ws->g_entries);
                 ws->g_entries = NULL;
                 ws->g_count = 0u;
                 ws->g_cap = 0u;
@@ -349,10 +361,10 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
                 if (need > ws->g_cap) {
                     size_t ncap = ws->g_cap ? ws->g_cap * 2u : 4096u;
                     while (ncap < need) ncap *= 2u;
-                    fx_entry *ng = realloc(ws->g_entries, ncap * sizeof(*ng));
+                    fx_entry *ng = (fx_entry *)fx_buddy_realloc(ws->g_entries, (size_t)ws->g_count * sizeof(*ng), ncap * sizeof(*ng));
                     if (!ng) {
                         ws->global_elig = false;
-                        free(ws->g_entries); ws->g_entries = NULL; ws->g_count = 0u; ws->g_cap = 0u;
+                        fx_buddy_free(ws->g_entries); ws->g_entries = NULL; ws->g_count = 0u; ws->g_cap = 0u;
                     } else {
                         ws->g_entries = ng;
                         ws->g_cap = ncap;
@@ -366,7 +378,7 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
             }
         }
     }
-    if (oom) { if (!ws) { free(kv1); free(kv2); } return FIDX_NOMEM; }
+    if (oom) { if (!ws) { fx_buddy_free(kv1); fx_buddy_free(kv2); } return FIDX_NOMEM; }
     stats->distinct_keys = distinct;
 
     uint64_t *r1 = NULL, *r2 = NULL;
@@ -374,10 +386,19 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
     uint32_t bump_n = 0u;
     fx_ribbon_desc d1 = {0}, d2 = {0};
     fx_ribbon_scratch *sc = ws ? &ws->scratch : NULL;
-    bool ok = fx_ribbon_build16(kv1, distinct, fx_r1_bits(blk_bits), sc, &r1, &d1, &bump, &bump_n);
-    if (ok && multi) ok = fx_ribbon_build64(kv2, multi, fx_r2_bits(blk_bits), sc, &r2, &d2);
-    if (!ws) { free(kv1); free(kv2); }
-    if (!ok) { free(r1); free(r2); free(bump); return FIDX_NOMEM; }
+    fx_buf *dst1 = ws ? &ws->fuse1 : NULL;
+    fx_buf *dst2 = ws ? &ws->fuse2 : NULL;
+    size_t save_n1 = dst1 ? dst1->n : 0u;
+    size_t save_n2 = dst2 ? dst2->n : 0u;
+    bool ok = fx_ribbon_build16(kv1, distinct, fx_r1_bits(blk_bits), sc, dst1, &r1, &d1, &bump, &bump_n);
+    if (ok && multi) ok = fx_ribbon_build64(kv2, multi, fx_r2_bits(blk_bits), sc, dst2, &r2, &d2);
+    if (!ws) { fx_buddy_free(kv1); fx_buddy_free(kv2); }
+    if (!ok) {
+        if (dst1) dst1->n = save_n1;
+        if (dst2) dst2->n = save_n2;
+        fx_buddy_free(r1); fx_buddy_free(r2); fx_buddy_free(bump);
+        return FIDX_NOMEM;
+    }
 
     layout->r1 = d1;
     layout->r2 = d2;
@@ -495,12 +516,13 @@ void fidx_col_writer_close(fidx_col_writer *w)
 {
     if (!w) return;
     free(w->column); free(w->pipe_text); free(w->rows); free(w->layouts);
-    free(w->fuse1.p); free(w->fuse2.p); free(w->buckets.p); free(w->bumps.p);
-    free(w->g_entries); free(w->global_ribbon);
-    free(w->entries);
-    free(w->sort_tmp); free(w->kv1_buf); free(w->kv2_buf);
+    fx_buf_free(&w->fuse1); fx_buf_free(&w->fuse2); fx_buf_free(&w->buckets); fx_buf_free(&w->bumps);
+    fx_buddy_free(w->g_entries); fx_buddy_free(w->global_ribbon);
+    fx_buddy_free(w->entries);
+    fx_buddy_free(w->sort_tmp); fx_buddy_free(w->kv1_buf); fx_buddy_free(w->kv2_buf);
+    fx_buddy_free(w->l1_buf);
     fx_ribbon_scratch_free(&w->scratch);
-    free(w->page_ends);
+    fx_buddy_free(w->page_ends);
     free(w);
 }
 
@@ -519,7 +541,7 @@ fidx_status fidx_col_writer_begin(fidx_col_writer *w)
         return FIDX_INVALID;
     uint32_t rows = w->rows[w->next];
     if (w->entries_cap < rows) {
-        fx_entry *e = realloc(w->entries, (size_t)rows * sizeof(*e));
+        fx_entry *e = (fx_entry *)fx_buddy_realloc(w->entries, 0u, (size_t)rows * sizeof(*e));
         if (!e) { w->poisoned = true; return FIDX_NOMEM; }
         w->entries = e;
         w->entries_cap = rows;
@@ -542,7 +564,7 @@ fidx_status fidx_col_writer_set_pages(fidx_col_writer *w, const uint32_t *page_e
     }
     if (prev != rows) return FIDX_INVALID;
     if (w->page_cap < page_count) {
-        uint32_t *p = realloc(w->page_ends, (size_t)page_count * sizeof(*p));
+        uint32_t *p = (uint32_t *)fx_buddy_realloc(w->page_ends, 0u, (size_t)page_count * sizeof(*p));
         if (!p) { w->poisoned = true; return FIDX_NOMEM; }
         w->page_ends = p;
         w->page_cap = page_count;
@@ -603,16 +625,14 @@ fidx_status fidx_col_writer_end(fidx_col_writer *w)
                                           w->page_ends, w->page_count, w,
                                           &layout, &w->stats, &r1, &r2, &bump, &bump_n, bucket_ends);
     if (st == FIDX_OK) {
-        size_t b1 = fx_ribbon_bytes(layout.r1.nblocks, fx_r1_bits(layout.blk_bits));
-        size_t b2 = fx_ribbon_bytes(layout.r2.nblocks, fx_r2_bits(layout.blk_bits));
+        /* r1 and r2 were solved directly into w->fuse1 and w->fuse2 (zero temp alloc/memcpy!). */
         uint8_t dv_buf[256];
         size_t bk = layout.exact_pages ? fx_encode_buckets_dv(bucket_ends, fx_num_buckets(layout.blk_bits), dv_buf) : 0u;
-        if (!fx_buf_append(&w->fuse1, r1, b1) || !fx_buf_append(&w->fuse2, r2, b2) ||
-            (bk && !fx_buf_append(&w->buckets, dv_buf, bk)) ||
+        if ((bk && !fx_buf_append(&w->buckets, dv_buf, bk)) ||
             !append_bump_record(&w->bumps, bump, bump_n))
             st = FIDX_NOMEM;
     }
-    free(r1); free(r2); free(bump);
+    fx_buddy_free(r1); fx_buddy_free(r2); fx_buddy_free(bump);
     if (st != FIDX_OK) { w->poisoned = true; return st; }
     w->layouts[w->next++] = layout;
     return FIDX_OK;
@@ -627,24 +647,24 @@ fidx_status fidx_build_group(const fidx_col_writer *w, uint32_t group,
     if (!w || group >= w->groups || w->rows[group] < FIDX_MIN_ROWS || (!batches && batch_count))
         return FIDX_INVALID;
     uint32_t rows = w->rows[group];
-    fx_entry *entries = malloc((size_t)rows * sizeof(*entries));
+    fx_entry *entries = (fx_entry *)fx_buddy_alloc((size_t)rows * sizeof(*entries));
     if (!entries) return FIDX_NOMEM;
     uint32_t n = 0, seen = 0;
     for (size_t i = 0; i < batch_count; ++i) {
         if (!ingest_batch_into(entries, &n, &seen, rows, w->pipeline, w->seed, &batches[i])) {
-            free(entries); return FIDX_INVALID;
+            fx_buddy_free(entries); return FIDX_INVALID;
         }
     }
-    if (seen != rows) { free(entries); return FIDX_INVALID; }
+    if (seen != rows) { fx_buddy_free(entries); return FIDX_INVALID; }
 
     fidx_built_group *bg = calloc(1, sizeof(*bg));
-    if (!bg) { free(entries); return FIDX_NOMEM; }
+    if (!bg) { fx_buddy_free(entries); return FIDX_NOMEM; }
     bg->group = group;
     uint32_t dummy_ends[FIDX_BLOCKS];
     fidx_status st = encode_group_entries(entries, n, rows, NULL, 0, NULL,
                                           &bg->layout, &bg->stats,
                                           &bg->ribbon1, &bg->ribbon2, &bg->bump, &bg->bump_n, dummy_ends);
-    free(entries);
+    fx_buddy_free(entries);
     if (st != FIDX_OK) { fidx_built_group_free(bg); return st; }
     *out = bg;
     return FIDX_OK;
@@ -668,7 +688,7 @@ fidx_status fidx_col_writer_append_group(fidx_col_writer *w, const fidx_built_gr
 void fidx_built_group_free(fidx_built_group *g)
 {
     if (!g) return;
-    free(g->ribbon1); free(g->ribbon2); free(g->bump); free(g);
+    fx_buddy_free(g->ribbon1); fx_buddy_free(g->ribbon2); fx_buddy_free(g->bump); free(g);
 }
 
 fidx_group_stats fidx_col_writer_group_stats(const fidx_col_writer *w)
@@ -747,7 +767,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
      * ONLY when cross-RG key reuse saves >=15% storage (strict cardinality gate!). */
     for (size_t i = 0; i < column_count; ++i) {
         fidx_col_writer *w = sorted[i];
-        free(w->global_ribbon);
+        fx_buddy_free(w->global_ribbon);
         w->global_ribbon = NULL;
         w->global_desc = (fx_ribbon_desc){0};
         if (!w->global_elig || !w->g_count || !w->fuse1.n || groups < 2u || groups > 54u) continue;
@@ -764,7 +784,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         size_t est_bytes = fx_ribbon_bytes(est_nb, g_rbits);
         if (est_bytes * 100u >= w->fuse1.n * 85u) continue; /* Cardinality gate: reuse too low! */
 
-        fx_kv64 *gkv = malloc((size_t)d_file * sizeof(*gkv));
+        fx_kv64 *gkv = (fx_kv64 *)fx_buddy_alloc((size_t)d_file * sizeof(*gkv));
         if (!gkv) continue;
         uint32_t fp_bits = fx_fp_bits(0u);
         uint32_t out_n = 0u;
@@ -779,16 +799,16 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         }
         uint64_t *gr = NULL;
         fx_ribbon_desc gd = {0};
-        if (fx_ribbon_build64(gkv, out_n, g_rbits, &w->scratch, &gr, &gd)) {
+        if (fx_ribbon_build64(gkv, out_n, g_rbits, &w->scratch, NULL, &gr, &gd)) {
             size_t g_bytes = fx_ribbon_bytes(gd.nblocks, g_rbits);
             if (g_bytes < w->fuse1.n) {
                 w->global_ribbon = gr;
                 w->global_desc = gd;
             } else {
-                free(gr);
+                fx_buddy_free(gr);
             }
         }
-        free(gkv);
+        fx_buddy_free(gkv);
     }
 
     fx_buf col_sec = {0};
@@ -807,7 +827,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         if (!fx_buf_append(&col_sec, pref, sizeof(pref)) ||
             !fx_buf_append(&col_sec, w->column, nlen) ||
             !fx_buf_append(&col_sec, w->pipe_text, plen)) {
-            free(col_sec.p); free(sorted); return FIDX_NOMEM;
+            fx_buf_free(&col_sec); free(sorted); return FIDX_NOMEM;
         }
         for (uint32_t g = 0; g < groups; ++g) {
             const fx_group_layout *gl = &w->layouts[g];
@@ -824,7 +844,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
             fx_put32(gd + 8,  gl->r2.nblocks);
             fx_put32(gd + 12, gl->r2.seed);
             if (!fx_buf_append(&col_sec, gd, sizeof(gd))) {
-                free(col_sec.p); free(sorted); return FIDX_NOMEM;
+                fx_buf_free(&col_sec); free(sorted); return FIDX_NOMEM;
             }
         }
         if (use_glob) {
@@ -876,7 +896,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     int parent = open_parent_dir(path, &base);
     if (parent < 0 || !*base || !strcmp(base, ".") || !strcmp(base, "..")) {
         if (parent >= 0) close(parent);
-        free(col_sec.p); free(sorted); return FIDX_IO;
+        fx_buf_free(&col_sec); free(sorted); return FIDX_IO;
     }
 
     char tmp[64];
@@ -891,7 +911,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         fd = openat(parent, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
         if (fd >= 0 || errno != EEXIST) break;
     }
-    if (fd < 0) { close(parent); free(col_sec.p); free(sorted); return FIDX_IO; }
+    if (fd < 0) { close(parent); fx_buf_free(&col_sec); free(sorted); return FIDX_IO; }
 
     uint32_t crc = 0;
     bool ok = write_all(fd, hdr, sizeof(hdr), &crc) &&
@@ -925,8 +945,8 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
      * Tier 1b: small cols (<= FX_STRIPE_MIN)
      * Tier 2:  256 proportional stripes with per-stripe [FP | BLK] bit-plane separation! */
     const size_t wcap = 262144u;
-    uint8_t *wbuf = malloc(wcap);
-    size_t *g_off = groups ? malloc((size_t)groups * sizeof(*g_off)) : NULL;
+    uint8_t *wbuf = (uint8_t *)fx_buddy_alloc(wcap);
+    size_t *g_off = groups ? (size_t *)fx_buddy_alloc((size_t)groups * sizeof(*g_off)) : NULL;
     if (!wbuf || (groups && !g_off)) ok = false;
     /* Tier 1a: tiny RGs (< FX_TINY_BLOCKS blocks) from striped columns */
     for (size_t i = 0; ok && i < column_count; ++i) {
@@ -1021,8 +1041,8 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         }
         if (ok && wfill) ok = write_all(fd, wbuf, wfill, &crc);
     }
-    free(wbuf);
-    free(g_off);
+    fx_buddy_free(wbuf);
+    fx_buddy_free(g_off);
     for (size_t i = 0; ok && i < column_count; ++i)
         if (sorted[i]->fuse2.n) ok = write_all(fd, sorted[i]->fuse2.p, sorted[i]->fuse2.n, &crc);
     if (ok && page_map_size) ok = write_all(fd, (const uint8_t *)page_map, page_map_size, &crc);
@@ -1035,7 +1055,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     if (ok) ok = (renameat(parent, tmp, parent, base) == 0) && sync_fd(parent);
     if (!ok) unlinkat(parent, tmp, 0);
     close(parent);
-    free(col_sec.p);
+    fx_buf_free(&col_sec);
     free(sorted);
     return ok ? FIDX_OK : FIDX_IO;
 }

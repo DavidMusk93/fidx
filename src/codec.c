@@ -23,12 +23,12 @@ bool fx_buf_grow(fx_buf *b, size_t extra)
     if (extra > SIZE_MAX - b->n) return false;
     size_t need = b->n + extra;
     if (need <= b->cap) return true;
-    size_t cap = b->cap ? b->cap : 256;
+    size_t cap = b->cap ? b->cap : 4096u;
     while (cap < need) {
-        if (cap > SIZE_MAX / 2) { cap = need; break; }
-        cap *= 2;
+        if (cap > SIZE_MAX / 2u) { cap = need; break; }
+        cap *= 2u;
     }
-    uint8_t *p = realloc(b->p, cap);
+    uint8_t *p = (uint8_t *)fx_buddy_realloc(b->p, b->n, cap);
     if (!p) return false;
     b->p = p;
     b->cap = cap;
@@ -44,20 +44,26 @@ bool fx_buf_append(fx_buf *b, const void *src, size_t n)
     return true;
 }
 
+/* Zero-provenance scratch allocator:
+ * rlo[s] == 0 is the sole occupancy sentinel (fx_ribbon_row always forces clo |= 1).
+ * Neither insertion nor back-substitution ever reads rhi[s] or rval[s] when rlo[s] == 0.
+ * Therefore ONLY rlo[0..slots) needs clearing (-66.7% memset bandwidth!). */
 static bool scratch_ensure(fx_ribbon_scratch *sc, size_t slots)
 {
     if (sc->slots_cap >= slots) {
         memset(sc->rlo, 0, slots * sizeof(uint64_t));
-        memset(sc->rhi, 0, slots * sizeof(uint64_t));
-        memset(sc->rval, 0, slots * sizeof(uint64_t));
         return true;
     }
-    uint64_t *lo = calloc(slots, sizeof(uint64_t));
-    uint64_t *hi = calloc(slots, sizeof(uint64_t));
-    uint64_t *rv = calloc(slots, sizeof(uint64_t));
-    if (!lo || !hi || !rv) { free(lo); free(hi); free(rv); return false; }
-    free(sc->rlo); free(sc->rhi); free(sc->rval);
-    sc->rlo = lo; sc->rhi = hi; sc->rval = rv; sc->slots_cap = slots;
+    size_t ncap = sc->slots_cap ? sc->slots_cap * 2u : 4096u;
+    while (ncap < slots) ncap *= 2u;
+    uint64_t *mem = (uint64_t *)fx_buddy_alloc(ncap * 3u * sizeof(uint64_t));
+    if (!mem) return false;
+    fx_buddy_free(sc->rlo);
+    sc->rlo = mem;
+    sc->rhi = mem + ncap;
+    sc->rval = mem + 2u * ncap;
+    sc->slots_cap = ncap;
+    memset(sc->rlo, 0, slots * sizeof(uint64_t));
     return true;
 }
 
@@ -153,11 +159,11 @@ static void ribbon_backsub16_scalar(uint64_t *blocks, uint32_t nblocks, uint32_t
 
 /* Generic 128-bit Bumped Ribbon (BuRR) builder for 1..16-bit primary payload. */
 bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
-                       fx_ribbon_scratch *ext_sc,
+                       fx_ribbon_scratch *ext_sc, fx_buf *dst_buf,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out,
                        fx_kv16 **bump_out, uint32_t *bump_n_out)
 {
-    *blocks_out = NULL;
+    if (blocks_out) *blocks_out = NULL;
     *desc_out = (fx_ribbon_desc){0};
     if (bump_out) *bump_out = NULL;
     if (bump_n_out) *bump_n_out = 0u;
@@ -225,10 +231,20 @@ bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
         if (!ok) continue;
 
         /* +1 zero guard block makes branchless 128-bit query (b, b+1, b+2) always in-bounds. */
-        uint64_t *blocks = malloc((size_t)(nblocks + 1u) * r_bits * sizeof(*blocks));
-        if (!blocks) {
-            if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
-            return false;
+        size_t out_bytes = (size_t)(nblocks + 1u) * r_bits * sizeof(uint64_t);
+        uint64_t *blocks = NULL;
+        if (dst_buf) {
+            if (!fx_buf_grow(dst_buf, out_bytes)) {
+                if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
+                return false;
+            }
+            blocks = (uint64_t *)(void *)(dst_buf->p + dst_buf->n);
+        } else {
+            blocks = (uint64_t *)fx_buddy_alloc(out_bytes);
+            if (!blocks) {
+                if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
+                return false;
+            }
         }
         memset(blocks + (size_t)nblocks * r_bits, 0, (size_t)r_bits * sizeof(*blocks));
 
@@ -241,14 +257,15 @@ bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
             ribbon_backsub16_scalar(blocks, nblocks, r_bits, rlo, rhi, rval);
         if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
         if (bump_n > 0u) {
-            fx_kv16 *bout = malloc((size_t)bump_n * sizeof(*bout));
-            if (!bout) { free(blocks); return false; }
+            fx_kv16 *bout = (fx_kv16 *)fx_buddy_alloc((size_t)bump_n * sizeof(*bout));
+            if (!bout) { if (!dst_buf) fx_buddy_free(blocks); return false; }
             memcpy(bout, bump_tmp, (size_t)bump_n * sizeof(*bout));
             if (bump_n > 1u) qsort(bout, bump_n, sizeof(*bout), cmp_kv16_hash);
             *bump_out = bout;
             *bump_n_out = bump_n;
         }
-        *blocks_out = blocks;
+        if (dst_buf) dst_buf->n += out_bytes;
+        if (blocks_out) *blocks_out = dst_buf ? NULL : blocks;
         *desc_out = (fx_ribbon_desc){nblocks, seed};
         return true;
     }
@@ -258,10 +275,10 @@ bool fx_ribbon_build16(const fx_kv16 *kvs, uint32_t n, uint32_t r_bits,
 
 /* Generic 128-bit Ribbon builder for 1..64-bit secondary payload (block-level back-sub). */
 bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
-                       fx_ribbon_scratch *ext_sc,
+                       fx_ribbon_scratch *ext_sc, fx_buf *dst_buf,
                        uint64_t **blocks_out, fx_ribbon_desc *desc_out)
 {
-    *blocks_out = NULL;
+    if (blocks_out) *blocks_out = NULL;
     *desc_out = (fx_ribbon_desc){0};
     if (!n || !r_bits || r_bits > 64u) return n == 0u;
 
@@ -313,10 +330,20 @@ bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
         }
         if (!ok) continue;
 
-        uint64_t *blocks = malloc((size_t)(nblocks + 1u) * r_bits * sizeof(*blocks));
-        if (!blocks) {
-            if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
-            return false;
+        size_t out_bytes = (size_t)(nblocks + 1u) * r_bits * sizeof(uint64_t);
+        uint64_t *blocks = NULL;
+        if (dst_buf) {
+            if (!fx_buf_grow(dst_buf, out_bytes)) {
+                if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
+                return false;
+            }
+            blocks = (uint64_t *)(void *)(dst_buf->p + dst_buf->n);
+        } else {
+            blocks = (uint64_t *)fx_buddy_alloc(out_bytes);
+            if (!blocks) {
+                if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
+                return false;
+            }
         }
         memset(blocks + (size_t)nblocks * r_bits, 0, (size_t)r_bits * sizeof(*blocks));
 
@@ -347,7 +374,8 @@ bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
             memcpy(blocks + (size_t)(b - 1u) * r_bits, slo, (size_t)r_bits * sizeof(uint64_t));
         }
         if (!ext_sc) fx_ribbon_scratch_free(&local_sc);
-        *blocks_out = blocks;
+        if (dst_buf) dst_buf->n += out_bytes;
+        if (blocks_out) *blocks_out = dst_buf ? NULL : blocks;
         *desc_out = (fx_ribbon_desc){nblocks, seed};
         return true;
     }
