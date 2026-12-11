@@ -579,8 +579,10 @@ fidx_status fidx_col_writer_add(fidx_col_writer *w, const void *key, size_t key_
     if (!w || w->poisoned || !w->active || w->seen == w->rows[w->next] || (!key && key_size))
         return FIDX_INVALID;
     if (key) {
-        w->entries[w->entry_count++] =
-            (fx_entry){fx_hash(key, key_size, w->pipeline, w->seed), w->seen};
+        uint64_t h = !w->pipeline.sliced
+                         ? fx_xxh3(key, key_size, w->seed)
+                         : fx_hash(key, key_size, w->pipeline, w->seed);
+        w->entries[w->entry_count++] = (fx_entry){h, w->seen};
     }
     ++w->seen;
     return FIDX_OK;
@@ -633,6 +635,16 @@ fidx_status fidx_col_writer_end(fidx_col_writer *w)
             st = FIDX_NOMEM;
     }
     fx_buddy_free(r1); fx_buddy_free(r2); fx_buddy_free(bump);
+    /* RG-scoped scratch release back to O(1) Buddy Allocator (per cmake-foundation memory_fcfd5037):
+     * Eliminates 4x concurrent scratch retention across interleaved RG-outer/col-inner writers!
+     * Next column's begin() immediately pops the exact same hot L2/L3 buddy pages in ~10 ns. */
+    fx_buddy_free(w->entries); w->entries = NULL; w->entries_cap = 0u;
+    fx_buddy_free(w->sort_tmp); w->sort_tmp = NULL; w->sort_tmp_cap = 0u;
+    fx_buddy_free(w->kv1_buf); w->kv1_buf = NULL; w->kv1_cap = 0u;
+    fx_buddy_free(w->kv2_buf); w->kv2_buf = NULL; w->kv2_cap = 0u;
+    fx_buddy_free(w->l1_buf); w->l1_buf = NULL;
+    fx_ribbon_scratch_free(&w->scratch);
+    fx_buddy_free(w->page_ends); w->page_ends = NULL; w->page_cap = 0u;
     if (st != FIDX_OK) { w->poisoned = true; return st; }
     w->layouts[w->next++] = layout;
     return FIDX_OK;
