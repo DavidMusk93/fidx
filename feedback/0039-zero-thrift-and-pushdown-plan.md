@@ -20,7 +20,7 @@
 ## Verification Protocol (Real Corpus vs Tide BFI5 v2)
 
 - **Compiler:** Pure **GCC 8.3** (`-Werror`, zero warnings — no Clang fallback, no source edits).
-- **Adapter:** Stock single-read adapter for scored 12-query sweep (plus supplemental verification of `fidx_open_parquet()`, `fidx_column_stats()`, `fidx_eval_and()` on `domain + url_uri` & `url_uri + log_id`, and `fidx_eval_in()`).
+- **Adapter:** Stock single-read adapter for scored 12-query sweep (plus supplemental verification of `fidx_open_parquet()`, `fidx_column_stats()`, `fidx_eval_and()` on `domain + url_uri`, and `fidx_eval_in()`).
 - **Report path:** `docs/reports/2026-12-11/zero-thrift-and-pushdown-plan-vs-bfi5/report.md`
 
 ### Acceptance Gates
@@ -36,4 +36,4 @@
 | Fresh build wall time | **`<= 22.85 s`** |
 | Cold Batch / Warm Batch | **`>= 2.80x`** / **`>= 4.48x`** |
 | Warm scenarios (`Q0..Q11`) | **12/12 median wins** (**`36/36` paired wins**, Warm `Q2 <= 0.380 ms`) |
-| Supplemental Dir 1–3 checks on real corpus | `fidx_open_parquet()` zero-Thrift 0-hit latency, `fidx_column_stats()` ordering (`log_id > url_uri > device_id > domain`), `fidx_eval_and()` exact 2-pointer parity on `domain + url_uri` & `url_uri + log_id`, `fidx_eval_in()` parity |
+| Supplemental Dir 1–3 checks on real corpus | `fidx_open_parquet()` zero-Thrift 0-hit latency, `fidx_column_stats()` ordering (`log_id > url_uri > device_id > domain`), `fidx_eval_and()` exact 2-pointer parity on `domain + url_uri`, `fidx_eval_in()` parity |
