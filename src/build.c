@@ -300,6 +300,21 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
         }
     }
 
+    /* Phase-scoped Buddy reuse: sort FIRST and release sort_tmp BEFORE allocating kv1,
+     * so kv1 immediately reuses sort_tmp's exact hot buddy block (-16 MiB peak)! */
+    if (!l1_ok) {
+        if (own_l1) fx_buddy_free(l1);
+        else if (ws && ws->l1_buf) { fx_buddy_free(ws->l1_buf); ws->l1_buf = NULL; }
+        l1 = NULL;
+        if (!sort_entries(entries, count, ws ? &ws->sort_tmp : NULL, ws ? &ws->sort_tmp_cap : NULL))
+            return FIDX_NOMEM;
+        if (ws && ws->sort_tmp) {
+            fx_buddy_free(ws->sort_tmp);
+            ws->sort_tmp = NULL;
+            ws->sort_tmp_cap = 0u;
+        }
+    }
+
     size_t need_kv1 = l1_ok ? (size_t)(l1_used ? l1_used : 1u) : (size_t)count;
     if (ws) {
         if (ws->kv1_cap < need_kv1) {
@@ -321,12 +336,8 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
                          tag_mask, hot_cut, kv1, &distinct, &kv2, &multi, &kv2_cap, stats, &oom);
         }
         if (own_l1) fx_buddy_free(l1);
+        else if (ws && ws->l1_buf) { fx_buddy_free(ws->l1_buf); ws->l1_buf = NULL; }
     } else {
-        if (own_l1) fx_buddy_free(l1);
-        if (!sort_entries(entries, count, ws ? &ws->sort_tmp : NULL, ws ? &ws->sort_tmp_cap : NULL)) {
-            if (!ws) { fx_buddy_free(kv1); fx_buddy_free(kv2); }
-            return FIDX_NOMEM;
-        }
         for (uint32_t i = 0; i < count && !oom;) {
             uint64_t h = entries[i].hash;
             uint64_t mask = 0;
@@ -345,6 +356,10 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
         }
     }
     if (ws) {
+        /* entries & page_ends are completely dead once kv1/kv2 are built: release BEFORE
+         * fx_ribbon_build16 allocates ribbon_scratch so scratch reuses entries' buddy block (-16 MiB peak)! */
+        if (ws->entries) { fx_buddy_free(ws->entries); ws->entries = NULL; ws->entries_cap = 0u; }
+        if (ws->page_ends) { fx_buddy_free(ws->page_ends); ws->page_ends = NULL; ws->page_cap = 0u; }
         ws->kv2_buf = kv2;
         ws->kv2_cap = kv2_cap;
         ws->prev_high_card = (distinct > 2048u);
@@ -391,8 +406,10 @@ static fidx_status encode_group_entries(fx_entry *entries, uint32_t count, uint3
     size_t save_n1 = dst1 ? dst1->n : 0u;
     size_t save_n2 = dst2 ? dst2->n : 0u;
     bool ok = fx_ribbon_build16(kv1, distinct, fx_r1_bits(blk_bits), sc, dst1, &r1, &d1, &bump, &bump_n);
+    if (ws && ws->kv1_buf) { fx_buddy_free(ws->kv1_buf); ws->kv1_buf = NULL; ws->kv1_cap = 0u; }
+    else if (!ws) { fx_buddy_free(kv1); kv1 = NULL; }
     if (ok && multi) ok = fx_ribbon_build64(kv2, multi, fx_r2_bits(blk_bits), sc, dst2, &r2, &d2);
-    if (!ws) { fx_buddy_free(kv1); fx_buddy_free(kv2); }
+    if (!ws) { fx_buddy_free(kv2); }
     if (!ok) {
         if (dst1) dst1->n = save_n1;
         if (dst2) dst2->n = save_n2;
