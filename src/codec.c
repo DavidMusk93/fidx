@@ -23,12 +23,12 @@ bool fx_buf_grow(fx_buf *b, size_t extra)
     if (extra > SIZE_MAX - b->n) return false;
     size_t need = b->n + extra;
     if (need <= b->cap) return true;
-    size_t cap = b->cap ? b->cap : 4096u;
-    while (cap < need) {
-        if (cap > SIZE_MAX / 2u) { cap = need; break; }
-        cap *= 2u;
-    }
-    uint8_t *p = (uint8_t *)fx_buddy_realloc(b->p, b->n, cap);
+    /* Persistent output domain: 1.25x exact realloc (4 KiB page-rounded above 4 KiB)
+     * avoids 2x power-of-2 waste & keeps transient Buddy scratch 100% unfragmented. */
+    size_t cap = b->cap ? (b->cap + (b->cap >> 2)) : 4096u;
+    if (cap < need) cap = need;
+    if (cap > 4096u) cap = (cap + 4095u) & ~(size_t)4095u;
+    uint8_t *p = (uint8_t *)realloc(b->p, cap);
     if (!p) return false;
     b->p = p;
     b->cap = cap;

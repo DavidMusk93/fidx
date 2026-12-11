@@ -152,7 +152,7 @@ void fx_buddy_free(void *ptr);
 
 static inline void fx_buf_free(fx_buf *b)
 {
-    if (b && b->p) fx_buddy_free(b->p);
+    if (b && b->p) free(b->p);
     if (b) *b = (fx_buf){0};
 }
 
