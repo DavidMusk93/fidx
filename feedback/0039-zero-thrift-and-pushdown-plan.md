@@ -2,8 +2,9 @@
 
 ## Summary of All 3 Implemented Directions (Zero Wire-Format Change, 100% Additive API)
 
-1. **Direction 1 — Zero-Thrift Fast Entry & O(1) Column Cardinality Stats (`include/fidx.h`, `src/lookup.c`):**
-   - `fidx_open_parquet(out, sidecar_path, parquet_path, flags)`: computes hardware `SHA-NI` `fidx_parquet_identity()` directly from raw EOF tail bytes (**zero Arrow Thrift `FileMetaData` parsing!**) and opens the sidecar in one call, enabling external lazy-metadata engines to skip Parquet footer parsing completely on 0-hit (`~370 µs -> ~40 µs`, ~9x faster!).
+1. **Direction 1 — Zero-Metadata-Overhead / Zero-Thrift Fast Entry & O(1) Column Cardinality Stats (`include/fidx.h`, `src/lookup.c`):**
+   - `fidx_open(out, path, source == NULL, flags)`: when the external catalog / metadata cache already guarantees sidecar-to-Parquet binding, `source == NULL` skips redundant footer reading and identity hashing completely (`0 µs` metadata overhead!).
+   - `fidx_open_parquet(out, sidecar_path, parquet_path, flags)`: for stateless cold reads without a metadata cache, computes hardware `SHA-NI` `fidx_parquet_identity()` directly from raw EOF tail bytes (**zero Arrow Thrift `FileMetaData` parsing!**) and opens the sidecar in one call, enabling 0-hit bypass of external Parquet metadata parsing (`~370 µs -> ~40 µs`).
    - `fidx_column_stats(file, column, out)`: O(1) lookup from the `12 KiB` `fidx_open()` prefix returning `distinct_est` (derived from `r1.nblocks`), `avg_blk_bits`, `is_global`, and `striped` for external optimizers / lazy column loaders.
 2. **Direction 2 — Multi-Column Cardinality/Cost-Ordered Pushdown Plan (`fidx_eval_and`, `fidx_eval_in`, upgraded `fidx_and_blocks`):**
    - `fidx_eval_and(file, preds, n, &plan, &surviving_groups)`:

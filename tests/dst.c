@@ -291,11 +291,14 @@ int main(int argc, char **argv)
                 fidx_eval_plan_close(eplan);
             }
         }
-        /* Verify fidx_column_stats & fidx_eval_in on exact_col */
+        /* Verify source == NULL trusted open (external metadata cache / catalog mode) */
+        fidx_file *tf_null = NULL;
+        CHECK(fidx_open(&tf_null, path3, NULL, FIDX_OPEN_FAST) == FIDX_OK);
         fidx_col_stats ecs = {0}, ucs = {0};
-        CHECK(fidx_column_stats(ef, "exact_col", &ecs) == FIDX_OK);
-        CHECK(fidx_column_stats(ef, "unif_col", &ucs) == FIDX_OK);
+        CHECK(fidx_column_stats(tf_null, "exact_col", &ecs) == FIDX_OK);
+        CHECK(fidx_column_stats(tf_null, "unif_col", &ucs) == FIDX_OK);
         CHECK(ecs.distinct_est > ucs.distinct_est);
+        fidx_close(tf_null);
         const void *ik[2] = {"e:0:0", "e:3:120"};
         size_t il[2] = {5u, 7u};
         fidx_eval_plan *iplan = NULL;

@@ -140,6 +140,9 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
 /* ---- Reader API (zero dynamic-array exports, 1-OS-page branchless 128-bit Ribbon 63-block pushdown) ---- */
 
 fidx_status fidx_verify_file(const char *path);
+/* Open a sidecar file.
+ * Pass source != NULL to verify the 32-byte Parquet identity, or source == NULL when the
+ * external catalog / metadata cache already guarantees sidecar-to-Parquet binding (0 overhead). */
 fidx_status fidx_open(fidx_file **out, const char *path,
                       const uint8_t source[FIDX_SOURCE_BYTES], fidx_open_flags flags);
 /* Zero-Thrift fast open: computes SHA-NI parquet identity from raw EOF tail (no Thrift parse)

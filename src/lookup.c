@@ -175,7 +175,7 @@ fidx_status fidx_open(fidx_file **out, const char *path,
 {
     if (!out) return FIDX_INVALID;
     *out = NULL;
-    if (!path || !*path || !source || (flags != FIDX_OPEN_FAST && flags != FIDX_OPEN_VERIFY))
+    if (!path || !*path || (flags != FIDX_OPEN_FAST && flags != FIDX_OPEN_VERIFY))
         return FIDX_INVALID;
 
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -213,7 +213,7 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     if (flags == FIDX_OPEN_VERIFY && !verify_fd_crc(fd, body)) {
         fidx_close(f); return FIDX_CORRUPT;
     }
-    if (memcmp(f->meta_buf + 16, source, FIDX_SOURCE_BYTES) != 0) {
+    if (source && memcmp(f->meta_buf + 16, source, FIDX_SOURCE_BYTES) != 0) {
         fidx_close(f); return FIDX_MISMATCH;
     }
 
@@ -226,7 +226,7 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     size_t sec_end = FX_HEADER_BYTES + (size_t)sc * FX_SEC_ENTRY;
     if (!ensure_meta_bytes(f, sec_end)) { fidx_close(f); return FIDX_IO; }
 
-    memcpy(f->source, source, FIDX_SOURCE_BYTES);
+    memcpy(f->source, source ? source : (f->meta_buf + 16), FIDX_SOURCE_BYTES);
     f->group_count = gc;
     f->col_count = cc;
     f->sec_count = sc;
