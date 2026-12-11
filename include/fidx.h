@@ -93,6 +93,22 @@ typedef struct {
     uint64_t size;
 } fidx_section_info;
 
+typedef struct {
+    uint64_t distinct_est;  /* Estimated total distinct keys across file (from r1.nblocks) */
+    uint32_t avg_blk_bits;  /* Average blk_bits across non-empty groups (0 = GLOBAL / RG-only) */
+    uint8_t  is_global;     /* 1 if promoted to file-level GLOBAL Ribbon (624 B 1-probe) */
+    uint8_t  striped;       /* 1 if Tier 2 256-stripe layout */
+} fidx_col_stats;
+
+typedef struct {
+    const char *column;
+    fidx_predicate predicate;
+    const void *key;
+    size_t key_size;
+} fidx_col_pred;
+
+typedef struct fidx_eval_plan fidx_eval_plan;
+
 /* ---- Writer API ---- */
 
 fidx_status fidx_col_writer_open(fidx_col_writer **out, const char *column,
@@ -126,6 +142,10 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
 fidx_status fidx_verify_file(const char *path);
 fidx_status fidx_open(fidx_file **out, const char *path,
                       const uint8_t source[FIDX_SOURCE_BYTES], fidx_open_flags flags);
+/* Zero-Thrift fast open: computes SHA-NI parquet identity from raw EOF tail (no Thrift parse)
+ * and opens sidecar in one call, enabling 0-hit bypass of external Parquet metadata parsing. */
+fidx_status fidx_open_parquet(fidx_file **out, const char *sidecar_path,
+                              const char *parquet_path, fidx_open_flags flags);
 void fidx_close(fidx_file *file);
 
 uint32_t fidx_group_count(const fidx_file *file);
@@ -133,6 +153,7 @@ uint32_t fidx_group_row_count(const fidx_file *file, uint32_t group);
 uint32_t fidx_column_count(const fidx_file *file);
 uint32_t fidx_section_count(const fidx_file *file);
 fidx_status fidx_section_get(const fidx_file *file, uint32_t index, fidx_section_info *out);
+fidx_status fidx_column_stats(const fidx_file *file, const char *column, fidx_col_stats *out);
 fidx_status fidx_page_map_copy(const fidx_file *file, void *out_buf, size_t out_cap, size_t *out_size);
 
 fidx_status fidx_column(const fidx_file *file, const char *column, fidx_reader **out);
@@ -163,6 +184,28 @@ void fidx_block_row_range(uint32_t group_rows, uint32_t block,
                           uint32_t *start_row, uint32_t *end_row);
 uint32_t fidx_emit_ranges(const fidx_reader *reader, uint32_t group, uint32_t group_rows,
                           uint64_t block_mask, fidx_range_emit_fn emit, void *ctx);
+
+/* ---- High-Level Pushdown Plan API (Directions 2 & 3: Cardinality-Ordered AND/IN + Exact 2-Pointer Merge) ---- */
+
+/* Multi-column AND pushdown plan: auto-orders [GLOBAL -> high-cardinality -> low-cardinality],
+ * short-circuits across all row groups (zero I/O on pruned RGs/columns), Buddy-backed zero malloc. */
+fidx_status fidx_eval_and(const fidx_file *file,
+                          const fidx_col_pred *preds, size_t pred_count,
+                          fidx_eval_plan **out_plan,
+                          uint32_t *out_surviving_groups);
+
+/* Single-column multi-key OR / IN (k1, ..., km) pushdown plan with stripe locality & full-RG short-circuit. */
+fidx_status fidx_eval_in(const fidx_file *file, const char *column, fidx_predicate predicate,
+                         const void *const *keys, const size_t *key_sizes, size_t key_count,
+                         fidx_eval_plan **out_plan,
+                         uint32_t *out_surviving_groups);
+
+/* Check if row group survived (1/0) and emit exact coalesced, strictly increasing [start_row, end_row)
+ * ranges via O(k1 + k2) monotonic two-pointer intersection (zero canonical63 rounding loss!). */
+int fidx_eval_group_alive(const fidx_eval_plan *plan, uint32_t group);
+uint32_t fidx_eval_emit_ranges(const fidx_eval_plan *plan, uint32_t group,
+                               fidx_range_emit_fn emit, void *ctx);
+void fidx_eval_plan_close(fidx_eval_plan *plan);
 
 fidx_status fidx_parquet_identity(const char *parquet_path, uint8_t out[FIDX_SOURCE_BYTES]);
 const char *fidx_status_string(fidx_status status);

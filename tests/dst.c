@@ -266,7 +266,7 @@ int main(int argc, char **argv)
                 fidx_emit_ranges(re, g, 4096u, m, check_range_cb, &rc);
                 CHECK(rc.covered);
 
-                /* Cross-column AND with uniform column */
+                /* Cross-column AND with uniform column (both fidx_and_blocks & fidx_eval_and exact 2-ptr) */
                 char ub[32];
                 int ul = snprintf(ub, sizeof(ub), "u:%u:%u", g, r % 1000u);
                 fidx_term et[2] = {{re, FIDX_EQ, eb, (size_t)el}, {ru, FIDX_EQ, ub, (size_t)ul}};
@@ -276,8 +276,33 @@ int main(int argc, char **argv)
                 range_chk arc = {r, false};
                 fidx_emit_ranges(NULL, g, 4096u, am, check_range_cb, &arc);
                 CHECK(arc.covered);
+
+                fidx_col_pred ep[2] = {
+                    {"exact_col", FIDX_EQ, eb, (size_t)el},
+                    {"unif_col",  FIDX_EQ, ub, (size_t)ul}
+                };
+                fidx_eval_plan *eplan = NULL;
+                uint32_t ealive = 0u;
+                CHECK(fidx_eval_and(ef, ep, 2, &eplan, &ealive) == FIDX_OK);
+                CHECK(ealive >= 1u && fidx_eval_group_alive(eplan, g) == 1);
+                range_chk erc = {r, false};
+                CHECK(fidx_eval_emit_ranges(eplan, g, check_range_cb, &erc) >= 1u);
+                CHECK(erc.covered);
+                fidx_eval_plan_close(eplan);
             }
         }
+        /* Verify fidx_column_stats & fidx_eval_in on exact_col */
+        fidx_col_stats ecs = {0}, ucs = {0};
+        CHECK(fidx_column_stats(ef, "exact_col", &ecs) == FIDX_OK);
+        CHECK(fidx_column_stats(ef, "unif_col", &ucs) == FIDX_OK);
+        CHECK(ecs.distinct_est > ucs.distinct_est);
+        const void *ik[2] = {"e:0:0", "e:3:120"};
+        size_t il[2] = {5u, 7u};
+        fidx_eval_plan *iplan = NULL;
+        uint32_t ialive = 0u;
+        CHECK(fidx_eval_in(ef, "exact_col", FIDX_EQ, ik, il, 2, &iplan, &ialive) == FIDX_OK);
+        CHECK(ialive >= 2u && fidx_eval_group_alive(iplan, 0u) && fidx_eval_group_alive(iplan, 3u));
+        fidx_eval_plan_close(iplan);
         fidx_reader_close(re); fidx_reader_close(ru);
         fidx_close(ef);
         fidx_col_writer_close(we); fidx_col_writer_close(wu);
