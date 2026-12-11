@@ -124,7 +124,7 @@ int main(int argc, char **argv)
     snprintf(path1, sizeof(path1), "/tmp/fidx_dst_%" PRIu64 "_1.fidx", seed);
     snprintf(path2, sizeof(path2), "/tmp/fidx_dst_%" PRIu64 "_2.fidx", seed);
 
-    const uint8_t sample_pmap[24] = "PMAP-EMBEDDED-TEST-BYTES";
+    const uint8_t sample_pmap[] = "PMAP-EMBEDDED-TEST-BYTES";
     fidx_col_writer *cols1[2] = {wb, wa};
     fidx_col_writer *cols2[2] = {wa_par, wb};
     CHECK(fidx_publish(path1, source, cols1, 2, sample_pmap, sizeof(sample_pmap)) == FIDX_OK);
