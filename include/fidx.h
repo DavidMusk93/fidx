@@ -26,7 +26,7 @@ typedef enum {
     FIDX_SEC_RIBBON1  = 3, /* Primary 128-bit Ribbon (progressive per-stripe FP/BLK bit-planes) */
     FIDX_SEC_RIBBON2  = 4, /* Secondary 128-bit Ribbon (4..64-bit bit-sliced): (fp1 << B) | exact mask */
     FIDX_SEC_BUCKETS  = 5, /* Optional Delta+Varint exact Parquet page-aligned bucket end-rows */
-    FIDX_SEC_PAGE_MAP = 6, /* Optional embedded binary Parquet page directory (LZ4 if flags==1) */
+    FIDX_SEC_PAGE_MAP = 6, /* Optional embedded binary Parquet page directory */
     FIDX_SEC_BUMP     = 7, /* Optional BuRR bumped-key overflow table (sorted u64 hash + u16 val) */
     FIDX_SEC_GLOBAL   = 8  /* Optional cardinality-gated file-level Global Ribbon (blk_bits==0) */
 } fidx_section_type;

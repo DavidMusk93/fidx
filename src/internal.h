@@ -26,7 +26,6 @@ enum {
 #define FX_SEED_MASK        UINT32_C(0x003fffff)
 
 #define FX_COL_FLAG_GLOBAL  UINT32_C(0x00000001)
-#define FX_PMAP_FLAG_LZ4    UINT32_C(0x00000001)
 
 #define FX_ALL_BLOCKS FIDX_ALL_BLOCKS
 
@@ -182,8 +181,5 @@ bool fx_ribbon_build64(const fx_kv64 *kvs, uint32_t n, uint32_t r_bits,
 
 size_t fx_encode_buckets_dv(const uint32_t *ends, uint32_t B, uint8_t out[256]);
 bool fx_decode_buckets_dv(const uint8_t *in, size_t len, uint32_t B, uint32_t *ends_out);
-
-size_t fx_lz4_compress(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_cap);
-bool fx_lz4_decompress(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_len);
 
 #endif

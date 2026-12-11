@@ -27,7 +27,7 @@ export const SECTION_META = {
   3: { name: "RIBBON1",  label: "256-Stripe FP/BLK Ribbon (8..15b)", color: "#10b981" },
   4: { name: "RIBBON2",  label: "128b Ribbon 4..64b (fp1|mask)",    color: "#f59e0b" },
   5: { name: "BUCKETS",  label: "Delta+Varint Page Bounds",         color: "#ec4899" },
-  6: { name: "PAGE_MAP", label: "LZ4 Parquet Page Map",             color: "#a855f7" },
+  6: { name: "PAGE_MAP", label: "Parquet Page Map",                 color: "#a855f7" },
   7: { name: "BUMP",     label: "BuRR Bumped Overflow Keys",        color: "#f43f5e" },
   8: { name: "GLOBAL",   label: "Cardinality-Gated Global Ribbon",  color: "#14b8a6" },
 };

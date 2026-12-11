@@ -32,7 +32,9 @@ typedef struct {
     uint64_t r1_stripe_size;
     uint64_t r2_off;
     uint64_t bk_off;
+    uint64_t bk_size;
     uint64_t bump_off;
+    uint64_t bump_size;
     uint64_t global_off;
     uint64_t global_size;
     fx_ribbon_desc global_desc;
@@ -57,9 +59,7 @@ struct fidx_file {
     fx_col_meta cols_inline[8];
     fx_col_meta *cols;
     uint64_t page_map_off;
-    size_t page_map_size;     /* Stored (possibly LZ4-compressed) byte size */
-    size_t page_map_raw_size; /* Uncompressed byte size (0 if unavailable) */
-    bool page_map_lz4;
+    size_t page_map_size;
     uint8_t meta_inline[FX_OPEN_INLINE];
 };
 
@@ -198,8 +198,6 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     f->cols = NULL;
     f->page_map_off = 0;
     f->page_map_size = 0;
-    f->page_map_raw_size = 0;
-    f->page_map_lz4 = false;
 
     if (!pread_all(fd, f->meta_buf, f->meta_size, 0u)) { fidx_close(f); return FIDX_IO; }
 
@@ -269,8 +267,6 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     if (s_pmap) {
         f->page_map_off = s_pmap->offset;
         f->page_map_size = (size_t)s_pmap->size;
-        f->page_map_lz4 = (s_pmap->flags != 0u);
-        f->page_map_raw_size = f->page_map_lz4 ? (size_t)s_pmap->flags : (size_t)s_pmap->size;
     }
 
     const uint8_t *cp = f->meta_buf + s_cols->offset, *cend = cp + s_cols->size;
@@ -307,11 +303,17 @@ fidx_status fidx_open(fidx_file **out, const char *path,
         }
 
         bool is_glob = (cflags & FX_COL_FLAG_GLOBAL) != 0u;
-        uint64_t glb_sz = 0u;
+        uint64_t glb_sz = 0u, col_bk_sz = 0u, col_bmp_sz = 0u;
         if (is_glob) {
             if (gc < 2u || gc > 54u || glb_nb < 2u) { fidx_close(f); return FIDX_CORRUPT; }
             glb_sz = fx_ribbon_bytes(glb_nb, fx_fp_bits(0u) + gc);
             if (glb_sz > glb_end - glb_off) { fidx_close(f); return FIDX_CORRUPT; }
+        } else {
+            col_bk_sz = glb_nb;
+            col_bmp_sz = glb_sd;
+            if (col_bk_sz > bk_end - bk_off || col_bmp_sz > bmp_end - bmp_off) {
+                fidx_close(f); return FIDX_CORRUPT;
+            }
         }
 
         f->cols[c].name = (const char *)cp;
@@ -322,12 +324,16 @@ fidx_status fidx_open(fidx_file **out, const char *path,
         f->cols[c].desc_ptr = cp;
         f->cols[c].r2_off = r2_off;
         f->cols[c].bk_off = bk_off;
+        f->cols[c].bk_size = col_bk_sz;
         f->cols[c].bump_off = bmp_off;
+        f->cols[c].bump_size = col_bmp_sz;
         f->cols[c].is_global = is_glob;
         f->cols[c].global_off = glb_off;
         f->cols[c].global_size = glb_sz;
-        f->cols[c].global_desc = (fx_ribbon_desc){glb_nb, glb_sd};
+        f->cols[c].global_desc = is_glob ? (fx_ribbon_desc){glb_nb, glb_sd} : (fx_ribbon_desc){0, 0};
         glb_off += glb_sz;
+        bk_off += col_bk_sz;
+        bmp_off += col_bmp_sz;
 
         uint64_t col_r1 = 0, col_tiny = 0;
         for (uint32_t g = 0; g < gc; ++g) {
@@ -346,20 +352,6 @@ fidx_status fidx_open(fidx_file **out, const char *path,
             }
             uint64_t b1 = fx_ribbon_bytes(r1_nb, fx_r1_bits(bb));
             uint64_t b2 = fx_ribbon_bytes(r2_nb, fx_r2_bits(bb));
-            uint64_t bk = 0u;
-            if (ex_pages) {
-                if (bk_off >= bk_end) { fidx_close(f); return FIDX_CORRUPT; }
-                uint8_t dv_len = f->meta_buf[bk_off];
-                bk = 1u + (uint64_t)dv_len;
-                if (bk > bk_end - bk_off) { fidx_close(f); return FIDX_CORRUPT; }
-            }
-            uint64_t bmp = 0u;
-            if (has_bump) {
-                if (bmp_end - bmp_off < 2u) { fidx_close(f); return FIDX_CORRUPT; }
-                uint16_t bcnt = fx_u16(f->meta_buf + bmp_off);
-                bmp = 2u + (uint64_t)bcnt * 10u;
-                if (bmp > bmp_end - bmp_off) { fidx_close(f); return FIDX_CORRUPT; }
-            }
             if (b1 > s_r1->size - r1_total || b2 > r2_end - r2_off) {
                 fidx_close(f); return FIDX_CORRUPT;
             }
@@ -367,8 +359,6 @@ fidx_status fidx_open(fidx_file **out, const char *path,
             col_r1 += b1;
             if (r1_nb > 0u && r1_nb < FX_TINY_BLOCKS) col_tiny += b1;
             r2_off += b2;
-            bk_off += bk;
-            bmp_off += bmp;
         }
         bool col_striped = (!is_glob) && (col_r1 > FX_STRIPE_MIN);
         f->cols[c].striped = col_striped;
@@ -433,17 +423,10 @@ fidx_status fidx_page_map_copy(const fidx_file *f, void *out_buf, size_t out_cap
 {
     if (!f || !out_size || (!out_buf && out_cap)) return FIDX_INVALID;
     *out_size = 0;
-    if (!f->page_map_raw_size) return FIDX_UNAVAILABLE;
-    *out_size = f->page_map_raw_size;
-    if (out_cap < f->page_map_raw_size) return FIDX_NOMEM;
-    if (!f->page_map_lz4)
-        return pread_all(f->fd, out_buf, f->page_map_size, f->page_map_off) ? FIDX_OK : FIDX_IO;
-    uint8_t *cbuf = malloc(f->page_map_size);
-    if (!cbuf) return FIDX_NOMEM;
-    bool ok = pread_all(f->fd, cbuf, f->page_map_size, f->page_map_off) &&
-              fx_lz4_decompress(cbuf, f->page_map_size, (uint8_t *)out_buf, f->page_map_raw_size);
-    free(cbuf);
-    return ok ? FIDX_OK : FIDX_CORRUPT;
+    if (!f->page_map_size) return FIDX_UNAVAILABLE;
+    *out_size = f->page_map_size;
+    if (out_cap < f->page_map_size) return FIDX_NOMEM;
+    return pread_all(f->fd, out_buf, f->page_map_size, f->page_map_off) ? FIDX_OK : FIDX_IO;
 }
 
 static int cmp_col_name(const fx_col_meta *c, const char *name, size_t len)
@@ -520,8 +503,8 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
                 const uint8_t *cp = col->desc_ptr;
                 uint64_t small_off = 0u; /* Relative to r->r1_small */
                 uint64_t r2_off = col->r2_off;
-                uint64_t bk_off = col->bk_off;
-                uint64_t bmp_off = col->bump_off;
+                uint64_t bk_off = col->bk_off, bk_end = col->bk_off + col->bk_size;
+                uint64_t bmp_off = col->bump_off, bmp_end = col->bump_off + col->bump_size;
                 for (uint32_t g = 0; g < gc; ++g) {
                     uint32_t r1_nb = fx_u32(cp + 0), r1_sb = fx_u32(cp + 4);
                     uint32_t r2_nb = fx_u32(cp + 8), r2_seed = fx_u32(cp + 12);
@@ -529,9 +512,21 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
                     uint8_t bb = (uint8_t)(r1_sb >> 24);
                     bool ex_pages = (r1_sb & FX_FLAG_EXACT_PAGES) != 0u;
                     bool has_bump = (r1_sb & FX_FLAG_HAS_BUMP) != 0u;
-                    bool in_small = (!col->is_global) && ((!striped) || (r1_nb > 0u && r1_nb < FX_TINY_BLOCKS));
-                    uint8_t dv_len = ex_pages ? f->meta_buf[bk_off] : 0u;
-                    uint16_t bcnt = has_bump ? fx_u16(f->meta_buf + bmp_off) : 0u;
+                    bool in_small = (!striped) || (r1_nb > 0u && r1_nb < FX_TINY_BLOCKS);
+                    uint8_t dv_len = 0u;
+                    if (ex_pages) {
+                        if (bk_off >= bk_end || 1u + (uint64_t)f->meta_buf[bk_off] > bk_end - bk_off) {
+                            free(r); return FIDX_CORRUPT;
+                        }
+                        dv_len = f->meta_buf[bk_off];
+                    }
+                    uint16_t bcnt = 0u;
+                    if (has_bump) {
+                        if (bmp_end - bmp_off < 2u || 2u + (uint64_t)fx_u16(f->meta_buf + bmp_off) * 10u > bmp_end - bmp_off) {
+                            free(r); return FIDX_CORRUPT;
+                        }
+                        bcnt = fx_u16(f->meta_buf + bmp_off);
+                    }
                     r->groups[g] = (fx_group_view){
                         .r1_off = in_small ? small_off : 0u,
                         .r2_off = r2_off,

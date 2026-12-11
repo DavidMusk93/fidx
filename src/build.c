@@ -802,8 +802,8 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         fx_put16(pref + 8, (uint16_t)nlen);
         fx_put16(pref + 10, (uint16_t)plen);
         fx_put32(pref + 12, use_glob ? FX_COL_FLAG_GLOBAL : 0u);
-        fx_put32(pref + 16, use_glob ? w->global_desc.nblocks : 0u);
-        fx_put32(pref + 20, use_glob ? w->global_desc.seed : 0u);
+        fx_put32(pref + 16, use_glob ? w->global_desc.nblocks : (uint32_t)w->buckets.n);
+        fx_put32(pref + 20, use_glob ? w->global_desc.seed : (uint32_t)w->bumps.n);
         if (!fx_buf_append(&col_sec, pref, sizeof(pref)) ||
             !fx_buf_append(&col_sec, w->column, nlen) ||
             !fx_buf_append(&col_sec, w->pipe_text, plen)) {
@@ -837,25 +837,6 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         b_total += w->buckets.n;
     }
 
-    /* LZ4-block compress PAGE_MAP if it saves bytes (section flags = raw_size when compressed, 0 when raw). */
-    uint8_t *pmap_comp = NULL;
-    size_t pmap_stored_size = page_map_size;
-    uint32_t pmap_flags = 0u;
-    if (page_map_size > 16u && page_map_size <= UINT32_MAX) {
-        pmap_comp = malloc(page_map_size);
-        if (pmap_comp) {
-            size_t clen = fx_lz4_compress((const uint8_t *)page_map, page_map_size,
-                                          pmap_comp, page_map_size);
-            if (clen > 0u && clen < page_map_size) {
-                pmap_stored_size = clen;
-                pmap_flags = (uint32_t)page_map_size;
-            } else {
-                free(pmap_comp);
-                pmap_comp = NULL;
-            }
-        }
-    }
-
     fidx_section_info secs[8];
     uint32_t sc = 0;
     uint64_t rows_bytes = (uint64_t)groups * 4u;
@@ -866,7 +847,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     if (glob_total) secs[sc++] = (fidx_section_info){FIDX_SEC_GLOBAL, 0, 0, glob_total};
     secs[sc++] = (fidx_section_info){FIDX_SEC_RIBBON1,  0, 0, f_total};
     secs[sc++] = (fidx_section_info){FIDX_SEC_RIBBON2,  0, 0, o_total};
-    if (pmap_stored_size) secs[sc++] = (fidx_section_info){FIDX_SEC_PAGE_MAP, pmap_flags, 0, pmap_stored_size};
+    if (page_map_size) secs[sc++] = (fidx_section_info){FIDX_SEC_PAGE_MAP, 0, 0, page_map_size};
 
     uint64_t off = FX_HEADER_BYTES + (uint64_t)sc * FX_SEC_ENTRY;
     for (uint32_t i = 0; i < sc; ++i) { secs[i].offset = off; off += secs[i].size; }
@@ -895,7 +876,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     int parent = open_parent_dir(path, &base);
     if (parent < 0 || !*base || !strcmp(base, ".") || !strcmp(base, "..")) {
         if (parent >= 0) close(parent);
-        free(pmap_comp); free(col_sec.p); free(sorted); return FIDX_IO;
+        free(col_sec.p); free(sorted); return FIDX_IO;
     }
 
     char tmp[64];
@@ -910,7 +891,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
         fd = openat(parent, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
         if (fd >= 0 || errno != EEXIST) break;
     }
-    if (fd < 0) { close(parent); free(pmap_comp); free(col_sec.p); free(sorted); return FIDX_IO; }
+    if (fd < 0) { close(parent); free(col_sec.p); free(sorted); return FIDX_IO; }
 
     uint32_t crc = 0;
     bool ok = write_all(fd, hdr, sizeof(hdr), &crc) &&
@@ -1044,9 +1025,7 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     free(g_off);
     for (size_t i = 0; ok && i < column_count; ++i)
         if (sorted[i]->fuse2.n) ok = write_all(fd, sorted[i]->fuse2.p, sorted[i]->fuse2.n, &crc);
-    if (ok && pmap_stored_size) {
-        ok = write_all(fd, pmap_comp ? pmap_comp : (const uint8_t *)page_map, pmap_stored_size, &crc);
-    }
+    if (ok && page_map_size) ok = write_all(fd, (const uint8_t *)page_map, page_map_size, &crc);
 
     uint8_t trailer[FX_CRC_BYTES];
     fx_put32(trailer, crc);
@@ -1056,7 +1035,6 @@ fidx_status fidx_publish(const char *path, const uint8_t source[FIDX_SOURCE_BYTE
     if (ok) ok = (renameat(parent, tmp, parent, base) == 0) && sync_fd(parent);
     if (!ok) unlinkat(parent, tmp, 0);
     close(parent);
-    free(pmap_comp);
     free(col_sec.p);
     free(sorted);
     return ok ? FIDX_OK : FIDX_IO;
