@@ -1,38 +1,55 @@
-# FIDX Binary Format Specification (1-OS-Page Branchless 64-Bit Ribbon, 62-Block Map)
+# FIDX Binary Format Specification (`FIDX_VERSION = 1`)
 
 One standalone `.fidx` file indexes 1–1,024 columns of one immutable Parquet
-snapshot. Designed to live isolated on local NVMe/SSD while Parquet stays cold
-on HDD/S3, mapped zero-copy via `mmap`.
+snapshot. Designed to live on local NVMe/SSD while Parquet data stays cold on
+HDD/S3, read via bounded `pread()` calls with zero `mmap` and zero dynamic-array
+exports.
 
 All integers are little-endian. Single final-stage format (`FIDX_VERSION = 1`,
-zero legacy compatibility). One hash (`XXH3-64`) and one file-level checksum
-(`CRC32C` trailer, verified on demand via `FIDX_OPEN_VERIFY` /
-`fidx_verify_file`, never on the hot lookup path).
+zero legacy compatibility). One hash (`XXH3-64`), optional hardware `SHA-NI`
+Parquet EOF identity (`32` bytes), and one file-level `CRC32C` trailer (verified
+on demand via `FIDX_OPEN_VERIFY` / `fidx_verify_file`).
 
 ## Information-Theoretic & Cache-Physics Design
 
-Every column/row-group divides its rows into **62 exact fine blocks (`0..61`)**
-(`~4,839` rows/block on 300k-row RGs — matching 4,096-row Parquet pages) and
-uses **two 1-OS-page bit-sliced 64-bit Ribbon Maps** (`~1.07×` slots, zero
-power-of-2 segment rounding, 4× fewer cold OS page faults than 4-wise Fuse):
+Every column/row-group divides its rows into **63 exact fine blocks (`0..62`)**
+aligned to Parquet data-page boundaries when `page_ends[]` are supplied, and
+uses **128-bit Smash-32 Bumped Ribbon (`BuRR`) Maps** (`1.022–1.024×` slots,
+seed-invariant starts `fx_mix64(hash)`):
 
-1. **`RIBBON1` (Primary `9..15`-Bit 64-Row Bit-Sliced Ribbon, `1.20–2.00 B × D`)**:
-   - Each group chooses minimal `blk_bits ∈ {0, 2, 3, 4, 5, 6}` from Parquet
-     page count (`ceil(log2(P + 2))`), packed into the top byte of `r1.seed`
-     (zero extra descriptor bytes!).
-   - `blk_bits = 0` (`P <= 2` pages, e.g. low-cardinality dictionary columns):
-     pure 9-bit RG membership filter (`1.20 B/key`, 0 bytes in `RIBBON2`).
-   - `blk_bits ∈ 2..6`: `B = (1 << blk_bits) - 2` exact buckets (`2, 6, 14, 30,
-     62`), `r1_bits = 9 + blk_bits` (`fp9` + tag), mapped canonically to the
-     62-bit selection mask (zero false negatives, 1-cycle cross-column `AND`).
-   - **Branchless 97% fast path** + 1-OS-page contiguous read (`POSIX_MADV_RANDOM`
-     + single-threaded `POSIX_MADV_WILLNEED`, with single-span prefetch for
-     small columns `<= 256 KiB`).
-2. **`RIBBON2` (Secondary `4..64`-Bit 64-Row Bit-Sliced Ribbon)**:
-   - Uses only `1 << blk_bits` bit-planes (`4, 8, 16, 32, 64`), storing
-     `(fp2 << B) | exact_maskB` — 4×–8× smaller on 3–14 page columns!
-3. **Multi-column `AND` (`fidx_and_blocks`)**: 1-cycle bitwise `&` across
-   62-bit block masks (0 heap allocations, 0 posting decoding).
+1. **`GLOBAL` Ribbon (`FIDX_SEC_GLOBAL`, type `9`)**:
+   - Triggered when `blk_bits == 0`, `2 <= groups <= 54`, and cross-RG key
+     reuse saves `>= 15%` storage over per-RG Ribbons.
+   - Replaces `G` per-RG Ribbons with 1 file-level `(fp9 | rg_mask)` Ribbon,
+     queried lazily via a **single 3-block (`<= 624 B`) stack `pread()`** (0
+     syscalls when within the `12 KiB` `fidx_open()` prefix).
+2. **`RIBBON1` (`FIDX_SEC_RIBBON1`, type `3`, 3-Tier Striping)**:
+   - Minimal `blk_bits ∈ {0, 2, 3, 4, 5, 6}` chosen from Parquet page count
+     (`ceil(log2(P + 2))`), packed into the top byte of `r1.seed`.
+   - `r1_bits = fp_bits(blk_bits) + blk_bits` (`9 + 0` for RG-only, `8 + 3..6`
+     for multi-page groups; `B = (1 << blk_bits) - 1` exact buckets, escape tag
+     `B` routes to `RIBBON2`).
+   - **Three contiguous tiers**:
+     - **Tier 1a**: tiny RGs (`r1.nblocks < 256`) from striped columns.
+     - **Tier 1b**: small columns (`total_r1 <= 256 KiB`).
+     - **Tier 2**: 256 proportional stripes of full RGs with per-stripe
+       **`[FP planes | BLK planes]`** bit-plane separation (misses read only FP
+       planes; `BLK` half is lazily loaded on hit).
+3. **`BUCKETS` (`FIDX_SEC_BUCKETS`, type `7`) & `BUMP` (`FIDX_SEC_BUMP`, type `8`)**:
+   - Prefix-resident sections inside the `12 KiB` `fidx_open()` read.
+   - `BUCKETS` stores Delta+LEB128 Varint-encoded Parquet page end-rows per
+     exact-page RG (`1 B` length + payload).
+   - `BUMP` stores sorted `(u64 hash, u16 val)` records for rare BuRR bumped
+     keys (`2 B` count + `10 B` per record, always consulted on hit/miss when
+     `bump_count > 0` for `0` omissions).
+   - `FX_COL_PREFIX` (`24 B`) stores `(col_bk_bytes, col_bump_bytes)` at bytes
+     `16..23` when `!FX_COL_FLAG_GLOBAL` so `fidx_open()` skips `BUCKETS` and
+     `BUMP` in **O(1)** without touching their cache lines.
+4. **`RIBBON2` (`FIDX_SEC_RIBBON2`, type `4`) & `PAGE_MAP` (`FIDX_SEC_PAGE_MAP`, type `6`)**:
+   - `RIBBON2` stores `1 << blk_bits` bit-planes (`(fp1 << B) | exact_maskB`)
+     for multi-page / hot keys.
+   - `PAGE_MAP` stores raw embedded Parquet page directory bytes read via one
+     zero-alloc `pread()`.
 
 ## Container Layout (Dynamic Section Directory)
 
@@ -43,7 +60,7 @@ power-of-2 segment rounding, 4× fewer cold OS page faults than 4-wise Fuse):
 |   4..7   version     = 1 (u32)                                    |
 |   8..11  flags       = 0 (u32)                                    |
 |  12..15  sec_count   = S (u32)                                    |
-|  16..47  source_id   = 32-byte Parquet EOF footer identity        |
+|  16..47  source_id   = 32-byte Parquet EOF SHA-256 identity       |
 |  48..55  body_size   = file bytes excluding 4B CRC32C trailer     |
 |  56..59  group_count = G (u32)                                    |
 |  60..63  col_count   = C (u32)                                    |
@@ -51,9 +68,12 @@ power-of-2 segment rounding, 4× fewer cold OS page faults than 4-wise Fuse):
 | Dynamic Section Directory (S * 24 bytes)                          |
 |   { u32 type, u32 flags, u64 offset, u64 size } x S               |
 |     type 1 = ROWS      (G * u32 Parquet row counts)               |
-|     type 2 = COLUMNS   (C sorted column descriptors + G * 16 B)   |
-|     type 3 = RIBBON1   (1-OS-page 15-bit Ribbon: fp9 | blk6)      |
-|     type 4 = RIBBON2   (1-OS-page 64-bit Ribbon: fp2 | mask62)    |
+|     type 2 = COLUMNS   (C sorted column prefixes + G * 16 B desc) |
+|     type 7 = BUCKETS   (Delta+LEB128 exact page end-rows)         |
+|     type 8 = BUMP      (Sorted BuRR overflow records)             |
+|     type 9 = GLOBAL    (Cardinality-gated file-level Ribbon)      |
+|     type 3 = RIBBON1   (Tier 1a + Tier 1b + 256-stripe Tier 2)    |
+|     type 4 = RIBBON2   (Multi-page bitmask Ribbon: fp1 | maskB)   |
 |     type 6 = PAGE_MAP  (Optional embedded Parquet page directory) |
 +-------------------------------------------------------------------+
 | Contiguous Section Payloads                                       |

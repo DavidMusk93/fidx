@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  c11-make-and-sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run DST (strict -Werror)
+        run: |
+          make clean
+          make all test
+      - name: Build and run workload unit tests
+        run: |
+          cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wconversion -Wshadow -Wpedantic -Werror \
+            -Iinclude -Ibench bench/test_workload.c bench/workload.c -o build/test_workload
+          ./build/test_workload
+      - name: Run ASan + UBSan on DST and workload
+        run: |
+          cc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -mpopcnt -std=c11 \
+            -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Werror \
+            -Iinclude -Isrc src/arena.c src/xxh3.c src/crc32c.c src/key.c src/codec.c \
+            src/build.c src/lookup.c tests/dst.c -lm -o build/fidx-dst-san
+          ./build/fidx-dst-san 1
+          ./build/fidx-dst-san 42
+
+  cmake-and-ctest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure, build, and run CTest
+        run: |
+          cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build-cmake -j
+          ctest --test-dir build-cmake --output-on-failure
+
+  explorer-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify JS/C wire-format parity
+        run: node tools/explorer/test_parser.mjs
