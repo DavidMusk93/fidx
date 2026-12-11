@@ -49,3 +49,30 @@ jobs:
           node-version: "22"
       - name: Verify JS/C wire-format parity
         run: node tools/explorer/test_parser.mjs
+
+  release-artifacts:
+    needs: [c11-make-and-sanitizers, cmake-and-ctest, explorer-parity]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build portable Linux x86_64 release bundle
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PKG="fidx-${TAG}-linux-x86_64"
+          make clean && make all test
+          mkdir -p "dist/${PKG}/include" "dist/${PKG}/lib" "dist/${PKG}/share/doc/fidx"
+          cp include/fidx.h "dist/${PKG}/include/"
+          cp build/libfidx.a build/libfidx.so "dist/${PKG}/lib/"
+          cp README.md docs/format.md docs/xxhash-license.txt "dist/${PKG}/share/doc/fidx/"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+          (cd dist && sha256sum "${PKG}.tar.gz" > SHA256SUMS)
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PKG="fidx-${TAG}-linux-x86_64"
+          gh release upload "${TAG}" "dist/${PKG}.tar.gz" "dist/SHA256SUMS" --clobber
