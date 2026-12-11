@@ -45,7 +45,17 @@ storage.
 
 See [docs/format.md](docs/format.md) and [include/fidx.h](include/fidx.h).
 
-## Build & Test
+## Quick Start (Prebuilt Release or Source)
+
+Download the prebuilt Linux `x86_64` bundle (`include/fidx.h`, `libfidx.a`, `libfidx.so`) from [GitHub Releases](https://github.com/DavidMusk93/fidx/releases/latest):
+
+```sh
+curl -sLO https://github.com/DavidMusk93/fidx/releases/download/v1.0.0/fidx-v1.0.0-linux-x86_64.tar.gz
+tar -xzf fidx-v1.0.0-linux-x86_64.tar.gz
+cc -O3 your_app.c -Ifidx-v1.0.0-linux-x86_64/include fidx-v1.0.0-linux-x86_64/lib/libfidx.a -lm
+```
+
+Or build from source:
 
 ```sh
 make all test
@@ -70,15 +80,16 @@ python3 -m http.server 8000 -d tools/explorer
 node tools/explorer/test_parser.mjs
 ```
 
-## Benchmarks & Reports
+## TPC-H SF1 Benchmarks (`EXACT_MATCH` Oracle Parity)
 
-- **Converged Final Corpus Reports (14.05M rows vs Tide BFI5 v2, Xeon 8336C)**:
-  - Domain-separated Buddy & Peak RSS (`502.11 MiB`, `22.53 s` build, `12/12`
-    warm wins, `36/36` paired warm wins):
-    [final-domain-separated-buddy-vs-bfi5](docs/reports/2026-12-11/final-domain-separated-buddy-vs-bfi5/report.md)
-  - Zero-Thrift open (`10.58 µs` trusted / `57.6 µs` raw 0-hit) & pushdown
-    plan parity (`980/980` groups, `0` omissions):
-    [zero-thrift-and-pushdown-plan-vs-bfi5](docs/reports/2026-12-11/zero-thrift-and-pushdown-plan-vs-bfi5/report.md)
-- TPC-H SF1 Parquet benchmarks: [docs/benchmark.md](docs/benchmark.md)
-  (`bench/tpch_bench.py`).
-- Architectural RFCs & feedback log: [feedback/README.md](feedback/README.md).
+Measured with `bench/tpch_bench.py` on DuckDB TPC-H SF1 ZSTD Parquet (4 indexed columns + embedded `PAGE_MAP` per table):
+
+| Table | Rows / RGs | Parquet (ZSTD) | Sidecar Size | Build (Pure C) | RG Skip Rate | Workload | E2E Full Scan | E2E FIDX | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| `tpch.orders` | 1,500,000 / 23 | 38.12 MB | **8.60 MB (22.6%)** | 1.24 s | 62.32% | 0-hit (Miss) | 100.62 ms | **0.20 ms** | **491.8×** |
+| `tpch.orders` | 1,500,000 / 23 | 38.12 MB | **8.60 MB (22.6%)** | 1.24 s | 62.32% | 1-hit (`o_orderkey`) | 98.12 ms | **3.73 ms** | **26.3×** |
+| `tpch.lineitem` | 6,001,215 / 92 | 136.73 MB | **31.60 MB (23.1%)** | 3.24 s | 98.85% | 0-hit (Miss) | 398.77 ms | **0.91 ms** | **436.4×** |
+| `tpch.lineitem` | 6,001,215 / 92 | 136.73 MB | **31.60 MB (23.1%)** | 3.24 s | 98.85% | Multi-hit (`l_orderkey`) | 453.13 ms | **9.26 ms** | **48.9×** |
+| `tpch.lineitem` | 6,001,215 / 92 | 136.73 MB | **31.60 MB (23.1%)** | 3.24 s | 98.85% | `AND` 2-col | 705.80 ms | **9.49 ms** | **74.4×** |
+
+See [docs/benchmark.md](docs/benchmark.md) for reproduction commands and [feedback/README.md](feedback/README.md) for architectural notes.
