@@ -42,7 +42,7 @@ typedef struct {
     bool striped;
 } fx_col_meta;
 
-#define FX_OPEN_INLINE 49152u
+#define FX_OPEN_INLINE 12288u
 
 struct fidx_file {
     int fd;
@@ -86,6 +86,9 @@ struct fidx_reader {
     uint64_t *cached_g_blk_off[2]; /* [2][group_count], allocated inline when striped */
     uint8_t cache_next;
     bool striped;
+    bool glob_cached;
+    uint64_t glob_hash;
+    uint64_t glob_mask;
 };
 
 static bool pread_all(int fd, void *buf, size_t n, uint64_t off)
@@ -182,8 +185,8 @@ fidx_status fidx_open(fidx_file **out, const char *path,
     size_t fsize = (size_t)st.st_size;
     size_t body = fsize - FX_CRC_BYTES;
 
-    /* 1 single heap alloc + 1 single pread of up to 48 KiB captures header + sections + ROWS +
-     * COLUMNS + BUCKETS + BUMP + GLOBAL Ribbon + Tier 1a tiny RGs with zero follow-up preads! */
+    /* 1 single heap alloc + 1 single pread of up to 12 KiB captures header + sections + ROWS +
+     * COLUMNS + BUCKETS + BUMP + leading overlap of GLOBAL/Tier 1a! */
     fidx_file *f = malloc(sizeof(*f));
     if (!f) { close(fd); return FIDX_NOMEM; }
     f->fd = fd;
@@ -456,7 +459,9 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
             uint64_t pref_sz  = is_glob ? col->global_size : col->r1_small_size;
             bool small_in_meta = (pref_off + pref_sz <= f->meta_size);
             size_t grp_bytes = is_glob ? 0u : ((size_t)gc * (sizeof(fx_group_view) + (striped ? 4u * sizeof(uint64_t) : 0u)));
-            size_t r1_inline = (!small_in_meta && pref_sz) ? (size_t)pref_sz : 0u;
+            /* For GLOBAL columns not fully in meta_buf, leave r1_small=NULL so global_query_rg_mask()
+             * does a 3-block stack pread (~600 B) instead of loading the full 22 KiB GLOBAL section! */
+            size_t r1_inline = (!is_glob && !small_in_meta && pref_sz) ? (size_t)pref_sz : 0u;
             size_t sz = sizeof(fidx_reader) + grp_bytes + r1_inline;
             fidx_reader *r = malloc(sz);
             if (!r) return FIDX_NOMEM;
@@ -482,17 +487,16 @@ fidx_status fidx_column(const fidx_file *f, const char *column, fidx_reader **ou
                 if (small_in_meta) {
                     /* Zero-copy! Already loaded in f->meta_buf by fidx_open()! */
                     r->r1_small = f->meta_buf + pref_off;
-                } else if (pref_off < f->meta_size) {
-                    /* Partial overlap: reuse already-loaded prefix from meta_buf, pread only tail! */
-                    size_t have = (size_t)(f->meta_size - pref_off);
-                    memcpy(tail, f->meta_buf + pref_off, have);
-                    if (!pread_all(f->fd, tail + have, r1_inline - have, f->meta_size)) {
-                        free(r);
-                        return FIDX_IO;
-                    }
-                    r->r1_small = tail;
-                } else {
-                    if (!pread_all(f->fd, tail, r1_inline, pref_off)) {
+                } else if (!is_glob) {
+                    if (pref_off < f->meta_size) {
+                        /* Partial overlap: reuse already-loaded prefix from meta_buf, pread only tail! */
+                        size_t have = (size_t)(f->meta_size - pref_off);
+                        memcpy(tail, f->meta_buf + pref_off, have);
+                        if (!pread_all(f->fd, tail + have, r1_inline - have, f->meta_size)) {
+                            free(r);
+                            return FIDX_IO;
+                        }
+                    } else if (!pread_all(f->fd, tail, r1_inline, pref_off)) {
                         free(r);
                         return FIDX_IO;
                     }
@@ -732,6 +736,7 @@ static inline bool bump_lookup(const fidx_reader *r, const fx_group_view *gv,
 
 static inline uint64_t global_query_rg_mask(const fidx_reader *r, uint64_t hash)
 {
+    if (r->glob_cached && r->glob_hash == hash) return r->glob_mask;
     uint32_t gc = r->file->group_count;
     uint32_t fp_bits = fx_fp_bits(0u);
     uint32_t r_bits = fp_bits + gc;
@@ -742,7 +747,27 @@ static inline uint64_t global_query_rg_mask(const fidx_reader *r, uint64_t hash)
     unsigned sh = s & 63u;
     unsigned rsh = 63u - sh;
     size_t step = (size_t)r_bits * 8u;
-    const uint8_t *b0 = r->r1_small + (size_t)b * step;
+    uint8_t stack_buf[3u * 64u * 8u];
+    const uint8_t *b0;
+    if (r->r1_small) {
+        b0 = r->r1_small + (size_t)b * step;
+    } else {
+        uint64_t off = r->col->global_off + (uint64_t)b * step;
+        size_t need = 3u * step;
+        if (off + need <= r->file->meta_size) {
+            b0 = r->file->meta_buf + off;
+        } else if (off < r->file->meta_size) {
+            size_t have = (size_t)(r->file->meta_size - off);
+            memcpy(stack_buf, r->file->meta_buf + off, have);
+            if (!pread_all(r->file->fd, stack_buf + have, need - have, r->file->meta_size))
+                return (UINT64_C(1) << gc) - UINT64_C(1);
+            b0 = stack_buf;
+        } else {
+            if (!pread_all(r->file->fd, stack_buf, need, off))
+                return (UINT64_C(1) << gc) - UINT64_C(1);
+            b0 = stack_buf;
+        }
+    }
     const uint8_t *b1 = b0 + step;
     const uint8_t *b2 = b1 + step;
     uint16_t want_fp = fx_fp(hash, fp_bits);
@@ -750,15 +775,21 @@ static inline uint64_t global_query_rg_mask(const fidx_reader *r, uint64_t hash)
     uint32_t hi4 = 0u;
     for (uint32_t k = 0u; k < 4u; ++k)
         hi4 |= (uint32_t)(ribbon_plane(b0, b1, b2, gc + fp_bits - 4u + k, sh, rsh, clo, chi) << k);
-    if (hi4 != ((uint32_t)want_fp >> (fp_bits - 4u))) return 0u;
-    uint32_t lo_n = fp_bits - 4u;
-    uint32_t lofp = 0u;
-    for (uint32_t k = 0u; k < lo_n; ++k)
-        lofp |= (uint32_t)(ribbon_plane(b0, b1, b2, gc + k, sh, rsh, clo, chi) << k);
-    if (lofp != ((uint32_t)want_fp & ((1u << lo_n) - 1u))) return 0u;
     uint64_t rg_mask = 0u;
-    for (uint32_t g = 0u; g < gc; ++g)
-        rg_mask |= (ribbon_plane(b0, b1, b2, g, sh, rsh, clo, chi) << g);
+    if (hi4 == ((uint32_t)want_fp >> (fp_bits - 4u))) {
+        uint32_t lo_n = fp_bits - 4u;
+        uint32_t lofp = 0u;
+        for (uint32_t k = 0u; k < lo_n; ++k)
+            lofp |= (uint32_t)(ribbon_plane(b0, b1, b2, gc + k, sh, rsh, clo, chi) << k);
+        if (lofp == ((uint32_t)want_fp & ((1u << lo_n) - 1u))) {
+            for (uint32_t g = 0u; g < gc; ++g)
+                rg_mask |= (ribbon_plane(b0, b1, b2, g, sh, rsh, clo, chi) << g);
+        }
+    }
+    fidx_reader *rw = (fidx_reader *)(uintptr_t)r;
+    rw->glob_cached = true;
+    rw->glob_hash = hash;
+    rw->glob_mask = rg_mask;
     return rg_mask;
 }
 
